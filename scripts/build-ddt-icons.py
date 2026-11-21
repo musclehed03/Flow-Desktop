@@ -8,6 +8,9 @@ bytes apart from PNG timestamps.
 
 Writes, under src-tauri/icons/:
   icon.png (512), 128x128.png, 128x128@2x.png (256), 64x64.png, 32x32.png,
+  256x256.png, 512x512.png (the two sizes upstream #578 added and the
+  Linux .deb installs for its 256/512 slots — without pink versions here
+  the packaged app shows upstream's red icon at those sizes),
   icon.ico (16/32/48/256 PNG entries), icon.icns (16/32/64/128/256/512/1024),
   Square*.png + StoreLogo.png, and every PNG under android/ + ios/ at its own
   size (foreground/round launcher icons get the padded placement upstream used).
@@ -131,6 +134,8 @@ def main() -> int:
     save_png(draw_mark(512, lettered=True), ICONS / "icon.png")
     save_png(draw_mark(128, lettered=True), ICONS / "128x128.png")
     save_png(draw_mark(256, lettered=True), ICONS / "128x128@2x.png")
+    save_png(draw_mark(256, lettered=True), ICONS / "256x256.png")
+    save_png(draw_mark(512, lettered=True), ICONS / "512x512.png")
     save_png(draw_mark(64, lettered=True), ICONS / "64x64.png")
     save_png(draw_mark(32, lettered=True), ICONS / "32x32.png")
 
