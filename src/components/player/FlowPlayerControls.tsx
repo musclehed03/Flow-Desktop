@@ -87,6 +87,8 @@ export interface FlowPlayerControlsProps {
   audioTracks?: AudioTrack[];
   selectedAudioTrackId?: string | null;
   setSelectedAudioTrackId: (id: string | null) => void;
+  /** True while the sound comes from the separate adaptive-playback audio element. */
+  usesExternalAudio?: boolean;
 
 
   muted: boolean;
@@ -165,6 +167,7 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
   audioTracks = [],
   selectedAudioTrackId,
   setSelectedAudioTrackId,
+  usesExternalAudio = false,
   muted,
   setMuted,
   isFullscreen,
@@ -1071,6 +1074,7 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
         audioTracks={audioTracks}
         selectedAudioTrackId={selectedAudioTrackId}
         setSelectedAudioTrackId={setSelectedAudioTrackId}
+        usesExternalAudio={usesExternalAudio}
         speedOptions={speedOptions}
         speedSliderEnabled={speedSliderEnabled}
         playbackRate={playbackRate}

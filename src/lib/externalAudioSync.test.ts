@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   AUDIO_RESYNC_MIN_INTERVAL_MS,
   decideExternalAudioSync,
+  externalAudioDrift,
+  externalAudioTargetTime,
   type ExternalAudioSyncInput,
 } from "./externalAudioSync";
 
@@ -74,5 +76,44 @@ describe("decideExternalAudioSync", () => {
     // Moving audio forward onto a stalled clock cannot loop: only rewinding
     // audio that ran ahead can.
     expect(decide({ drift: -2, videoStarved: true })).toBe("realign");
+  });
+});
+
+describe("audio delay target", () => {
+  it("holds the audio back by a positive delay", () => {
+    expect(externalAudioTargetTime(10, 250)).toBe(9.75);
+    expect(externalAudioTargetTime(10, 1000)).toBe(9);
+  });
+
+  it("runs the audio ahead by a negative delay", () => {
+    expect(externalAudioTargetTime(10, -250)).toBe(10.25);
+    expect(externalAudioTargetTime(10, -1000)).toBe(11);
+  });
+
+  it("never targets before the start", () => {
+    expect(externalAudioTargetTime(0.2, 1000)).toBe(0);
+    expect(externalAudioTargetTime(0, 1000)).toBe(0);
+  });
+
+  it("leaves the clock alone at zero delay", () => {
+    expect(externalAudioTargetTime(10, 0)).toBe(10);
+  });
+
+  it("measures drift against the delay's target, not the video clock", () => {
+    // Audio 100 ms behind the picture with a +100 ms delay is in sync.
+    expect(externalAudioDrift(9.9, 10, 100)).toBeCloseTo(0, 9);
+    // Audio on the picture with a +100 ms delay is 100 ms early.
+    expect(externalAudioDrift(10, 10, 100)).toBeCloseTo(0.1, 9);
+    // Audio 100 ms ahead of the picture with a -100 ms delay is in sync.
+    expect(externalAudioDrift(10.1, 10, -100)).toBeCloseTo(0, 9);
+    expect(externalAudioDrift(10, 10, 0)).toBe(0);
+  });
+
+  it("treats a clock on its delay target as steady", () => {
+    // The player feeds the target-relative drift into the same decision, so a
+    // delayed clock is steady and an undelayed one realigns onto its target.
+    expect(decide({ drift: externalAudioDrift(9.9, 10, 100) })).toBe("steady");
+    expect(decide({ drift: externalAudioDrift(10, 10, 100) })).toBe("steady");
+    expect(decide({ drift: externalAudioDrift(10, 10, 600) })).toBe("realign");
   });
 });

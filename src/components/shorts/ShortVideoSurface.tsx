@@ -43,6 +43,7 @@ import { ShortScrubber, ShortStats, ShortSubtitles } from "./ShortTimeViews";
 import { noteShortEnded, noteShortProgress } from "../../lib/shortViews";
 import { listenForShortsKeys } from "../../lib/shortsKeys";
 import { useVideoEq } from "../../lib/audio/useVideoEq";
+import { useNumberPref } from "../../lib/usePreference";
 import { videoEqAvailable } from "../../lib/audio/mediaEqEngine";
 import { useEqActive } from "../../lib/audio/eq/useEqualizer";
 import { useEqStore } from "../../store/useEqStore";
@@ -186,7 +187,10 @@ export function ShortVideoSurface({
 
   const useDirect = !!videoUrl;
   const hasSeparateAudio = useDirect && !!audioUrl && audioUrl !== videoUrl;
-  useVideoEq(videoRef, audioRef, hasSeparateAudio ? audioUrl : null, 1);
+  // The lip-sync delay's positive half reaches shorts through the equalizer's
+  // delay node; the clock-offset half lives in the watch player only.
+  const [audioDelayMs] = useNumberPref(SETTINGS.VIDEO_AUDIO_DELAY_MS);
+  useVideoEq(videoRef, audioRef, hasSeparateAudio ? audioUrl : null, 1, audioDelayMs);
   const eqActive = useEqActive();
   const eqEditorHosted = useEqStore((s) => s.editorHosted);
   const openEqEditor = useEqStore((s) => s.setEditorOpen);

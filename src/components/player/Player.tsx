@@ -88,7 +88,10 @@ import {
   AUDIO_DRIFT_TOLERANCE_SECONDS,
   AUDIO_RESYNC_MIN_INTERVAL_MS,
   decideExternalAudioSync,
+  externalAudioDrift,
+  externalAudioTargetTime,
 } from "../../lib/externalAudioSync";
+import { useNumberPref } from "../../lib/usePreference";
 import { useSubtitleSettingsSync } from "../../lib/useSubtitleSettingsSync";
 import { openPopoutPlayer } from "../../lib/pipHandoff";
 import { sleepTimerTakesEnd } from "../../lib/useSleepTimerDriver";
@@ -647,7 +650,12 @@ export const Player: React.FC<PlayerProps> = ({
     (hasSelectedAlternateAudio || (!!selectedQuality && !selectedQuality.hasAudio));
 
   const { level: volumeLevelNow, maxLevel, setLevel: setVolumeLevel, gain: boostGain } = useVolumeLevel();
-  useVideoEq(videoRef, audioRef, usesExternalAudio ? selectedAudioTrack?.localUrl ?? null : null, boostGain);
+  // Lip-sync delay, milliseconds: positive holds the audio back, negative runs it ahead.
+  const [audioDelayMs] = useNumberPref(SETTINGS.VIDEO_AUDIO_DELAY_MS);
+  // Read inside stable callbacks so a slider drag never resubscribes listeners.
+  const audioDelayMsRef = useRef(audioDelayMs);
+  audioDelayMsRef.current = audioDelayMs;
+  useVideoEq(videoRef, audioRef, usesExternalAudio ? selectedAudioTrack?.localUrl ?? null : null, boostGain, audioDelayMs);
   useReportVideoAspect(videoRef, currentVideoId);
   const adaptiveEnabled = useAppSettingsStore((state) => state.values[SETTINGS.ADAPTIVE_PLAYER_SIZE_ENABLED] !== "false");
   const videoAspect = usePlayerStore((state) => state.videoAspect);
@@ -1336,7 +1344,7 @@ export const Player: React.FC<PlayerProps> = ({
       audioHoldRef.current = false;
       lastAudioResyncAtRef.current = performance.now();
       try {
-        audio.currentTime = nextTime;
+        audio.currentTime = externalAudioTargetTime(nextTime, audioDelayMsRef.current);
       } catch {
       }
     }
@@ -1527,7 +1535,7 @@ export const Player: React.FC<PlayerProps> = ({
   ]);
 
   const realignExternalAudioClock = useCallback(
-    (audio: HTMLAudioElement, video: HTMLVideoElement, force: boolean) => {
+    (audio: HTMLAudioElement, video: HTMLVideoElement, force: boolean, delayMs = 0) => {
       const now = performance.now();
       if (!force) {
         if (now - lastAudioResyncAtRef.current < AUDIO_RESYNC_MIN_INTERVAL_MS) return false;
@@ -1535,7 +1543,7 @@ export const Player: React.FC<PlayerProps> = ({
       }
       lastAudioResyncAtRef.current = now;
       try {
-        audio.currentTime = video.currentTime;
+        audio.currentTime = externalAudioTargetTime(video.currentTime, delayMs);
       } catch {
         return false;
       }
@@ -1566,6 +1574,7 @@ export const Player: React.FC<PlayerProps> = ({
     const video = videoRef.current;
     const audio = audioRef.current;
     if (!video || !audio || !usesExternalAudio) return;
+    const delayMs = audioDelayMsRef.current;
 
     // WebKitGTK flushes the GStreamer audio pipeline on every playbackRate
     // assignment, so each write is an audible glitch there. Never write a
@@ -1579,7 +1588,7 @@ export const Player: React.FC<PlayerProps> = ({
 
     if (hard) {
       audioHoldRef.current = false;
-      realignExternalAudioClock(audio, video, true);
+      realignExternalAudioClock(audio, video, true, delayMs);
       applyAudioRate(playbackRate);
       resumeExternalAudioPlayback(audio, video);
       return;
@@ -1590,7 +1599,9 @@ export const Player: React.FC<PlayerProps> = ({
       clearMediaBuffering();
     }
 
-    const drift = audio.currentTime - video.currentTime;
+    // Drift against the delay's target, not the video clock: a clock sitting
+    // on its target is in sync, and the tolerance/hold rules keep working.
+    const drift = externalAudioDrift(audio.currentTime, video.currentTime, delayMs);
     const action = decideExternalAudioSync({
       drift,
       held: audioHoldRef.current,
@@ -1623,7 +1634,7 @@ export const Player: React.FC<PlayerProps> = ({
         resumeExternalAudioPlayback(audio, video);
         return;
       case "realign":
-        realignExternalAudioClock(audio, video, true);
+        realignExternalAudioClock(audio, video, true, delayMs);
         applyAudioRate(playbackRate);
         resumeExternalAudioPlayback(audio, video);
         return;
@@ -1644,6 +1655,18 @@ export const Player: React.FC<PlayerProps> = ({
     const interval = window.setInterval(() => syncExternalAudio(false), 250);
     return () => window.clearInterval(interval);
   }, [isSourceSwitching, syncExternalAudio, usesExternalAudio]);
+
+  // A delay change smaller than the drift tolerance would never move the clock
+  // on its own, so resync once the slider settles instead of seeking on every
+  // drag step (a seek restarts the audio element's fetch and decode).
+  const prevAudioDelayMsRef = useRef(audioDelayMs);
+  useEffect(() => {
+    if (prevAudioDelayMsRef.current === audioDelayMs) return;
+    prevAudioDelayMsRef.current = audioDelayMs;
+    if (!usesExternalAudio) return;
+    const timer = window.setTimeout(() => syncExternalAudio(true), 400);
+    return () => window.clearTimeout(timer);
+  }, [audioDelayMs, usesExternalAudio, syncExternalAudio]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -2080,8 +2103,8 @@ export const Player: React.FC<PlayerProps> = ({
       }
 
       audioHoldRef.current = false;
-      if (Math.abs(audio.currentTime - video.currentTime) > AUDIO_DRIFT_TOLERANCE_SECONDS) {
-        realignExternalAudioClock(audio, video, postSwitchRealignPendingRef.current);
+      if (Math.abs(externalAudioDrift(audio.currentTime, video.currentTime, audioDelayMsRef.current)) > AUDIO_DRIFT_TOLERANCE_SECONDS) {
+        realignExternalAudioClock(audio, video, postSwitchRealignPendingRef.current, audioDelayMsRef.current);
       }
       postSwitchRealignPendingRef.current = false;
       if (Math.abs(audio.playbackRate - playbackRate) > 0.001) {
@@ -2256,7 +2279,7 @@ export const Player: React.FC<PlayerProps> = ({
       audioRecoveryAttemptsRef.current = 0;
       lastAudioResyncAtRef.current = performance.now();
       try {
-        audio.currentTime = video.currentTime;
+        audio.currentTime = externalAudioTargetTime(video.currentTime, audioDelayMsRef.current);
       } catch {
       }
     }
@@ -2475,7 +2498,7 @@ export const Player: React.FC<PlayerProps> = ({
       video.currentTime = restoredTime;
       if (audio) {
         try {
-          audio.currentTime = restoredTime;
+          audio.currentTime = externalAudioTargetTime(restoredTime, audioDelayMsRef.current);
         } catch {
         }
       }
@@ -2500,7 +2523,7 @@ export const Player: React.FC<PlayerProps> = ({
     if (!video || !audio) return;
 
     audioHoldRef.current = false;
-    realignExternalAudioClock(audio, video, true);
+    realignExternalAudioClock(audio, video, true, audioDelayMsRef.current);
 
     if ((desiredPlayingRef.current || isPlaying) && usesExternalAudio && !isSourceSwitching) {
       void audio.play().catch(() => {});
@@ -2529,7 +2552,7 @@ export const Player: React.FC<PlayerProps> = ({
       audio.removeEventListener("loadedmetadata", onReloaded);
       lastAudioResyncAtRef.current = performance.now();
       try {
-        audio.currentTime = resumeAt;
+        audio.currentTime = externalAudioTargetTime(resumeAt, audioDelayMsRef.current);
       } catch {
       }
       resumeExternalAudioPlayback(audio, video);
@@ -2933,6 +2956,7 @@ export const Player: React.FC<PlayerProps> = ({
         selectedCaptionId={selectedCaptionId}
         setSelectedCaptionId={setSelectedCaptionId}
         audioTracks={audioTracks}
+        usesExternalAudio={usesExternalAudio}
         selectedAudioTrackId={selectedAudioTrackId}
         setSelectedAudioTrackId={setSelectedAudioTrackId}
         muted={muted}

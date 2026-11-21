@@ -1,8 +1,9 @@
 import { logToBackend } from "../diagnostics";
 import { IS_LINUX_RUNTIME } from "../platform";
 import { createAudioContext, keepRunning, resumeWithin, suspendAfterIdle } from "./audioContext";
+import { AUDIO_DELAY_MAX_SECONDS, clampAudioDelayMs } from "./audioDelay";
 import { EQ_GRAPH_OFF, type EqGraphSpec } from "./eq/graphPlan";
-import { EqChain } from "./eqChain";
+import { EqChain, RAMP_TIME_CONSTANT } from "./eqChain";
 import { probeMediaElementRouting } from "./webAudioProbe";
 
 // One context for every video player in this window; each player keeps its own chain.
@@ -68,9 +69,15 @@ export class MediaEqEngine {
   private eqEngaged = false;
   private boost = 1;
   private routing = false;
+  /** Lip-sync delay for the video element's own sound, milliseconds (positive only). */
+  private delayMs = 0;
+  /** elements[0]: only the video element's sound goes through the delay node. */
+  private videoElement: HTMLMediaElement | null = null;
+  private delayNode: DelayNode | null = null;
+  private videoDelayed = false;
 
   private get engaged(): boolean {
-    return this.eqEngaged || this.boost > 1;
+    return this.eqEngaged || this.boost > 1 || this.delayMs > 0;
   }
 
   /** The player's current media elements; an element that left is let go. */
@@ -80,8 +87,10 @@ export class MediaEqEngine {
       if (next.includes(el)) continue;
       this.sources.get(el)?.disconnect();
       routedElements.delete(el);
+      if (el === this.videoElement) this.videoDelayed = false;
     }
     this.elements = next;
+    this.videoElement = next[0] ?? null;
     for (const el of next) {
       if (this.watched.has(el)) continue;
       this.watched.add(el);
@@ -112,10 +121,47 @@ export class MediaEqEngine {
     this.chain?.setBoost(gain);
   }
 
+  /**
+   * Lip-sync delay for the video element's own sound. Only the positive half
+   * applies here — a DelayNode cannot play audio early. A negative delay is
+   * the clock offset's job (the separate audio element); it clamps to 0 for
+   * this node so the two mechanisms never fight, and 0 bypasses the node
+   * entirely instead of leaving a zero-delay node in the path.
+   */
+  setDelay(ms: number): void {
+    const next = Math.max(0, clampAudioDelayMs(ms));
+    if (next === this.delayMs) return;
+    this.delayMs = next;
+    if (this.delayNode && sharedContext) {
+      this.delayNode.delayTime.setTargetAtTime(this.delayMs / 1000, sharedContext.currentTime, RAMP_TIME_CONSTANT);
+    }
+    if (this.engaged) void this.route();
+    this.rewireVideoDelay();
+  }
+
+  /** Moves the video source between the delay node and the chain input after a delay change. */
+  private rewireVideoDelay(): void {
+    const video = this.videoElement;
+    const source = video ? this.sources.get(video) : undefined;
+    if (!this.chain || !source) return;
+    if (this.delayMs > 0 && this.delayNode && !this.videoDelayed) {
+      source.disconnect();
+      source.connect(this.delayNode);
+      this.videoDelayed = true;
+    } else if (this.delayMs === 0 && this.videoDelayed) {
+      source.disconnect();
+      source.connect(this.chain.input);
+      this.videoDelayed = false;
+    }
+  }
+
   dispose(): void {
     this.setElements([]);
     this.chain?.output.disconnect();
     this.chain = null;
+    this.delayNode?.disconnect();
+    this.delayNode = null;
+    this.videoDelayed = false;
     if (routedElements.size === 0) armVideoIdleSuspend();
   }
 
@@ -134,6 +180,11 @@ export class MediaEqEngine {
         this.chain.output.connect(ctx.destination);
         this.chain.apply(this.spec);
         this.chain.setBoost(this.boost);
+      }
+      if (this.delayMs > 0 && !this.delayNode) {
+        this.delayNode = ctx.createDelay(AUDIO_DELAY_MAX_SECONDS);
+        this.delayNode.delayTime.setTargetAtTime(this.delayMs / 1000, ctx.currentTime, RAMP_TIME_CONSTANT);
+        this.delayNode.connect(this.chain.input);
       }
       for (const el of this.elements) this.connect(ctx, this.chain, el);
     } catch (error) {
@@ -158,7 +209,14 @@ export class MediaEqEngine {
         outputLatencyMs: Math.round((ctx.outputLatency ?? 0) * 1_000),
       });
     }
-    source.connect(chain.input);
+    // Only the video element's own sound goes through the delay node. The
+    // separate audio element's delay is the clock offset, never this node.
+    if (el === this.videoElement && this.delayMs > 0 && this.delayNode) {
+      source.connect(this.delayNode);
+      this.videoDelayed = true;
+    } else {
+      source.connect(chain.input);
+    }
     routedElements.add(el);
     if (!el.paused) void resumeWithin(ctx);
   }
