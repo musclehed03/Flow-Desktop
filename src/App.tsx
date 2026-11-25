@@ -97,6 +97,7 @@ import { useCardArrowKeys } from "./lib/useCardArrowKeys";
 import { useInterfaceZoom } from "./lib/interfaceZoom";
 import { CrashReportHost } from "./components/diagnostics/CrashReportHost";
 import { ScrobbleController } from "./components/scrobbling/ScrobbleController";
+import { LastfmController } from "./components/scrobbling/LastfmController";
 import { HistorySettleController } from "./components/sync/HistorySettleController";
 import { WellbeingController } from "./components/settings/WellbeingController";
 import { DownloadDialog } from "./components/downloads/DownloadDialog";
@@ -403,6 +404,7 @@ function App() {
           <GlobalMediaKeysController />
           <ShellPagesController />
           <ScrobbleController />
+          <LastfmController />
           <HistorySettleController />
           <WellbeingController />
         </>
