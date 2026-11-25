@@ -88,6 +88,7 @@ export const SETTINGS = {
   ALLOW_VOLUME_BOOST: "allow_volume_boost",
   PLAYER_VOLUME: "player_volume",
   PLAYER_VOLUME_BOOST: "player_volume_boost",
+  VIDEO_AUDIO_DELAY_MS: "video_audio_delay_ms",
   PLAYER_MUTED: "player_muted",
   REMEMBER_PLAYBACK_SPEED: "remember_playback_speed",
   SPEED_PER_CHANNEL: "speed_per_channel",
@@ -384,6 +385,7 @@ export const SETTING_SCOPES = {
   [SETTINGS.ALLOW_VOLUME_BOOST]: "device",
   [SETTINGS.PLAYER_VOLUME]: "device",
   [SETTINGS.PLAYER_VOLUME_BOOST]: "device",
+  [SETTINGS.VIDEO_AUDIO_DELAY_MS]: "profile",
   [SETTINGS.PLAYER_MUTED]: "device",
   [SETTINGS.REMEMBER_PLAYBACK_SPEED]: "profile",
   [SETTINGS.SPEED_PER_CHANNEL]: "profile",
@@ -823,6 +825,10 @@ export const SETTING_DEFINITIONS = [
   bool(SETTINGS.ALLOW_VOLUME_BOOST, "player", false, "wired"),
   num(SETTINGS.PLAYER_VOLUME, "player", 1, "wired", 0, 1, "internal", undefined, "app-data"),
   num(SETTINGS.PLAYER_VOLUME_BOOST, "player", 1, "wired", 1, 2, "internal"),
+  // Lip-sync: milliseconds the audio runs behind (+) or ahead of (-) the picture.
+  // Profile scope like the other audio-pipeline settings; the player menu owns the
+  // control, so it stays out of the Settings pages like the volume.
+  num(SETTINGS.VIDEO_AUDIO_DELAY_MS, "player", 0, "wired", -1000, 1000, "internal", undefined, "app-data"),
   bool(SETTINGS.PLAYER_MUTED, "player", false, "wired", "internal", undefined, "app-data"),
   bool(SETTINGS.MUSIC_SIDE_PANE_VISIBLE, "player", true, "wired", "internal", undefined, "app-data"),
   bool(SETTINGS.REMEMBER_PLAYBACK_SPEED, "player", false, "wired"),

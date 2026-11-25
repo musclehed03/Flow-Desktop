@@ -31,6 +31,25 @@ export const AUDIO_DRIFT_TOLERANCE_SECONDS = 0.5;
 export const AUDIO_RESYNC_MIN_INTERVAL_MS = 1200;
 export const AUDIO_HOLD_RELEASE_DRIFT_SECONDS = 0.12;
 
+/**
+ * Where the audio clock should sit for a video time under a user delay:
+ * a positive delay holds the audio back (the sound comes later, like VLC's
+ * audio delay), a negative one runs it ahead. Never negative — an audio
+ * element has nowhere to play before the start.
+ */
+export function externalAudioTargetTime(videoTimeSeconds: number, delayMs: number): number {
+  return Math.max(0, videoTimeSeconds - delayMs / 1000);
+}
+
+/**
+ * Drift measured against the delay's target instead of the video clock, so the
+ * tolerance, hold and realign rules below keep working unchanged: a clock is
+ * "in sync" when it sits on its target, not when it matches the video.
+ */
+export function externalAudioDrift(audioTimeSeconds: number, videoTimeSeconds: number, delayMs: number): number {
+  return audioTimeSeconds - videoTimeSeconds + delayMs / 1000;
+}
+
 /** `HTMLMediaElement.HAVE_CURRENT_DATA` — the element can accept a seek. */
 const HAVE_CURRENT_DATA = 2;
 

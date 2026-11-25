@@ -20,12 +20,18 @@ import type { AudioTrack, CaptionTrack, StreamVariant } from "../../types/video"
 import { SubtitleCustomizer } from "./SubtitleCustomizer";
 import { AddSubtitleFileRow, RemoveSubtitleFileButton, SubtitleTimingRow } from "./SubtitleFilesRows";
 import { isLocalCaption, localCaptionPath } from "../../lib/captionText";
-import { useBoolPref } from "../../lib/usePreference";
+import { useBoolPref, useNumberPref } from "../../lib/usePreference";
 import { IS_MAIN_WINDOW } from "../../lib/appWindow";
 import { AmbientModeIcon } from "../ui/AmbientModeIcon";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
 import { TypedSlider } from "../ui/TypedSlider";
 import { SETTINGS } from "../../lib/settings/schema";
+import {
+  AUDIO_DELAY_MAX_MS,
+  AUDIO_DELAY_MIN_MS,
+  AUDIO_DELAY_STEP_MS,
+  formatAudioDelay,
+} from "../../lib/audio/audioDelay";
 import { SleepTimerLabel } from "../sleep/SleepTimerLabel";
 import { SleepTimerPanel } from "../sleep/SleepTimerPanel";
 import { useEqActive } from "../../lib/audio/eq/useEqualizer";
@@ -115,6 +121,8 @@ interface PlayerSettingsMenuProps {
   audioTracks: AudioTrack[];
   selectedAudioTrackId?: string | null;
   setSelectedAudioTrackId: (id: string | null) => void;
+  /** True while the sound comes from the separate adaptive-playback audio element. */
+  usesExternalAudio?: boolean;
   speedOptions: PlaybackRate[];
   speedSliderEnabled: boolean;
   playbackRate: PlaybackRate;
@@ -139,6 +147,7 @@ export function PlayerSettingsMenu({
   audioTracks,
   selectedAudioTrackId,
   setSelectedAudioTrackId,
+  usesExternalAudio = false,
   speedOptions,
   speedSliderEnabled,
   playbackRate,
@@ -153,6 +162,7 @@ export function PlayerSettingsMenu({
   const setVideoFit = usePlayerStore((s) => s.setVideoFit);
   const [ambientMode, setAmbientMode] = useBoolPref(SETTINGS.AMBIENT_MODE_ENABLED);
   const [ambientGlow, setAmbientGlow] = useBoolPref(SETTINGS.AMBIENT_GLOW_ENABLED);
+  const [audioDelayMs, setAudioDelayMs] = useNumberPref(SETTINGS.VIDEO_AUDIO_DELAY_MS);
 
   const panesRef = useRef<HTMLDivElement>(null);
   const shownPaneRef = useRef(pane);
@@ -494,7 +504,32 @@ export function PlayerSettingsMenu({
         )}
 
         {pane === "audio" && (
-          <div className={LIST}>
+          <div className="space-y-2">
+            <div className="rounded-lg px-3 py-3 text-sm text-chrome-zinc-100">
+              <div className="mb-2 flex items-center justify-between text-xs font-semibold text-chrome-zinc-300">
+                <span>{getString("player_audio_delay")}</span>
+                <span className="font-mono text-primary">{formatAudioDelay(audioDelayMs)}</span>
+              </div>
+              <TypedSlider
+                aria-label={getString("player_audio_delay")}
+                min={AUDIO_DELAY_MIN_MS}
+                max={AUDIO_DELAY_MAX_MS}
+                step={AUDIO_DELAY_STEP_MS}
+                decimals={0}
+                unit="ms"
+                value={audioDelayMs}
+                onCommit={setAudioDelayMs}
+                disabled={!usesExternalAudio && !videoEqAvailable()}
+              />
+              {!usesExternalAudio && (
+                <p className="mt-2 text-xs font-normal text-chrome-zinc-400">
+                  {getString(
+                    videoEqAvailable() ? "player_audio_delay_positive_only" : "player_audio_delay_unavailable",
+                  )}
+                </p>
+              )}
+            </div>
+            <div className={LIST}>
             {audioTracks.length === 0 ? (
               <div className="px-3 py-4 text-sm text-chrome-zinc-400">{getString("player_menu_audio_original_only")}</div>
             ) : (
@@ -526,6 +561,7 @@ export function PlayerSettingsMenu({
                 );
               })
             )}
+            </div>
           </div>
         )}
 
