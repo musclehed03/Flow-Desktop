@@ -21,21 +21,36 @@
 
 Upstream: [Flow-Tube / Flow-Desktop](https://github.com/Flow-Tube/Flow-Desktop).
 
-A local cut for long nights with music videos. The video Watch player and audio music player remain separate.
+A local cut for long nights with music videos. The video Watch player and audio music player remain separate. Synced with upstream nightly; everything below is shipped on `deviants-tuned`.
 
-- **Platform display names:** Windows uses **Flow-Tube: Dollhouse Deviants Tuned (Desktop)**; Linux uses **Flow-Tube: Dollhouse Deviants Tuned (Linux)**. Tauri forbids colons in `productName`, so package/installer names use **Flow-Tube - Dollhouse Deviants Tuned (Desktop)** / **(Linux)**; window titles and About retain the colon wording. Version `0.1.0-beta2` and bundle identifier `io.github.aedev.flow.desktop` remain unchanged.
+- **Platform display names:** Windows uses **Flow-Tube: Dollhouse Deviants Tuned (Desktop)**; Linux uses **Flow-Tube: Dollhouse Deviants Tuned (Linux)**. Tauri forbids colons in `productName`, so package/installer names use **Flow-Tube - Dollhouse Deviants Tuned (Desktop)** / **(Linux)**; window titles and About retain the colon wording. Bundle identifier `io.github.aedev.flow.desktop` remains unchanged.
 - **Music videos first:** enabled by default in Player settings. Video songs open Watch with the queue; ATV/audio starts retain the music player. Turn it off for upstream routing and candidate filtering.
-- **Keep watching view:** enabled by default in Player settings. Queue advances retain the watching layout and recover automatic PiP; manual PiP remains under your control. The auto-PiP toggle also uses the schema's `true` default.
+- **Keep watching view:** enabled by default in Player settings. Queue advances retain the watching layout and recover automatic PiP; manual PiP remains under your control. The auto-PiP toggle also uses the schema's `true` default. The continue-watching prompt is dismissible.
+- **Direct mode + Deviant Audio Engine:** exclusive audio through the native engine (Windows, WASAPI 0.24). Direct mode bypasses the browser mixer; an honest source badge shows the real format (`Direct · Lossy · Opus · 160 kbps · 48 kHz`) instead of pretending lossy is lossless.
+- **Audio delay (lip-sync):** a video audio-delay setting with an Audio-pane control, for when picture and sound drift apart.
+- **EQ, 10-band + parametric:** 10-band graphic EQ plus parametric filters (up to 20), preamp, compressor, and limiter.
+- **Last.fm scrobbling:** embedded scrobbler with your own API key; the upstream keychain scrobbler stays as fallback. A double-scrobble guard pauses the upstream reporter while the embedded one runs.
+- **Library Doctor:** hunts exact and near-duplicate tracks and dead tracks in the library.
+- **Local music stats:** on-device stats with skip rates and forgotten favorites.
+- **Reduced flash:** reduced-flash enforcement, covered by tests.
 - **Bulk TIDAL playlist import:** Import Data accepts multiple resolved `flow-playlist` version 1 JSON files or ZIP archives. All JSON entries are processed, track order is preserved, existing playlist names are skipped whole, and each file gets a result. The library is saved once per batch. CSV membership joins are not included.
 - **Radio, Endless & Genius DJ:** artist and genre stations retain their identity; radio discovery offers less/moderate/more. Genius DJ defaults on, avoids automatic repeats in both players, and refills exhausted queues. Explicit replay and repeat modes stay available.
-- **Dollhouse Deviants Sensory Suite:** Focus Mode, Safe Motion (OS default on first run), Readable Font, High Contrast, Color Blind Support, Light Theme, and Simplified View persist locally. Open Deviant Controls anywhere or use Appearance settings. Safe Motion pauses new videos for a photosensitivity notice; it cannot remove flashes from footage. Both players support transport shortcuts; the audio mini-player remains the dock, separate from video PiP. Adapted from [Dollhouse Deviants' Sensory Suite](https://github.com/Dollhouse-Deviants-Co/remix-4.0-Dollhouse-Deviants).
+- **Dollhouse Deviants Sensory Suite:** Focus Mode, Safe Motion (OS default on first run), Readable Font, High Contrast, typed Color Blind Support (deuteranomaly, protanomaly, deuteranopia, protanopia, tritanomaly, tritanopia, achromatopsia), Light Theme, and Simplified View persist locally. Fast custom tooltips (~500 ms) on every user-definable thing, with a global off switch. Open Deviant Controls anywhere or use Appearance settings. Safe Motion pauses new videos for a photosensitivity notice; it cannot remove flashes from footage. Both players support transport shortcuts; the audio mini-player remains the dock, separate from video PiP. Adapted from [Dollhouse Deviants' Sensory Suite](https://github.com/Dollhouse-Deviants-Co/remix-4.0-Dollhouse-Deviants).
 - **Radio extras:** name and resume artist/genre stations from Music Home; refill from owned playlists and downloads; see source-backed track reasons; keep one DJ played set across both players. Exactly three Daily Mix station slots use current listening and co-listen clusters; empty slots explain that more listening is needed.
 - **Privacy sync design:** [SYNC_DESIGN.md](SYNC_DESIGN.md) audits the existing engine and recommends owner-controlled encrypted sync bundles. Design only: no new transport, server, account or cloud integration.
 - **Related Songs:** open a library-filtered snapshot from either player. The list stays frozen across track changes; adding marks a row in place. Close and reopen for a fresh snapshot.
 - **Audio visualizers:** real analyser-driven spectrum, waveform, radial, particles, and MIT Butterchurn/MilkDrop presets; named presets, palettes, inline/mini/fullscreen modes, capped FPS and automatic quality reduction. Safe Motion freezes visuals; Focus and Simplified View hide them. Animated visuals require sensory acknowledgement. See [additional third-party notices](THIRD_PARTY_NOTICES.md).
+- **Visualizer preset studio:** 12 built-in presets with a preset studio and `.ddviz` preset files.
+- **Theme studio:** build custom themes in a visual editor with per-region controls.
+- **Smart playlists:** a smart-playlist editor with library metadata backfill, and multi-artist stations on the new stack.
+- **Mixed-media playlist routing:** playlists that mix video and audio route each item to the right player.
+- **Dockable panels, launch restore, drag-and-drop:** dockable live-preview panels, session restore on launch, and drag-and-drop into the player.
 - **Musical crossfade:** off by default; choose 1–12 seconds and optionally fade explicit picks. Automatic and Next/Previous transitions use equal-power gains, per-track normalization, and an overlap-only peak limiter. Available tempo/phrase/key metadata guides alignment and clash avoidance; absent metadata uses the chosen duration. Seeks cancel overlap and suppress automatic fade triggers briefly. Watch video hand-offs remain separate.
-- **Platform scope:** Apple targets and CI entries are removed; shared cross-platform source stays. RPM builds require the `rpm` / `rpmbuild` system tools. RPM packaging maps the prerelease separator to its native `~` representation while keeping the executable and all application versions at `0.1.0-beta2`.
-- **Build priority:** Windows x64 NSIS first; Linux x64 Debian/RPM and AppImage second. Build artifacts only; no deployment, release, tag, updater change, or macOS work in this fork pass.
+- **SponsorBlock, off by default:** SponsorBlock ships default-off.
+- **Updater, fork releases:** the updater endpoint points at fork releases with the fork signing key.
+- **Dollhouse Deviants branding:** DDT pink/cyan icons (including the fixed 256/512 sizes), splash, and tuned badges.
+- **Platform scope:** Apple targets and CI entries are removed; shared cross-platform source stays. RPM builds require the `rpm` / `rpmbuild` system tools. RPM packaging maps the prerelease separator to its native `~` representation.
+- **Build priority:** Windows x64 NSIS first; Linux x64 Debian/RPM and AppImage second. Build artifacts only; no deployment, release, tag, or macOS work in this fork pass.
 
 The following is the upstream README, preserved in full. Upstream download links refer to upstream builds.
 
