@@ -109,6 +109,18 @@ exactly as-is and flags any upstream change to them in the report:
 - Downloads expansion
 - Open Collective "support Flow" button
 
+## Decided — do not re-flag
+
+These items were flagged by the nightly sync and Sonja has decided. The bot
+does not re-flag them; it follows the decision:
+
+- In-app updater (decided 2026-11-30, Sonja: "simpler is better"): keep her
+  simpler Tauri built-in updater plan from the roadmap. Do NOT adopt
+  upstream's redesigned updater dialog with channels (beta/nightly,
+  view-on-GitHub, upstream #759). When upstream updater code conflicts,
+  preserve her simpler plan and keep any genuine upstream bug fix
+  underneath.
+
 ## Conflict playbook
 
 For each conflicted file, in order:
