@@ -17,6 +17,8 @@ mod errors;
 pub mod flow_neuro;
 #[cfg(any(target_os = "linux", test))]
 mod legacy_link_handler;
+#[cfg(any(target_os = "linux", test))]
+mod linux_nvidia;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod linux_open_files;
 #[cfg(any(target_os = "linux", test))]
@@ -177,11 +179,12 @@ use commands::youtube::{
     get_explore_page, get_live_chat, get_mix_playlist, get_more_related_videos,
     get_non_music_segments, get_original_title, get_paid_promotion, get_playlist_details,
     get_post_comments, get_related_videos, get_return_youtube_dislike, get_sabr_debug_state,
-    get_search_suggestions, get_sponsorblock_segments, get_stream_info,
-    get_subscription_rotation_feed, get_subscription_rss_feed, get_unplayable_video_ids,
-    get_video_category, get_video_details, get_video_metadata, get_video_storyboard,
-    parse_subscription_export, resolve_channel_id, scan_subscription_collaborations, search_videos,
-    stream_subscription_rss_feed, submit_sponsorblock_segment,
+    get_search_suggestions, get_short_comments, get_sponsorblock_segments, get_stream_info,
+    get_subscription_rotation_feed, get_subscription_rss_feed, get_timed_comments,
+    get_unplayable_video_ids, get_video_category, get_video_details, get_video_metadata,
+    get_video_storyboard, parse_subscription_export, resolve_channel_id,
+    scan_subscription_collaborations, search_videos, stream_subscription_rss_feed,
+    submit_sponsorblock_segment,
 };
 use services::discord_presence::DiscordPresence;
 use services::music_service::MusicService;
@@ -304,6 +307,8 @@ pub fn run() {
     // Before the web view exists: its processes copy the limit when they start.
     #[cfg(target_os = "linux")]
     let open_file_limit = linux_open_files::raise();
+    #[cfg(target_os = "linux")]
+    let processor_painting = linux_nvidia::apply();
     #[cfg(target_os = "linux")]
     let boot_report = linux_startup::begin(
         context.config().identifier.as_str(),
@@ -452,6 +457,7 @@ pub fn run() {
                 libva_fallback,
                 open_files_before = open_file_limit.map(|limit| limit.before),
                 open_files_after = open_file_limit.map(|limit| limit.after),
+                processor_painting,
                 "linux_startup_workarounds_applied"
             );
 
@@ -735,6 +741,8 @@ pub fn run() {
             get_playlist_details,
             get_mix_playlist,
             get_comments,
+            get_timed_comments,
+            get_short_comments,
             get_post_comments,
             get_live_chat,
             get_explore_destination,
@@ -1101,7 +1109,8 @@ pub fn run() {
             scrobble_listened,
             scrobble_love,
             scrobble_flush,
-            scrobble_retry_keychain
+            scrobble_retry_keychain,
+            commands::lastfm_embedded::lastfm_embedded_post
         ])
         .build(context)
         .expect("error while building Flow Desktop")

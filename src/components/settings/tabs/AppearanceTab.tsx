@@ -22,6 +22,8 @@ import { THEME_FILE_ID } from "../../../lib/themeFile";
 import { useTheme } from "../../../lib/useTheme";
 import { useThemeTransfer } from "../../../lib/useThemeTransfer";
 import { IS_LINUX_RUNTIME } from "../../../lib/platform";
+import { INTERFACE_ZOOMS, readInterfaceZoom, setInterfaceZoom } from "../../../lib/interfaceZoom";
+import { useAppSettingsStore } from "../../../store/useAppSettingsStore";
 import { GraphicsCompatibilitySection } from "../GraphicsCompatibilitySection";
 import { getSettingValue } from "../../../store/useAppSettingsStore";
 import { SettingItem } from "../SettingItem";
@@ -48,6 +50,7 @@ export function AppearanceTab() {
   const [darkThemeId, setDarkThemeId] = usePreference(SETTINGS.THEME_DARK_ID, "default");
   const [darkStyle, setDarkStyle] = usePreference(SETTINGS.THEME_DARK_STYLE, "dark");
   const [appFont, setAppFont] = usePreference(SETTINGS.APP_FONT, "inter");
+  const interfaceZoom = useAppSettingsStore((state) => readInterfaceZoom(state.values[SETTINGS.INTERFACE_ZOOM]));
   const [customFontName] = usePreference(SETTINGS.APP_FONT_CUSTOM_NAME, "");
   const fontInputRef = useRef<HTMLInputElement>(null);
   const themeOptions = [...BUILTIN_THEMES, ...customThemes].map((theme) => ({ value: theme.id, label: theme.name }));
@@ -189,6 +192,13 @@ export function AppearanceTab() {
               </SettingItem>
             </>
           )}
+          <SettingItem title={getString("settings_interface_zoom")} description={getString("settings_interface_zoom_desc")}>
+            <Select
+              value={String(interfaceZoom)}
+              onChange={(value) => void setInterfaceZoom(Number(value))}
+              options={INTERFACE_ZOOMS.map((zoom) => ({ value: String(zoom), label: `${Math.round(zoom * 100)}%` }))}
+            />
+          </SettingItem>
           <SettingItem title={getString("settings_app_font")} description={getString("settings_app_font_desc")}>
             <Select
               value={appFont}

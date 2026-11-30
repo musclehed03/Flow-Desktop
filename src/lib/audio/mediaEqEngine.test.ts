@@ -15,6 +15,7 @@ class FakeNode {
   connect = vi.fn((node: unknown) => node);
   disconnect = vi.fn();
 }
+type FakeDelayNode = FakeNode & { delayTime: FakeParam; maxDelayTime: number };
 let probeSignal = 0.2;
 const contexts: FakeContext[] = [];
 class FakeContext extends EventTarget {
@@ -25,6 +26,8 @@ class FakeContext extends EventTarget {
   outputLatency = 0.02;
   destination = new FakeNode();
   sources: HTMLMediaElement[] = [];
+  sourceNodes: FakeNode[] = [];
+  delayNodes: FakeDelayNode[] = [];
   resume = vi.fn(async () => {});
   suspend = vi.fn(async () => {
     this.state = "suspended";
@@ -50,6 +53,11 @@ class FakeContext extends EventTarget {
   createWaveShaper() {
     return Object.assign(new FakeNode(), { curve: null });
   }
+  createDelay(maxDelayTime = 1) {
+    const node = Object.assign(new FakeNode(), { delayTime: new FakeParam(), maxDelayTime });
+    this.delayNodes.push(node);
+    return node;
+  }
   createAnalyser() {
     return Object.assign(new FakeNode(), {
       fftSize: 64,
@@ -58,7 +66,9 @@ class FakeContext extends EventTarget {
   }
   createMediaElementSource(el: HTMLMediaElement) {
     this.sources.push(el);
-    return new FakeNode();
+    const node = new FakeNode();
+    this.sourceNodes.push(node);
+    return node;
   }
 }
 
@@ -197,5 +207,109 @@ describe("MediaEqEngine", () => {
 
     video.dispatchEvent(new Event("play"));
     expect(ctx.resume).toHaveBeenCalled();
+  });
+
+  describe("audio delay", () => {
+    // sourceNodes[0] is the routing self-test's own element; [1] is the video, [2] the audio.
+    it("delays the video element's own sound by the delay value, in seconds", async () => {
+      const { engine } = await freshEngine();
+      const video = media<HTMLVideoElement>("video");
+      const audio = media<HTMLAudioElement>("audio");
+      engine.setElements([video, audio]);
+      engine.setEq(rock, false);
+      engine.setDelay(500);
+      await settle();
+
+      const ctx = contexts[0]!;
+      expect(ctx.delayNodes).toHaveLength(1);
+      const delayNode = ctx.delayNodes[0]!;
+      expect(delayNode.delayTime.value).toBe(0.5);
+      const videoSource = ctx.sourceNodes[1]!;
+      const audioSource = ctx.sourceNodes[2]!;
+      expect(videoSource.connect).toHaveBeenCalledWith(delayNode);
+      // The separate audio element's delay is the clock offset, never this node.
+      expect(audioSource.connect).not.toHaveBeenCalledWith(delayNode);
+      expect(audioSource.connect).toHaveBeenCalledTimes(1);
+    });
+
+    it("engages routing on the delay alone, without the equalizer", async () => {
+      const { engine } = await freshEngine();
+      const video = media<HTMLVideoElement>("video");
+      engine.setElements([video, null]);
+      engine.setEq(rock, false);
+      engine.setDelay(250);
+      await settle();
+
+      expect(contexts).toHaveLength(1);
+      const ctx = contexts[0]!;
+      expect(ctx.sources).toContain(video);
+      expect(ctx.delayNodes[0]!.delayTime.value).toBe(0.25);
+    });
+
+    it("bypasses the delay node at zero delay", async () => {
+      const { engine } = await freshEngine();
+      const video = media<HTMLVideoElement>("video");
+      engine.setElements([video, null]);
+      engine.setEq(rock, true);
+      engine.setDelay(0);
+      await settle();
+
+      expect(contexts[0]!.delayNodes).toHaveLength(0);
+      expect(contexts[0]!.sourceNodes[1]!.connect).toHaveBeenCalledTimes(1);
+    });
+
+    it("clamps a negative delay to zero — a DelayNode cannot play audio early", async () => {
+      const { engine } = await freshEngine();
+      const video = media<HTMLVideoElement>("video");
+      engine.setElements([video, null]);
+      engine.setEq(rock, true);
+      engine.setDelay(-200);
+      await settle();
+
+      expect(contexts[0]!.delayNodes).toHaveLength(0);
+    });
+
+    it("moves the delay without reconnecting while it stays positive", async () => {
+      const { engine } = await freshEngine();
+      const video = media<HTMLVideoElement>("video");
+      engine.setElements([video, null]);
+      engine.setEq(rock, true);
+      engine.setDelay(500);
+      await settle();
+      engine.setDelay(250);
+      await settle();
+
+      const ctx = contexts[0]!;
+      expect(ctx.delayNodes[0]!.delayTime.value).toBe(0.25);
+      const videoSource = ctx.sourceNodes[1]!;
+      expect(videoSource.disconnect).not.toHaveBeenCalled();
+      expect(videoSource.connect).toHaveBeenCalledTimes(1);
+    });
+
+    it("rewires the video back to the chain input when the delay returns to zero", async () => {
+      const { engine } = await freshEngine();
+      const video = media<HTMLVideoElement>("video");
+      engine.setElements([video, null]);
+      engine.setEq(rock, true);
+      engine.setDelay(500);
+      await settle();
+      engine.setDelay(0);
+      await settle();
+
+      const ctx = contexts[0]!;
+      const videoSource = ctx.sourceNodes[1]!;
+      expect(videoSource.disconnect).toHaveBeenCalledTimes(1);
+      expect(videoSource.connect).toHaveBeenCalledTimes(2);
+      expect(videoSource.connect).not.toHaveBeenLastCalledWith(ctx.delayNodes[0]!);
+    });
+
+    it("does nothing on Linux, where video never routes through WebAudio", async () => {
+      const { engine } = await freshEngine(true);
+      const video = media<HTMLVideoElement>("video");
+      engine.setElements([video, null]);
+      engine.setDelay(500);
+      await settle();
+      expect(contexts).toHaveLength(0);
+    });
   });
 });

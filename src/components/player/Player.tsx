@@ -1,4 +1,4 @@
-import { isInteractiveMediaTarget, musicOwnsKeyboard } from "../../lib/mediaKeyboard";
+import { musicOwnsKeyboard } from "../../lib/mediaKeyboard";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as dashjs from "dashjs";
 import Hls from "hls.js";
@@ -76,24 +76,38 @@ import { useVideoEq } from "../../lib/audio/useVideoEq";
 import { useVolumeLevel } from "../../lib/audio/volumeBoost";
 import { adaptivePlayerAspect, useReportVideoAspect } from "../../lib/adaptivePlayer";
 import { IS_LINUX_RUNTIME } from "../../lib/platform";
+import { keyBelongsToTarget } from "../../lib/shortcuts/target";
 import { videoPlayerKeyAction } from "../../lib/videoPlayerKeys";
 import { IS_MAIN_WINDOW } from "../../lib/appWindow";
 import { useAmbientSettings } from "../../lib/ambient/useAmbientSettings";
 import { AmbientGlow } from "./AmbientGlow";
 import { useUiStore } from "../../store/useUiStore";
 import { SphericalView, type LookAround } from "./SphericalView";
+import { useVideoZoom } from "../../lib/player/useVideoZoom";
+import { playerWheelAction } from "../../lib/player/wheelAction";
+import { useTrackpadGesturesEnabled } from "../../lib/gestures/trackpadGestures";
+import { wheelVolumeChange } from "../../lib/wheelVolume";
+import { PAN_KEY_STEPS, ZOOM_STEP } from "../../lib/player/videoZoom";
 import type { Projection } from "../../lib/spherical/view";
 import { useLookSpeed } from "../../lib/spherical/useLookSpeed";
 import {
   AUDIO_DRIFT_TOLERANCE_SECONDS,
   AUDIO_RESYNC_MIN_INTERVAL_MS,
   decideExternalAudioSync,
+  externalAudioDrift,
+  externalAudioTargetTime,
 } from "../../lib/externalAudioSync";
+import { useNumberPref } from "../../lib/usePreference";
 import { useSubtitleSettingsSync } from "../../lib/useSubtitleSettingsSync";
 import { openPopoutPlayer } from "../../lib/pipHandoff";
 import { sleepTimerTakesEnd } from "../../lib/useSleepTimerDriver";
 import { usePlaybackStartSpeed } from "../../lib/playbackStartSpeed";
-import { VIDEO_FIT_CLASS } from "../../lib/videoFit";
+import { VIDEO_FIT_CLASS, VIDEO_FITS } from "../../lib/videoFit";
+import { copyVideoFrame, saveVideoFrame } from "../../lib/videoFrame";
+import { copyText } from "../../lib/clipboard";
+import { youtubeWatchUrl } from "../../lib/youtubeUrl";
+import { isLocalMediaId } from "../../lib/localMediaId";
+import { sendWatchCommand } from "../../lib/watchCommands";
 import { ambientShown } from "../../lib/ambient/ambientShown";
 import {
   formatPlaybackRate,
@@ -122,9 +136,11 @@ import {
 import {
   SOURCE_SWITCH_TIMEOUT_MS,
   hasMediaPlaybackProgressed,
+  BUFFERING_SPINNER_DELAY_MS,
   hasSourceSwitchTimedOut,
   shouldEnterMediaBuffering,
 } from "../../lib/mediaBuffering";
+import { useFrameHold } from "../../lib/player/useFrameHold";
 import {
   canAutoHidePlayerChrome,
   PLAYER_CHROME_HIDE_DELAY_MS,
@@ -262,6 +278,9 @@ const PLAYER_LOG_MAX_CHARS = 500;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
+/** Results of the player keys that copy or save something, such as "Frame saved". */
+const notifyPlayer = (message: string) => useUiStore.getState().showToast({ message });
+
 function extractCodecMimeType(mimeType?: string | null) {
   if (!mimeType) return null;
   const [baseType, ...rest] = mimeType.split(";");
@@ -357,6 +376,7 @@ export const Player: React.FC<PlayerProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pointerInsideRef = useRef(false);
   const keyboardFocusInsideRef = useRef(false);
@@ -467,6 +487,8 @@ export const Player: React.FC<PlayerProps> = ({
   const speedSliderEnabled = useAppSettingsStore((state) => state.values[SETTINGS.SPEED_SLIDER_ENABLED] === "true");
   const seekIntervalSetting = useAppSettingsStore((state) => state.values[SETTINGS.DOUBLE_TAP_SEEK_SECONDS] ?? "10");
   const doubleClickSeek = useAppSettingsStore((state) => state.values[SETTINGS.DOUBLE_CLICK_SEEK_ENABLED] !== "false");
+  const wheelAction = useAppSettingsStore((state) => playerWheelAction(state.values[SETTINGS.PLAYER_WHEEL_ACTION]));
+  const trackpadGestures = useTrackpadGesturesEnabled();
   const subtitlesEnabled = useAppSettingsStore((state) => state.values[SETTINGS.SUBTITLES_ENABLED] === "true");
   const preferredAudioLanguage = useAppSettingsStore((state) => state.values[SETTINGS.PREFERRED_AUDIO_LANGUAGE]);
   const preferredSubtitleLanguage = useAppSettingsStore((state) => state.values[SETTINGS.PREFERRED_SUBTITLE_LANGUAGE] ?? "en");
@@ -549,14 +571,21 @@ export const Player: React.FC<PlayerProps> = ({
   const [isPip, setIsPip] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
+  const bufferingTimerRef = useRef<number | null>(null);
+  const frameHold = useFrameHold(videoRef);
 
   // Every exit from buffering has to drop both the flag and the clock reading
   // it started from; leaving one behind is what strands the spinner.
   const clearMediaBuffering = useCallback(() => {
+    if (bufferingTimerRef.current !== null) {
+      window.clearTimeout(bufferingTimerRef.current);
+      bufferingTimerRef.current = null;
+    }
     mediaBufferingRef.current = false;
     bufferingStartedAtRef.current = null;
     setIsBuffering(false);
   }, []);
+
   const [selectedCaptionId, setSelectedCaptionId] = useState<string>("off");
   const [selectedAudioTrackId, setSelectedAudioTrackId] = useState<string | null>(null);
   const [hasStartedPlayback, setHasStartedPlayback] = useState(false);
@@ -647,7 +676,22 @@ export const Player: React.FC<PlayerProps> = ({
     (hasSelectedAlternateAudio || (!!selectedQuality && !selectedQuality.hasAudio));
 
   const { level: volumeLevelNow, maxLevel, setLevel: setVolumeLevel, gain: boostGain } = useVolumeLevel();
-  useVideoEq(videoRef, audioRef, usesExternalAudio ? selectedAudioTrack?.localUrl ?? null : null, boostGain);
+  // The same steps as the wheel over the volume slider: up is louder, and up from muted unmutes.
+  const wheelVolume = useCallback(
+    (step: -1 | 1) => {
+      const change = wheelVolumeChange(volumeLevelNow, muted, step, maxLevel);
+      if (change.unmute) setMuted(false);
+      if (change.volume !== undefined) setVolumeLevel(change.volume);
+      showVolumeFeedback(change.volume ?? volumeLevelNow, change.unmute ? false : muted);
+    },
+    [maxLevel, muted, setMuted, setVolumeLevel, showVolumeFeedback, volumeLevelNow],
+  );
+  // Lip-sync delay, milliseconds: positive holds the audio back, negative runs it ahead.
+  const [audioDelayMs] = useNumberPref(SETTINGS.VIDEO_AUDIO_DELAY_MS);
+  // Read inside stable callbacks so a slider drag never resubscribes listeners.
+  const audioDelayMsRef = useRef(audioDelayMs);
+  audioDelayMsRef.current = audioDelayMs;
+  useVideoEq(videoRef, audioRef, usesExternalAudio ? selectedAudioTrack?.localUrl ?? null : null, boostGain, audioDelayMs);
   useReportVideoAspect(videoRef, currentVideoId);
   const adaptiveEnabled = useAppSettingsStore((state) => state.values[SETTINGS.ADAPTIVE_PLAYER_SIZE_ENABLED] !== "false");
   const videoAspect = usePlayerStore((state) => state.videoAspect);
@@ -659,6 +703,15 @@ export const Player: React.FC<PlayerProps> = ({
   const sphericalPicked = sphericalChoice && sphericalChoice.videoId === currentVideoId ? sphericalChoice.shown : null;
   // The small player shows the flat picture, as on Android.
   const showsSpherical = !isPipMode && !sphericalUnavailable && (sphericalPicked ?? projection !== null);
+  const [statsVisible, setStatsVisible] = useState(false);
+  const toggleStats = useCallback(() => setStatsVisible((value) => !value), []);
+  const zoom = useVideoZoom({
+    videoRef,
+    frameRef: contentRef,
+    enabled: !isPipMode && !showsSpherical,
+    videoFit,
+    resetKey: currentVideoId,
+  });
   const lookAround = useRef<LookAround | null>(null);
   const [lookSpeed] = useLookSpeed();
   const onSphericalUnavailable = useCallback(() => {
@@ -1331,17 +1384,19 @@ export const Player: React.FC<PlayerProps> = ({
       nextTime = dur > 0 ? Math.min(Math.max(time, 0), dur) : Math.max(time, 0);
       nextTime = sponsorSkipTarget(nextTime) ?? nextTime;
     }
-    video.currentTime = nextTime;
+    frameHold.around({ kind: "seek", target: nextTime }, () => {
+      video.currentTime = nextTime;
+    });
     if (audio) {
       audioHoldRef.current = false;
       lastAudioResyncAtRef.current = performance.now();
       try {
-        audio.currentTime = nextTime;
+        audio.currentTime = externalAudioTargetTime(nextTime, audioDelayMsRef.current);
       } catch {
       }
     }
     setCurrentTime(nextTime);
-  }, [duration, isLive, setCurrentTime, sponsorSkipTarget]);
+  }, [duration, frameHold, isLive, setCurrentTime, sponsorSkipTarget]);
 
   // Letting go of the seek bar inside such a segment skips it too.
   const wasScrubbingRef = useRef(false);
@@ -1527,7 +1582,7 @@ export const Player: React.FC<PlayerProps> = ({
   ]);
 
   const realignExternalAudioClock = useCallback(
-    (audio: HTMLAudioElement, video: HTMLVideoElement, force: boolean) => {
+    (audio: HTMLAudioElement, video: HTMLVideoElement, force: boolean, delayMs = 0) => {
       const now = performance.now();
       if (!force) {
         if (now - lastAudioResyncAtRef.current < AUDIO_RESYNC_MIN_INTERVAL_MS) return false;
@@ -1535,7 +1590,7 @@ export const Player: React.FC<PlayerProps> = ({
       }
       lastAudioResyncAtRef.current = now;
       try {
-        audio.currentTime = video.currentTime;
+        audio.currentTime = externalAudioTargetTime(video.currentTime, delayMs);
       } catch {
         return false;
       }
@@ -1566,6 +1621,7 @@ export const Player: React.FC<PlayerProps> = ({
     const video = videoRef.current;
     const audio = audioRef.current;
     if (!video || !audio || !usesExternalAudio) return;
+    const delayMs = audioDelayMsRef.current;
 
     // WebKitGTK flushes the GStreamer audio pipeline on every playbackRate
     // assignment, so each write is an audible glitch there. Never write a
@@ -1579,7 +1635,7 @@ export const Player: React.FC<PlayerProps> = ({
 
     if (hard) {
       audioHoldRef.current = false;
-      realignExternalAudioClock(audio, video, true);
+      realignExternalAudioClock(audio, video, true, delayMs);
       applyAudioRate(playbackRate);
       resumeExternalAudioPlayback(audio, video);
       return;
@@ -1590,7 +1646,9 @@ export const Player: React.FC<PlayerProps> = ({
       clearMediaBuffering();
     }
 
-    const drift = audio.currentTime - video.currentTime;
+    // Drift against the delay's target, not the video clock: a clock sitting
+    // on its target is in sync, and the tolerance/hold rules keep working.
+    const drift = externalAudioDrift(audio.currentTime, video.currentTime, delayMs);
     const action = decideExternalAudioSync({
       drift,
       held: audioHoldRef.current,
@@ -1623,7 +1681,7 @@ export const Player: React.FC<PlayerProps> = ({
         resumeExternalAudioPlayback(audio, video);
         return;
       case "realign":
-        realignExternalAudioClock(audio, video, true);
+        realignExternalAudioClock(audio, video, true, delayMs);
         applyAudioRate(playbackRate);
         resumeExternalAudioPlayback(audio, video);
         return;
@@ -1644,6 +1702,18 @@ export const Player: React.FC<PlayerProps> = ({
     const interval = window.setInterval(() => syncExternalAudio(false), 250);
     return () => window.clearInterval(interval);
   }, [isSourceSwitching, syncExternalAudio, usesExternalAudio]);
+
+  // A delay change smaller than the drift tolerance would never move the clock
+  // on its own, so resync once the slider settles instead of seeking on every
+  // drag step (a seek restarts the audio element's fetch and decode).
+  const prevAudioDelayMsRef = useRef(audioDelayMs);
+  useEffect(() => {
+    if (prevAudioDelayMsRef.current === audioDelayMs) return;
+    prevAudioDelayMsRef.current = audioDelayMs;
+    if (!usesExternalAudio) return;
+    const timer = window.setTimeout(() => syncExternalAudio(true), 400);
+    return () => window.clearTimeout(timer);
+  }, [audioDelayMs, usesExternalAudio, syncExternalAudio]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -2040,7 +2110,14 @@ export const Player: React.FC<PlayerProps> = ({
 
       mediaBufferingRef.current = true;
       bufferingStartedAtRef.current = video.currentTime;
-      setIsBuffering(true);
+      if (bufferingTimerRef.current === null) {
+        bufferingTimerRef.current = window.setTimeout(() => {
+          bufferingTimerRef.current = null;
+          if (mediaBufferingRef.current) {
+            setIsBuffering(true);
+          }
+        }, BUFFERING_SPINNER_DELAY_MS);
+      }
       if (waitingSinceRef.current === null) waitingSinceRef.current = Date.now();
       stallCountRef.current += 1;
       if (usesExternalAudio) {
@@ -2080,8 +2157,8 @@ export const Player: React.FC<PlayerProps> = ({
       }
 
       audioHoldRef.current = false;
-      if (Math.abs(audio.currentTime - video.currentTime) > AUDIO_DRIFT_TOLERANCE_SECONDS) {
-        realignExternalAudioClock(audio, video, postSwitchRealignPendingRef.current);
+      if (Math.abs(externalAudioDrift(audio.currentTime, video.currentTime, audioDelayMsRef.current)) > AUDIO_DRIFT_TOLERANCE_SECONDS) {
+        realignExternalAudioClock(audio, video, postSwitchRealignPendingRef.current, audioDelayMsRef.current);
       }
       postSwitchRealignPendingRef.current = false;
       if (Math.abs(audio.playbackRate - playbackRate) > 0.001) {
@@ -2176,6 +2253,7 @@ export const Player: React.FC<PlayerProps> = ({
     retrySourceFiredRef.current = false;
 
     clearMediaBuffering();
+    frameHold.release();
     videoProgressSampleRef.current = null;
     postSwitchRealignPendingRef.current = true;
 
@@ -2201,7 +2279,7 @@ export const Player: React.FC<PlayerProps> = ({
         }
       }
     }
-  }, [clearMediaBuffering, mediaIdentity, resumeTime]);
+  }, [clearMediaBuffering, frameHold, mediaIdentity, resumeTime]);
 
   useEffect(() => {
     if (!isSourceSwitching) return;
@@ -2244,7 +2322,9 @@ export const Player: React.FC<PlayerProps> = ({
     const audio = audioRef.current;
     if (!audio || !video || !usesExternalAudio || isSourceSwitching) return;
 
-    audio.playbackRate = playbackRate;
+    if (Math.abs(audio.playbackRate - playbackRate) > 0.001) {
+      audio.playbackRate = playbackRate;
+    }
     audio.preservesPitch = true;
     audio.volume = muted ? 0 : outputVolume;
     audio.muted = muted || volume === 0;
@@ -2256,7 +2336,7 @@ export const Player: React.FC<PlayerProps> = ({
       audioRecoveryAttemptsRef.current = 0;
       lastAudioResyncAtRef.current = performance.now();
       try {
-        audio.currentTime = video.currentTime;
+        audio.currentTime = externalAudioTargetTime(video.currentTime, audioDelayMsRef.current);
       } catch {
       }
     }
@@ -2294,14 +2374,20 @@ export const Player: React.FC<PlayerProps> = ({
     const video = videoRef.current;
     const audio = audioRef.current;
     if (video) {
-      video.playbackRate = playbackRate;
-      video.preservesPitch = true;
+      if (Math.abs(video.playbackRate - playbackRate) > 0.001) {
+        frameHold.around({ kind: "rate" }, () => {
+          video.playbackRate = playbackRate;
+          video.preservesPitch = true;
+        });
+      }
     }
     if (audio) {
-      audio.playbackRate = playbackRate;
-      audio.preservesPitch = true;
+      if (Math.abs(audio.playbackRate - playbackRate) > 0.001) {
+        audio.playbackRate = playbackRate;
+        audio.preservesPitch = true;
+      }
     }
-  }, [playbackRate]);
+  }, [frameHold, playbackRate]);
 
   useEffect(() => () => {
     const controller = windowFullscreenControllerRef.current;
@@ -2309,6 +2395,13 @@ export const Player: React.FC<PlayerProps> = ({
     setIsFullscreen(false);
     if (ownsFullscreen) void syncNativeFullscreen(false);
   }, [setIsFullscreen, syncNativeFullscreen]);
+
+  useEffect(() => () => {
+    if (bufferingTimerRef.current !== null) {
+      window.clearTimeout(bufferingTimerRef.current);
+      bufferingTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -2326,12 +2419,9 @@ export const Player: React.FC<PlayerProps> = ({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isInteractiveMediaTarget(event.target) || musicOwnsKeyboard(event.target)) return;
-      const target = event.target as HTMLElement | null;
-      if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable) return;
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.defaultPrevented || musicOwnsKeyboard(event.target) || keyBelongsToTarget(event.target, event.key)) return;
 
-      const action = videoPlayerKeyAction(event.key, event.shiftKey);
+      const action = videoPlayerKeyAction(event);
       if (action && action.kind !== "exit-fullscreen") event.preventDefault();
       switch (action?.kind) {
         case "toggle-play":
@@ -2425,8 +2515,58 @@ export const Player: React.FC<PlayerProps> = ({
         case "seek-to-fraction":
           if (!isLive && duration > 0) seekTo(duration * action.fraction);
           break;
+        case "toggle-loop":
+          toggleLoopSetting();
+          break;
+        case "next-resize": {
+          const { videoFit: fit, setVideoFit } = usePlayerStore.getState();
+          setVideoFit(VIDEO_FITS[(VIDEO_FITS.indexOf(fit) + 1) % VIDEO_FITS.length]!);
+          break;
+        }
+        case "save-frame":
+          void saveVideoFrame(videoRef.current, zoom.visibleRect(), title, notifyPlayer);
+          break;
+        case "copy-frame":
+          void copyVideoFrame(videoRef.current, zoom.visibleRect(), notifyPlayer);
+          break;
+        case "copy-link-at-time": {
+          const id = usePlayerStore.getState().currentVideo?.id;
+          if (!id || isLocalMediaId(id)) break;
+          void copyText(youtubeWatchUrl(id, usePlayerStore.getState().currentTime)).then((copied) =>
+            notifyPlayer(getString(copied ? "player_timed_url_copied" : "player_url_copy_failed")),
+          );
+          break;
+        }
+        case "toggle-stats":
+          toggleStats();
+          break;
+        case "normal-speed":
+          setPlaybackRate(1);
+          break;
+        case "toggle-chapters": {
+          const { isChaptersPanelOpen, setIsChaptersPanelOpen } = usePlayerStore.getState();
+          setIsChaptersPanelOpen(!isChaptersPanelOpen);
+          break;
+        }
+        case "watch":
+          sendWatchCommand(action.command);
+          break;
+        case "zoom-in":
+          zoom.zoomBy(ZOOM_STEP);
+          break;
+        case "zoom-out":
+          zoom.zoomBy(1 / ZOOM_STEP);
+          break;
+        case "zoom-reset":
+          zoom.reset();
+          break;
         case "look":
-          lookAround.current?.key(action.key);
+          if (lookAround.current) {
+            lookAround.current.key(action.key);
+          } else {
+            const steps = PAN_KEY_STEPS[action.key];
+            if (steps) zoom.panStep(steps[0], steps[1]);
+          }
           break;
       }
       revealControls();
@@ -2461,6 +2601,11 @@ export const Player: React.FC<PlayerProps> = ({
     togglePictureInPicture,
     togglePlay,
     volume,
+    zoom,
+    toggleLoopSetting,
+    title,
+    toggleStats,
+    setPlaybackRate,
   ]);
 
   const handleLoadedMetadata = () => {
@@ -2475,7 +2620,7 @@ export const Player: React.FC<PlayerProps> = ({
       video.currentTime = restoredTime;
       if (audio) {
         try {
-          audio.currentTime = restoredTime;
+          audio.currentTime = externalAudioTargetTime(restoredTime, audioDelayMsRef.current);
         } catch {
         }
       }
@@ -2500,7 +2645,7 @@ export const Player: React.FC<PlayerProps> = ({
     if (!video || !audio) return;
 
     audioHoldRef.current = false;
-    realignExternalAudioClock(audio, video, true);
+    realignExternalAudioClock(audio, video, true, audioDelayMsRef.current);
 
     if ((desiredPlayingRef.current || isPlaying) && usesExternalAudio && !isSourceSwitching) {
       void audio.play().catch(() => {});
@@ -2529,7 +2674,7 @@ export const Player: React.FC<PlayerProps> = ({
       audio.removeEventListener("loadedmetadata", onReloaded);
       lastAudioResyncAtRef.current = performance.now();
       try {
-        audio.currentTime = resumeAt;
+        audio.currentTime = externalAudioTargetTime(resumeAt, audioDelayMsRef.current);
       } catch {
       }
       resumeExternalAudioPlayback(audio, video);
@@ -2648,6 +2793,7 @@ export const Player: React.FC<PlayerProps> = ({
       {showAmbient && <AmbientGlow videoRef={videoRef} intensity={ambient.intensity} spread={ambient.glow} />}
 
       <div
+        ref={contentRef}
         data-player-content
         // Inset, not h-full: WebKit resolves a percentage height against the root's uncapped aspect
         // ratio, so in theater mode h-full ran past max-h and over the page below.
@@ -2728,6 +2874,14 @@ export const Player: React.FC<PlayerProps> = ({
         }}
         className={cx("relative z-10 h-full w-full", VIDEO_FIT_CLASS[isPipMode ? "fit" : videoFit], showsSpherical && "opacity-0")}
       />
+      {frameHold.enabled && !showsSpherical && (
+        <canvas
+          ref={frameHold.canvasRef}
+          hidden
+          aria-hidden="true"
+          className={cx("pointer-events-none absolute inset-0 z-10 h-full w-full", VIDEO_FIT_CLASS[isPipMode ? "fit" : videoFit])}
+        />
+      )}
       {showsSpherical && (
         <SphericalView
           videoRef={videoRef}
@@ -2779,6 +2933,12 @@ export const Player: React.FC<PlayerProps> = ({
         settingsOpen={settingsOpen}
         onCloseSettings={closeSettings}
         lookAround={showsSpherical ? lookAround : null}
+        zoom={zoom}
+        statsVisible={statsVisible}
+        onToggleStats={toggleStats}
+        wheelAction={wheelAction}
+        onWheelVolume={wheelVolume}
+        swipeToScrub={trackpadGestures}
       />
 
       {pendingQualitySwitch && (
@@ -2933,6 +3093,7 @@ export const Player: React.FC<PlayerProps> = ({
         selectedCaptionId={selectedCaptionId}
         setSelectedCaptionId={setSelectedCaptionId}
         audioTracks={audioTracks}
+        usesExternalAudio={usesExternalAudio}
         selectedAudioTrackId={selectedAudioTrackId}
         setSelectedAudioTrackId={setSelectedAudioTrackId}
         muted={muted}

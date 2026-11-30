@@ -4,7 +4,7 @@ import { useBlockedKeywordMatch, useFeedActionsStore } from '../../store/useFeed
 import { useBlockedRevealStore } from '../../lib/blockedContent';
 import { BlockedVideoCard } from './BlockedVideoCard';
 import { useLiveStore } from '../../store/useLiveStore';
-import { Plus, Ban, Bell, BellRing, Check, Info, ListStart, MoreVertical, Trash2, GripHorizontal, Sparkles, Eye, EyeOff, Clock, ListPlus, ListVideo, Download, User, Play, Share2 } from 'lucide-react';
+import { Plus, Ban, Bell, BellRing, Check, Info, ListStart, MoreVertical, Trash2, GripHorizontal, ThumbsUp, Eye, EyeOff, Clock, ListPlus, ListVideo, Download, User, Play, Share2 } from 'lucide-react';
 import type { VideoSummary } from '../../types/video';
 import { Button } from '../ui/Button';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -17,8 +17,9 @@ import { getVideoDetails } from '../../lib/api/youtube';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useAppSettingsStore } from '../../store/useAppSettingsStore';
 import { useChannelAvatar } from '../../lib/useChannelAvatar';
-import { isUnavailableYoutubeThumbnail, resolveYoutubeThumbnailCandidates, upgradeAvatarUrl, avatarSize } from '../../lib/thumbnails';
-import { IS_LINUX_RUNTIME } from '../../lib/platform';
+import { isUnavailableYoutubeThumbnail, isYoutubeVideoId, resolveYoutubeThumbnailCandidates, upgradeAvatarUrl, avatarSize } from '../../lib/thumbnails';
+import { thumbnailColorSample } from '../../lib/thumbnailTiers';
+import { IS_LINUX_RUNTIME, hoverMotion } from '../../lib/platform';
 import { useProxiedImageUrl } from '../../lib/useProxiedImageUrl';
 import { SETTINGS } from '../../lib/settings/schema';
 import type { MenuAnchor } from '../ui/AnchoredPortalMenu';
@@ -36,18 +37,19 @@ import { isWatched as isWatchedPosition, type WatchedThreshold } from '../../lib
 import { ThumbnailWatchProgress } from './ThumbnailWatchProgress';
 import { VideoDetailsDialog } from './VideoDetailsDialog';
 import { useUiStore } from '../../store/useUiStore';
-import { showSaveFailedToast, showSaveToast } from '../../lib/saveToast';
+import { showSaveToast } from '../../lib/saveToast';
+import { toggleWatchLaterWithToast } from '../../lib/watchLaterToggle';
 import { usePlaylistModalStore } from '../../store/usePlaylistModalStore';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useDownloadStore } from '../../store/useDownloadStore';
 import { useDownloadsLibraryStore } from '../../store/useDownloadsLibraryStore';
 import { findDownloadedRecord, useIsDownloaded } from '../../lib/useDownloads';
-import { extractDominantColorFromImage, type Rgb } from '../../lib/useDominantColor';
+import { useDominantColor } from '../../lib/useDominantColor';
 import { formatPublishedText, formatYouTubeRelativeTime } from '../../lib/publishedDate';
 import { ColorWash, COLOR_WASH_HOST } from '../ui/ColorWash';
-import { CardPills, ChannelLabel, CollabAvatars, UpcomingBadge } from "./CardMeta";
+import { CardByline, CardPills, ChannelLabel, CollabAvatars, UpcomingBadge } from "./CardMeta";
 import { collaboratorsByline } from "../../lib/collaborators";
-import { backgroundTabClickProps, openedInBackgroundTab, routeForVideo } from '../../lib/openTarget';
+import { backgroundTabClickProps, cardKeyboardProps, openedInBackgroundTab, routeForVideo } from '../../lib/openTarget';
 import { openActions } from '../common/openActions';
 import { isLocalMediaId } from '../../lib/localMediaId';
 import { alignToEnd, growFromPoint } from "../../lib/direction";
@@ -75,8 +77,11 @@ export interface VideoCardProps {
   reason?: string;
   /** A short line under the card's details saying why it is here. */
   reasonLine?: string;
-  /** Whether the card is drawn wider than `hqdefault`; left out, the screen's pixel ratio decides. */
-  highResThumbnail?: boolean;
+  /**
+   * The widest the thumbnail is drawn, in CSS px, so it loads the smallest file that stays sharp.
+   * Rows know their own width; a grid card left without one lets the screen's pixel ratio decide.
+   */
+  thumbnailWidth?: number;
   /** Drawn over the thumbnail, such as a download's progress. */
   thumbnailOverlay?: React.ReactNode;
   /** Replaces what Remove download does in the menu, for a list that offers Undo. */
@@ -87,13 +92,13 @@ export interface VideoCardProps {
   searchQuery?: string;
 }
 
-/*
-  CORS mode exists solely so the hover wash can read the thumbnail's pixels back
-  off a canvas. That readback is disabled on Linux (WebKitGTK composites on the
-  CPU), where the only thing the attribute still buys is a stricter fetch that
-  cannot reuse a plain cached image.
-*/
-const THUMBNAIL_CROSS_ORIGIN = IS_LINUX_RUNTIME ? undefined : 'anonymous';
+
+// The widest each row layout draws its thumbnail: `w-40`, `sm:w-48` and `xl:w-[360px]`.
+const ROW_THUMBNAIL_WIDTHS: Partial<Record<NonNullable<VideoCardProps['variant']>, number>> = {
+  compact: 160,
+  list: 192,
+  search: 360,
+};
 
 function formatDuration(seconds?: number | null) {
   if (!seconds) return '';
@@ -144,7 +149,7 @@ function VideoCardComponent({
   showAddedDate = false,
   reason,
   reasonLine,
-  highResThumbnail,
+  thumbnailWidth,
   thumbnailOverlay,
   onRemoveDownload,
   menuActions: ownMenuActions,
@@ -177,8 +182,9 @@ function VideoCardComponent({
   const shortsWatched = useWatchedVideoIds(showMenu && !!video.isShort);
   const isWatched = isMarkedWatched || watchedInHistory || shortsWatched.has(video.id);
   const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
-  const [dominantColor, setDominantColor] = useState<Rgb | null>(null);
   const [isHovered, setIsHovered] = useState(false);
+  // The hover wash samples its colour once the pointer first reaches the card, not for every card in a feed.
+  const [washPrimed, setWashPrimed] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const thumbnailRef = useRef<HTMLImageElement>(null);
 
@@ -203,6 +209,7 @@ function VideoCardComponent({
     }
   }, [video, navigate, onPlay, route]);
   const tabClickProps = useMemo(() => backgroundTabClickProps(route), [route]);
+  const cardKeys = useMemo(() => cardKeyboardProps(() => play(), route), [play, route]);
 
   useEffect(() => {
     if (video.isLive) markLive(video.id);
@@ -214,8 +221,6 @@ function VideoCardComponent({
   const isSavedToWatchLater = useWatchLaterStore((s) => s.ids.has(video.id));
   const isReminded = useUpcomingReminderStore((s) => s.ids.has(video.id));
   const toggleReminder = useUpcomingReminderStore((s) => s.toggle);
-  const saveToWatchLater = useWatchLaterStore((s) => s.add);
-  const removeFromWatchLater = useWatchLaterStore((s) => s.remove);
 
   const dearrowEnabled = useSettingsStore((s) => s.dearrowEnabled);
   const titleClampStyle = getTitleClampStyle(
@@ -255,11 +260,18 @@ function VideoCardComponent({
     cardRef,
   );
   const displayTitle = overriddenTitle || originalTitle || video.title;
+  const drawnThumbnailWidth = thumbnailWidth ?? ROW_THUMBNAIL_WIDTHS[variant];
   const thumbnailCandidates = useMemo(
-    () => resolveYoutubeThumbnailCandidates(video.id, overriddenThumbnail || video.thumbnailUrl, highResThumbnail),
-    [highResThumbnail, overriddenThumbnail, video.id, video.thumbnailUrl],
+    () => resolveYoutubeThumbnailCandidates(video.id, overriddenThumbnail || video.thumbnailUrl, drawnThumbnailWidth),
+    [drawnThumbnailWidth, overriddenThumbnail, video.id, video.thumbnailUrl],
   );
-  const { src: displayThumbnail, onError: handleThumbnailError } = useImageFallback(thumbnailCandidates);
+  const {
+    src: displayThumbnail,
+    onError: handleThumbnailError,
+    onLoad: rememberThumbnailLoad,
+    isLast: isLastThumbnail,
+  } = useImageFallback(thumbnailCandidates);
+  const thumbnailWashSample = isYoutubeVideoId(video.id) ? thumbnailColorSample(video.id) : displayThumbnail;
 
   // Channels, live streams, premieres and local files have no storyboard to preview.
   const hoverPreview = isHovered && !isChannel && !isLiveVideo && !video.isUpcoming && !isLocalMediaId(video.id) ? (
@@ -271,22 +283,18 @@ function VideoCardComponent({
     />
   ) : null;
 
+  /*
+    getImageData is a synchronous pixel readback: cheap on GPU-composited
+    webviews, janky on Linux's CPU path (and it fires while the cursor sweeps
+    across cards mid-scroll). The color-mix fallback covers Linux.
+  */
+  const washSample = washPrimed && !IS_LINUX_RUNTIME ? thumbnailWashSample : null;
+  const dominantColor = useDominantColor(washSample);
+
   const handleMouseEnter = useCallback(() => {
     setIsHovered(true);
-    // getImageData is a synchronous pixel readback — cheap on GPU-composited
-    // webviews, janky on Linux's CPU path (and it fires while the cursor
-    // sweeps across cards mid-scroll). The color-mix fallback covers Linux.
-    if (IS_LINUX_RUNTIME) return;
-    const thumbnail = thumbnailRef.current;
-    // `complete` alone is true for a broken image too — the same
-    // `complete && naturalWidth` pair the music cards use.
-    if (!dominantColor && thumbnail?.complete && thumbnail.naturalWidth > 0) {
-      const color = extractDominantColorFromImage(thumbnail);
-      if (color) {
-        setDominantColor(color);
-      }
-    }
-  }, [dominantColor]);
+    setWashPrimed(true);
+  }, []);
 
   const handleMouseLeave = useCallback(() => {
     setIsHovered(false);
@@ -296,19 +304,13 @@ function VideoCardComponent({
     const img = event.currentTarget;
     if (
       isUnavailableYoutubeThumbnail(img) &&
-      displayThumbnail !== thumbnailCandidates[thumbnailCandidates.length - 1]
+      !isLastThumbnail
     ) {
       handleThumbnailError();
       return;
     }
-
-    if (!IS_LINUX_RUNTIME && isHovered && !dominantColor) {
-      const color = extractDominantColorFromImage(img);
-      if (color) {
-        setDominantColor(color);
-      }
-    }
-  }, [displayThumbnail, dominantColor, handleThumbnailError, isHovered, thumbnailCandidates]);
+    rememberThumbnailLoad();
+  }, [handleThumbnailError, isLastThumbnail, rememberThumbnailLoad]);
 
   const handleContextMenu = useCallback((e: React.MouseEvent) => {
     if (isChannel) return;
@@ -349,10 +351,6 @@ function VideoCardComponent({
       : 0;
   const showsProgressBar = isHistoryCard || isContinueCard || progressPercent > 0;
 
-  useEffect(() => {
-    setDominantColor(null);
-  }, [overriddenThumbnail, video.id, video.thumbnailUrl]);
-
   const handleSubscribeToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
     const idToToggle = isChannel ? cleanId : channelId;
@@ -391,36 +389,7 @@ function VideoCardComponent({
 
   const toastItem = { title: displayTitle, image: displayThumbnail, shape: "landscape" as const };
 
-  const handleToggleWatchLater = async () => {
-    const removing = isSavedToWatchLater;
-    try {
-      if (removing) {
-        await removeFromWatchLater(video.id);
-        showSaveToast({
-          destination: { kind: "watchLater" },
-          item: toastItem,
-          removed: true,
-          undo: () => saveToWatchLater(video),
-        });
-        return;
-      }
-
-      await saveToWatchLater(video);
-      showSaveToast({
-        destination: { kind: "watchLater" },
-        item: toastItem,
-        undo: () => removeFromWatchLater(video.id),
-      });
-    } catch (error) {
-      console.error("Failed to update Watch Later", error);
-      showSaveFailedToast({
-        destination: { kind: "watchLater" },
-        item: toastItem,
-        removed: removing,
-        retry: handleToggleWatchLater,
-      });
-    }
-  };
+  const handleToggleWatchLater = () => toggleWatchLaterWithToast(video, toastItem);
 
   const handleAddToQueue = () => {
     const player = usePlayerStore.getState();
@@ -613,7 +582,7 @@ function VideoCardComponent({
     {
       id: "more-like-this",
       label: getString("menu_more_like_this"),
-      icon: <Sparkles size={16} />,
+      icon: <ThumbsUp size={16} />,
       group: "feed",
       onSelect: () => moreLikeThis(video),
     },
@@ -692,7 +661,7 @@ function VideoCardComponent({
         onClick={() => navigate(`/channel/${cleanId}`)}
         className="flex flex-col items-center justify-center p-6 bg-surface rounded-xl border border-chrome-zinc-800 hover:bg-chrome-zinc-900/50 transition-colors group cursor-pointer"
       >
-        <div className="w-24 h-24 rounded-full overflow-hidden mb-4 border border-chrome-zinc-800 group-hover:scale-105 transition-transform duration-300">
+        <div className={`w-24 h-24 rounded-full overflow-hidden mb-4 border border-chrome-zinc-800 ${hoverMotion("group-hover:scale-105 transition-transform duration-300")}`}>
           {channelCardAvatarUrl ? (
             <img
               src={channelCardAvatarUrl}
@@ -738,9 +707,11 @@ function VideoCardComponent({
       >
         <ColorWash active={isHovered} color={dominantColor} alpha={0.2} spread="row" />
         <div
-          className="relative aspect-video w-40 shrink-0 cursor-pointer overflow-hidden rounded-xl bg-surface-container"
+          className="relative aspect-video w-40 shrink-0 cursor-pointer overflow-hidden rounded-xl bg-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           onClick={play}
           {...tabClickProps}
+          {...cardKeys}
+          aria-label={displayTitle}
         >
           {displayThumbnail ? (
             <img
@@ -748,7 +719,6 @@ function VideoCardComponent({
               src={displayThumbnail}
               alt={displayTitle}
               className="h-full w-full object-cover"
-              crossOrigin={THUMBNAIL_CROSS_ORIGIN}
               loading="lazy"
               decoding="async"
               onLoad={handleThumbnailLoad}
@@ -787,11 +757,7 @@ function VideoCardComponent({
           >
             <ChannelLabel name={byline} verified={video.isVerified} />
           </button>
-          <div className="text-[13px] text-chrome-neutral-500">
-            {video.viewCountText && <bdi>{video.viewCountText}</bdi>}
-            {video.viewCountText && publishedText && <span className="mx-1">•</span>}
-            {publishedText && <bdi>{publishedText}</bdi>}
-          </div>
+          <CardByline views={video.viewCountText} published={publishedText} className="text-[13px] text-chrome-neutral-500" />
           <CardPills video={video} />
         </div>
 
@@ -856,7 +822,6 @@ function VideoCardComponent({
               src={displayThumbnail}
               alt={displayTitle}
               className="h-full w-full object-cover"
-              crossOrigin={THUMBNAIL_CROSS_ORIGIN}
               loading="lazy"
               decoding="async"
               onLoad={handleThumbnailLoad}
@@ -889,11 +854,7 @@ function VideoCardComponent({
             >
               {displayTitle}
             </h3>
-            <div className="text-[13px] tabular-nums text-chrome-neutral-400">
-              {video.viewCountText && <bdi>{video.viewCountText}</bdi>}
-              {video.viewCountText && publishedText && <span className="mx-1">•</span>}
-              {publishedText && <bdi>{publishedText}</bdi>}
-            </div>
+            <CardByline views={video.viewCountText} published={publishedText} className="text-[13px] tabular-nums text-chrome-neutral-400" />
             <button
               type="button"
               onClick={(e) => { void handleChannelNavigate(e); }}
@@ -936,19 +897,15 @@ function VideoCardComponent({
             >
               <ChannelLabel name={byline} verified={video.isVerified} />
             </button>
-            <div className="mt-0.5 text-[13px] text-chrome-neutral-500">
-              {showAddedDate && video.addedAtInPlaylist ? (
+            {showAddedDate && video.addedAtInPlaylist ? (
+              <div className="mt-0.5 text-[13px] text-chrome-neutral-500">
                 <span>
                   {getString("playlist_video_added_template", formatYouTubeRelativeTime(video.addedAtInPlaylist))}
                 </span>
-              ) : (
-                <>
-                  {video.viewCountText && <bdi>{video.viewCountText}</bdi>}
-                  {video.viewCountText && publishedText && <span className="mx-1">•</span>}
-                  {publishedText && <bdi>{publishedText}</bdi>}
-                </>
-              )}
-            </div>
+              </div>
+            ) : (
+              <CardByline views={video.viewCountText} published={publishedText} className="mt-0.5 text-[13px] text-chrome-neutral-500" />
+            )}
             {reasonLine && <p className="truncate text-[13px] text-chrome-neutral-500">{reasonLine}</p>}
             <CardPills video={video} />
           </div>
@@ -981,17 +938,18 @@ function VideoCardComponent({
     >
       <ColorWash active={isHovered} color={dominantColor} alpha={0.2} />
       <div
-        className="relative w-full aspect-video rounded-xl overflow-hidden bg-chrome-zinc-900 cursor-pointer"
+        className="relative w-full aspect-video rounded-xl overflow-hidden bg-chrome-zinc-900 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         onClick={play}
-          {...tabClickProps}
+        {...tabClickProps}
+        {...cardKeys}
+        aria-label={displayTitle}
       >
         {displayThumbnail ? (
           <img
             ref={thumbnailRef}
             src={displayThumbnail}
             alt={displayTitle}
-            className={`w-full h-full object-cover${IS_LINUX_RUNTIME ? "" : " transition-transform duration-300 group-hover:scale-[1.03]"}`}
-            crossOrigin={THUMBNAIL_CROSS_ORIGIN}
+            className={`w-full h-full object-cover ${hoverMotion("transition-transform duration-300 group-hover:scale-[1.03]")}`}
             loading="lazy"
             decoding="async"
             onLoad={handleThumbnailLoad}
@@ -1076,11 +1034,7 @@ function VideoCardComponent({
           </div>
 
           {/* View Count + Published */}
-          <div className="text-chrome-zinc-500 text-[13px]">
-            {video.viewCountText && <bdi>{video.viewCountText}</bdi>}
-            {video.viewCountText && publishedText && <span className="mx-1">•</span>}
-            {publishedText && <bdi>{publishedText}</bdi>}
-          </div>
+          <CardByline views={video.viewCountText} published={publishedText} className="text-chrome-zinc-500 text-[13px]" />
           {reasonLine && <p className="truncate text-[13px] text-chrome-neutral-500">{reasonLine}</p>}
           <CardPills video={video} />
         </div>

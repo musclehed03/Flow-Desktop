@@ -5,6 +5,7 @@ import { Button } from '../components/ui/Button';
 import { Chip } from '../components/ui/Chip';
 import { IconButton } from '../components/ui/IconButton';
 import { Select } from '../components/ui/Select';
+import { ShelfActionButton } from '../components/ui/ShelfActionButton';
 import { VideoGrid } from '../components/video/VideoGrid';
 import { getString } from '../lib/i18n/index';
 import { EXPLORE_DESTINATIONS, exploreDestinationFrom, shelvesWithShorts, useExplore } from '../lib/useExplore';
@@ -12,6 +13,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useShortsEnabled, videosWithShorts } from '../lib/useShortsContent';
 import { useInfiniteScroll } from '../lib/useInfiniteScroll';
 import { REGION_OPTIONS } from '../lib/regionOptions';
+import { usePageRefresh } from '../lib/pageRefresh';
 import type { VideoSummary } from '../types/video';
 
 type ExploreCategoriesProps = {
@@ -25,6 +27,7 @@ const SHELF_PREVIEW = 8;
 export default function ExploreCategories({ onPlay, onAddToQueue }: ExploreCategoriesProps) {
   const [searchParams] = useSearchParams();
   const explore = useExplore(exploreDestinationFrom(searchParams.get('d')));
+  usePageRefresh(explore.refresh);
   const { page, loading, error, seeAll, region } = explore;
   const shortsEnabled = useShortsEnabled();
   const shelves = useMemo(() => shelvesWithShorts(page?.shelves ?? [], shortsEnabled), [page, shortsEnabled]);
@@ -142,13 +145,7 @@ export default function ExploreCategories({ onPlay, onAddToQueue }: ExploreCateg
                 <div className="mb-3 flex items-center justify-between px-1">
                   <h2 dir="auto" className="text-xl font-bold tracking-tight text-chrome-neutral-100">{shelf.title}</h2>
                   {shelf.more && (
-                    <button
-                      type="button"
-                      onClick={() => explore.openSeeAll(shelf)}
-                      className="text-sm font-medium text-chrome-neutral-400 transition-colors duration-200 ease-out hover:text-chrome-neutral-100"
-                    >
-                      {getString('explore_see_all')}
-                    </button>
+                    <ShelfActionButton label={getString('explore_see_all')} onClick={() => explore.openSeeAll(shelf)} />
                   )}
                 </div>
                 <VideoGrid

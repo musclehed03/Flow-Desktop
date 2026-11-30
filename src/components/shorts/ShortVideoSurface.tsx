@@ -43,6 +43,7 @@ import { ShortScrubber, ShortStats, ShortSubtitles } from "./ShortTimeViews";
 import { noteShortEnded, noteShortProgress } from "../../lib/shortViews";
 import { listenForShortsKeys } from "../../lib/shortsKeys";
 import { useVideoEq } from "../../lib/audio/useVideoEq";
+import { useNumberPref } from "../../lib/usePreference";
 import { videoEqAvailable } from "../../lib/audio/mediaEqEngine";
 import { useEqActive } from "../../lib/audio/eq/useEqualizer";
 import { useEqStore } from "../../store/useEqStore";
@@ -186,7 +187,10 @@ export function ShortVideoSurface({
 
   const useDirect = !!videoUrl;
   const hasSeparateAudio = useDirect && !!audioUrl && audioUrl !== videoUrl;
-  useVideoEq(videoRef, audioRef, hasSeparateAudio ? audioUrl : null, 1);
+  // The lip-sync delay's positive half reaches shorts through the equalizer's
+  // delay node; the clock-offset half lives in the watch player only.
+  const [audioDelayMs] = useNumberPref(SETTINGS.VIDEO_AUDIO_DELAY_MS);
+  useVideoEq(videoRef, audioRef, hasSeparateAudio ? audioUrl : null, 1, audioDelayMs);
   const eqActive = useEqActive();
   const eqEditorHosted = useEqStore((s) => s.editorHosted);
   const openEqEditor = useEqStore((s) => s.setEditorOpen);
@@ -232,11 +236,11 @@ export function ShortVideoSurface({
   useEffect(() => {
     const video = videoRef.current;
     const audio = audioRef.current;
-    if (video) {
+    if (video && Math.abs(video.playbackRate - playbackRate) > 0.001) {
       video.playbackRate = playbackRate;
       video.preservesPitch = true;
     }
-    if (audio) {
+    if (audio && Math.abs(audio.playbackRate - playbackRate) > 0.001) {
       audio.playbackRate = playbackRate;
       audio.preservesPitch = true;
     }
@@ -308,7 +312,9 @@ export function ShortVideoSurface({
         audio.loop = shouldLoop;
         audio.muted = mutedRef.current;
         audio.volume = volumeRef.current;
-        audio.playbackRate = playbackRate;
+        if (Math.abs(audio.playbackRate - playbackRate) > 0.001) {
+          audio.playbackRate = playbackRate;
+        }
         audio.preservesPitch = true;
       }
 
@@ -430,7 +436,9 @@ export function ShortVideoSurface({
     if (audio.getAttribute("src") === audioUrl) return;
     lastAudioResyncAtRef.current = performance.now();
     audio.src = audioUrl;
-    audio.playbackRate = playbackRate;
+    if (Math.abs(audio.playbackRate - playbackRate) > 0.001) {
+      audio.playbackRate = playbackRate;
+    }
     audio.preservesPitch = true;
     audio.currentTime = video.currentTime;
     if (!video.paused && !userPausedRef.current) void audio.play().catch(() => {});

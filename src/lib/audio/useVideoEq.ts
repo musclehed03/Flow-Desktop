@@ -7,14 +7,19 @@ import { changesSound } from "./eq/stateOps";
 import { MediaEqEngine } from "./mediaEqEngine";
 
 /**
- * Applies the shared equalizer and the volume boost to one video player. `audioKey` changes whenever the separate
- * adaptive-playback <audio> element mounts, unmounts or changes, so the engine follows it.
+ * Applies the shared equalizer, the volume boost and the lip-sync delay to one
+ * video player. `audioKey` changes whenever the separate adaptive-playback
+ * <audio> element mounts, unmounts or changes, so the engine follows it.
+ * `delayMs` is the positive half of the audio delay: the video element's own
+ * sound through the equalizer's delay node (the negative half, and the whole
+ * delay for the separate audio element, is the clock offset in the player).
  */
 export function useVideoEq(
   videoRef: RefObject<HTMLVideoElement | null>,
   audioRef: RefObject<HTMLAudioElement | null>,
   audioKey: string | null,
   boostGain: number,
+  delayMs: number,
 ): void {
   const engineRef = useRef<MediaEqEngine | null>(null);
 
@@ -48,4 +53,8 @@ export function useVideoEq(
   useEffect(() => {
     engineRef.current?.setBoost(boostGain);
   }, [boostGain]);
+
+  useEffect(() => {
+    engineRef.current?.setDelay(delayMs);
+  }, [delayMs]);
 }

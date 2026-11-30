@@ -48,6 +48,7 @@ import MusicMixPage from "./pages/music/MusicMixPage";
 import ArtistPage from "./pages/music/ArtistPage";
 import ArtistItemsPage from "./pages/music/ArtistItemsPage";
 import MusicCollectionPage from "./pages/music/MusicCollectionPage";
+import MusicStatsPage from "./pages/music/MusicStatsPage";
 import Search from "./pages/Search";
 import ExploreCategories from "./pages/ExploreCategories";
 import Subscriptions from "./pages/Subscriptions";
@@ -88,8 +89,15 @@ import { MusicTrayController } from "./components/tray/MusicTrayController";
 import { ShellPagesController } from "./components/tray/ShellPagesController";
 import { GlobalMediaKeysController } from "./components/shortcuts/GlobalMediaKeysController";
 import { KeyboardHelpHost } from "./components/shortcuts/KeyboardHelpHost";
+import { SequenceHint } from "./components/shortcuts/SequenceHint";
+import { SwipeNavigationHost } from "./components/gestures/SwipeNavigationHost";
+import { PinchGridHost } from "./components/gestures/PinchGridHost";
+import { useAppShortcuts } from "./lib/shortcuts/useAppShortcuts";
+import { useCardArrowKeys } from "./lib/useCardArrowKeys";
+import { useInterfaceZoom } from "./lib/interfaceZoom";
 import { CrashReportHost } from "./components/diagnostics/CrashReportHost";
 import { ScrobbleController } from "./components/scrobbling/ScrobbleController";
+import { LastfmController } from "./components/scrobbling/LastfmController";
 import { HistorySettleController } from "./components/sync/HistorySettleController";
 import { WellbeingController } from "./components/settings/WellbeingController";
 import { DownloadDialog } from "./components/downloads/DownloadDialog";
@@ -99,7 +107,7 @@ import { UpdateManager } from "./components/updater/UpdateManager";
 import { ConfirmHost } from "./components/common/ConfirmHost";
 import { NoteEditorHost } from "./components/note/NoteEditorHost";
 import { ThemeController } from "./lib/useTheme";
-import { useTabHistoryShortcuts } from "./lib/tabs/useTabHistoryShortcuts";
+import { useTabHistoryMouseButtons } from "./lib/tabs/useTabHistoryMouseButtons";
 import { installTabPlaybackSync } from "./lib/tabs/tabPlayback";
 import { useTabShortcuts } from "./lib/tabs/useTabShortcuts";
 import { useActiveTabTitle } from "./lib/tabs/useActiveTabTitle";
@@ -158,7 +166,10 @@ function App() {
   useSlowGraphicsNotice(IS_MAIN_WINDOW && IS_LINUX_RUNTIME && location.pathname !== "/onboarding");
   useStartupSubscriptionRefresh();
   useImageProxyBootstrap();
-  useTabHistoryShortcuts();
+  useTabHistoryMouseButtons();
+  useAppShortcuts();
+  useCardArrowKeys();
+  useInterfaceZoom();
   useEffect(installTabPlaybackSync, []);
   useTabShortcuts();
   useActiveTabTitle();
@@ -274,6 +285,7 @@ function App() {
             } />
             <Route path="player" element={<PlayerHub />} />
             <Route path="music/moods" element={<MusicMoodsPage />} />
+            <Route path="music/stats" element={<MusicStatsPage />} />
             <Route path="music/browse" element={<MusicBrowsePage />} />
             <Route path="music/mix/:id" element={<MusicMixPage />} />
             <Route path="music/artist/:artistId" element={
@@ -392,6 +404,7 @@ function App() {
           <GlobalMediaKeysController />
           <ShellPagesController />
           <ScrobbleController />
+          <LastfmController />
           <HistorySettleController />
           <WellbeingController />
         </>
@@ -414,6 +427,9 @@ function App() {
       <ProfileSwitchOverlay />
       <NoteEditorHost />
       <KeyboardHelpHost />
+      <SequenceHint />
+      <SwipeNavigationHost />
+      <PinchGridHost />
       <ConfirmHost />
       <ToastHost />
     </div>
