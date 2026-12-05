@@ -1,0 +1,14 @@
+FLOW DESKTOP CHANGE LOG
+VERSION: 0.1.0-beta6
+DATE: 2026-12-05
+STATUS: PRE-RELEASE
+
+ABOUT
+Flow Desktop is a privacy-first YouTube and YouTube Music client - no account, no ads, no analytics, no telemetry. It is the desktop companion to Flow for Android.
+
+PLAYER
+- The player now shows the same controls in regular, theater and fullscreen, instead of hiding some in each mode. A control that can't be used where you are stays put, greyed out with a reason, instead of vanishing.
+- The settings gear menu closes when you click or Tab away from it, and Escape closes the topmost open panel first (settings, queue, chapters, chat) before leaving fullscreen.
+- Queue, chapters and comments are reachable in every player mode, and the comments button scrolls to the comments when you're not in fullscreen.
+- The queue autoplay, auto picture-in-picture, pop-out window and pop out on minimize settings now say plainly what they do.
+- A new Deviant Controls switch in the player settings menu hides the Deviant Controls button from the player. The controls themselves stay available in Settings > Appearance.
