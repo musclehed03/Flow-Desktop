@@ -79,6 +79,7 @@ import { adaptivePlayerAspect, useReportVideoAspect } from "../../lib/adaptivePl
 import { IS_LINUX_RUNTIME } from "../../lib/platform";
 import { keyBelongsToTarget } from "../../lib/shortcuts/target";
 import { videoPlayerKeyAction } from "../../lib/videoPlayerKeys";
+import { topmostOpenPanel } from "../../lib/playerMenuDismiss";
 import { IS_MAIN_WINDOW } from "../../lib/appWindow";
 import { useAmbientSettings } from "../../lib/ambient/useAmbientSettings";
 import { AmbientGlow } from "./AmbientGlow";
@@ -2476,12 +2477,29 @@ export const Player: React.FC<PlayerProps> = ({
           setMuted((value) => !value);
           showVolumeFeedback(volume, !muted);
           break;
-        case "exit-fullscreen":
-          if (isFullscreen && !event.defaultPrevented) {
+        case "exit-fullscreen": {
+          // Escape closes the topmost open panel first, and only leaves
+          // fullscreen once nothing is open. Menus take Escape before this
+          // handler ever sees it (the gesture layer owns those).
+          const player = usePlayerStore.getState();
+          const panel = topmostOpenPanel({
+            fullscreenPanel: player.fullscreenPanel,
+            queue: player.isQueuePanelOpen,
+            chapters: player.isChaptersPanelOpen,
+            chat: player.isLiveChatOpen,
+          });
+          if (panel) {
+            event.preventDefault();
+            if (panel === "fullscreen") player.setFullscreenPanel(null);
+            else if (panel === "queue") player.setIsQueuePanelOpen(false);
+            else if (panel === "chapters") player.setIsChaptersPanelOpen(false);
+            else player.setIsLiveChatOpen(false);
+          } else if (isFullscreen && !event.defaultPrevented) {
             event.preventDefault();
             toggleFullscreen();
           }
           break;
+        }
         case "toggle-fullscreen":
           toggleFullscreen();
           break;

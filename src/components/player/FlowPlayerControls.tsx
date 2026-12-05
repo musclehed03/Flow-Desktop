@@ -38,7 +38,7 @@ import { useImageProxyStore } from "../../store/useImageProxyStore";
 import { AutoplaySwitch } from "./AutoplaySwitch";
 import { PlayerSettingsMenu, qualityLabel, type SettingsPane } from "./PlayerSettingsMenu";
 import { PlayOnButton } from "../playon/PlayOnButton";
-import { PLAYER_MENU_OWNER_ATTR } from "../../lib/playerMenuDismiss";
+import { PLAYER_MENU_OWNER_ATTR, PLAYER_SETTINGS_TRIGGER_ATTR } from "../../lib/playerMenuDismiss";
 import { SponsorBlockSubmitDialog } from "./SponsorBlockSubmitDialog";
 import {
   PROGRESS_EVENTS,
@@ -257,7 +257,10 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
   const showNextPrevious = usePlayerButton("nextPrevious");
   const showVolume = usePlayerButton("volume");
   const showChapters = usePlayerButton("chapters");
-  const showQueue = usePlayerButton("queue") && (queue.length > 1 || playlistContext !== null);
+  // The queue button never leaves the bar: with nothing queued it stays put,
+  // disabled, instead of vanishing exactly when the queue is wanted.
+  const showQueue = usePlayerButton("queue");
+  const queueEmpty = queue.length <= 1 && playlistContext === null;
   const showAutoplay = usePlayerButton("autoplay");
   const showLiveChat = usePlayerButton("liveChat");
   const showComments = usePlayerButton("comments");
@@ -304,8 +307,8 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
     else if (panel === "chapters") setIsChaptersPanelOpen(!isChaptersPanelOpen);
     else if (panel === "chat") setIsLiveChatOpen(!isLiveChatOpen);
   };
-  const panelButtonClass = (panel: FullscreenPanel) =>
-    cx("grid h-7 w-7 place-items-center rounded-full hover:bg-chrome-white/10", panelOpen(panel) && "bg-chrome-white/15 text-primary/90");
+  const panelButtonClass = (panel: FullscreenPanel, disabled = false) =>
+    cx("grid h-7 w-7 place-items-center rounded-full hover:bg-chrome-white/10", panelOpen(panel) && "bg-chrome-white/15 text-primary/90", disabled && "cursor-not-allowed opacity-40");
 
   const { sponsorBlockColors, sponsorBlockActions, sponsorBlockEnabled, sbSubmitEnabled } = useSettingsStore(
     useShallow((state) => ({
@@ -324,6 +327,7 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
   const [settingsPane, setSettingsPane] = useState<SettingsPane>("root");
   const [submitDialogOpen, setSubmitDialogOpen] = useState(false);
   const [submitAtSeconds, setSubmitAtSeconds] = useState(0);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const chapterPillRef = useRef<HTMLButtonElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
   // Hovered or being dragged: the only time the thumb shows, so the only time it is moved.
@@ -911,14 +915,15 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
             </div>
 
             <div className={cx("flex items-center gap-1 sm:gap-2 rounded-full px-1 py-1", shade.pill)}>
-              {isFullscreen && showChapters && (
+              {showChapters && (
                 <button
                   type="button"
-                  title={getString("player_panel_chapters")}
-                  aria-label={getString("player_panel_chapters")}
+                  title={chapters.length === 0 ? getString("player_chapters_none") : getString("player_panel_chapters")}
+                  aria-label={chapters.length === 0 ? getString("player_chapters_none") : getString("player_panel_chapters")}
                   aria-pressed={panelOpen("chapters")}
+                  disabled={chapters.length === 0}
                   onClick={() => togglePanel("chapters")}
-                  className={panelButtonClass("chapters")}
+                  className={panelButtonClass("chapters", chapters.length === 0)}
                 >
                   <ScrollText size={19} />
                 </button>
@@ -928,11 +933,12 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
               {showQueue && (
                 <button
                   type="button"
-                  title={getString("queue_title")}
-                  aria-label={getString("queue_title")}
+                  title={queueEmpty ? getString("player_queue_empty") : getString("queue_title")}
+                  aria-label={queueEmpty ? getString("player_queue_empty") : getString("queue_title")}
                   aria-pressed={panelOpen("queue")}
+                  disabled={queueEmpty}
                   onClick={() => togglePanel("queue")}
-                  className={panelButtonClass("queue")}
+                  className={panelButtonClass("queue", queueEmpty)}
                 >
                   <ListVideo size={19} />
                 </button>
@@ -949,14 +955,20 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
                   <MessageSquareText size={19} />
                 </button>
               )}
-              {isFullscreen && isCommentsAvailable && showComments && (
+              {showComments && (
                 <button
                   type="button"
-                  title={getString("watch_comments")}
-                  aria-label={getString("watch_comments")}
+                  title={!isCommentsAvailable ? getString("watch_no_comments") : getString("watch_comments")}
+                  aria-label={!isCommentsAvailable ? getString("watch_no_comments") : getString("watch_comments")}
                   aria-pressed={panelOpen("comments")}
-                  onClick={() => togglePanel("comments")}
-                  className={panelButtonClass("comments")}
+                  disabled={!isCommentsAvailable}
+                  onClick={() => {
+                    // The page shows comments below the video, so outside
+                    // fullscreen the button takes the viewer to them.
+                    if (isFullscreen) togglePanel("comments");
+                    else document.getElementById("watch-comments")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
+                  className={panelButtonClass("comments", !isCommentsAvailable)}
                 >
                   <MessagesSquare size={19} />
                 </button>
@@ -1023,7 +1035,9 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
               )}
               <button
                 type="button"
+                ref={settingsButtonRef}
                 {...{ [PLAYER_MENU_OWNER_ATTR]: "" }}
+                {...{ [PLAYER_SETTINGS_TRIGGER_ATTR]: "" }}
                 title={getString("player_menu_settings")}
                 aria-label={getString("player_menu_settings")}
                 aria-expanded={settingsOpen}
@@ -1059,14 +1073,16 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
                   <PictureInPicture2 size={19} />
                 </button>
               )}
-              {!isFullscreen && showTheater && (
+              {showTheater && (
                 <button
                   type="button"
-                  title={getString("sensory_player_theater")} aria-pressed={isTheaterMode} aria-label={getString("sensory_player_theater")}
+                  title={isFullscreen ? getString("player_theater_unavailable") : getString("sensory_player_theater")} aria-pressed={isTheaterMode} aria-label={isFullscreen ? getString("player_theater_unavailable") : getString("sensory_player_theater")}
+                  disabled={isFullscreen}
                   onClick={() => setIsTheaterMode(!isTheaterMode)}
                   className={cx(
                     "grid h-7 w-7 place-items-center rounded-full hover:bg-chrome-white/10",
-                    isTheaterMode && "bg-chrome-white/15"
+                    isTheaterMode && "bg-chrome-white/15",
+                    isFullscreen && "cursor-not-allowed opacity-40"
                   )}
                 >
                   {isTheaterMode ? <Shrink size={19} /> : <Expand size={19} />}
@@ -1093,6 +1109,7 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
         pane={settingsPane}
         onPaneChange={setSettingsPane}
         onClose={() => setSettingsOpen(false)}
+        triggerRef={settingsButtonRef}
         qualities={supportedQualities}
         selectedQualityId={selectedQualityId || "auto"}
         activeQualityLabel={activeQualityLabel}

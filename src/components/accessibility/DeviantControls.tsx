@@ -4,10 +4,14 @@ import { Brain, X } from "lucide-react";
 import { SensorySettings } from "./SensorySettings";
 import { APP_TITLEBAR_HEIGHT } from "../../lib/platform";
 import { useSurfaceLayout } from "../../lib/useSurfaceLayout";
+import { usePlayerButton } from "../../lib/playerButtons";
 
 const DEVIANT_CONSTRAINTS = { minWidth: 190, minHeight: 48, maxWidth: 280, maxHeight: 64, margin: 12 } as const;
 
 export function DeviantControls() {
+  // Off in Settings → Player buttons: the floating button goes away entirely.
+  // The settings themselves stay reachable in Settings → Appearance.
+  const showDeviantControls = usePlayerButton("deviantControls");
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -25,6 +29,7 @@ export function DeviantControls() {
     if (open) dialog.current?.showModal();
     else if (dialog.current?.open) dialog.current.close();
   }, [open]);
+  if (!showDeviantControls) return null;
   return <div data-sensory-essential="true">
     <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={open} aria-controls="deviant-controls-dialog"
       title={getString('sensory_dragControls')} onPointerDown={(event) => surface.beginMove(event, 4)} onKeyDown={surface.keyboardMove}

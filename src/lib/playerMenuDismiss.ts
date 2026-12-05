@@ -9,6 +9,8 @@
 export const PLAYER_MENU_ATTR = "data-player-menu";
 /** Marks the control-bar buttons that open the settings menu and toggle it themselves. */
 export const PLAYER_MENU_OWNER_ATTR = "data-player-menu-owner";
+/** Marks the settings gear that opened the settings menu; focus returns to it on Escape. */
+export const PLAYER_SETTINGS_TRIGGER_ATTR = "data-player-settings-trigger";
 /** Marks the gesture layer over the video. */
 export const PLAYER_VIDEO_LAYER_ATTR = "data-player-video-layer";
 
@@ -30,6 +32,26 @@ export function classifyPlayerPress(target: EventTarget | null): PlayerPress {
   if (target.closest(`[${PLAYER_MENU_OWNER_ATTR}]`)) return "owner";
   if (target.closest(`[${PLAYER_VIDEO_LAYER_ATTR}]`)) return "video";
   return "elsewhere";
+}
+
+/** The panels a player can have open. The fullscreen side panel is the one
+    on screen in fullscreen; the sidebar ones show beside the video otherwise. */
+export interface PlayerPanelsOpen {
+  fullscreenPanel: string | null;
+  queue: boolean;
+  chapters: boolean;
+  chat: boolean;
+}
+
+export type PanelCloseTarget = "fullscreen" | "queue" | "chapters" | "chat" | null;
+
+/** Which panel Escape closes first: the one on screen, then the sidebar ones. */
+export function topmostOpenPanel(panels: PlayerPanelsOpen): PanelCloseTarget {
+  if (panels.fullscreenPanel) return "fullscreen";
+  if (panels.queue) return "queue";
+  if (panels.chapters) return "chapters";
+  if (panels.chat) return "chat";
+  return null;
 }
 
 export function dismissForPress(press: PlayerPress, open: PlayerMenusOpen): PlayerMenuDismissal {

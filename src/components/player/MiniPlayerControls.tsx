@@ -12,6 +12,7 @@ import {
 import { getString } from "../../lib/i18n/index";
 import { VisualizerToggle } from "../visualizer/Visualizers";
 import { PlayerTransportControls, PlayerVolumeControl } from "./SharedPlayerControls";
+import { usePlayerButton } from "../../lib/playerButtons";
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -48,6 +49,7 @@ export const MiniPlayerControls: React.FC<MiniPlayerControlsProps> = ({
 }) => {
   const playNext = usePlayerStore((s) => s.playNext);
   const playPrevious = usePlayerStore((s) => s.playPrevious);
+  const showDeviantControls = usePlayerButton("deviantControls");
   const volume = usePlayerStore((s) => s.volume);
   const muted = usePlayerStore((s) => s.muted);
   const setVolume = usePlayerStore((s) => s.setVolume);
@@ -229,6 +231,7 @@ export const MiniPlayerControls: React.FC<MiniPlayerControlsProps> = ({
             <ListVideo size={17} />
           </button>
           <VisualizerToggle surface="video" />
+          {showDeviantControls && (
           <button
             type="button"
             data-player-control="deviant-controls"
@@ -239,6 +242,7 @@ export const MiniPlayerControls: React.FC<MiniPlayerControlsProps> = ({
           >
             <Brain size={17} />
           </button>
+          )}
           <button
             type="button"
             data-player-control="fullscreen"

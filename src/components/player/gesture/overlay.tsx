@@ -39,6 +39,8 @@ import { PlayerContextMenu, type PlayerContextMenuItem } from "./PlayerContextMe
 import { isPopOutWindow } from "../../../lib/api/pip";
 import { moveVideoToNewWindow } from "../../../lib/openTarget";
 import {
+  PLAYER_MENU_ATTR,
+  PLAYER_SETTINGS_TRIGGER_ATTR,
   PLAYER_VIDEO_LAYER_ATTR,
   classifyPlayerPress,
   dismissForPress,
@@ -542,8 +544,17 @@ export const PlayerGestureOverlay: React.FC<PlayerGestureOverlayProps> = ({
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      // Focus returns to the gear that opened the settings menu, so keyboard
+      // users land back on the control they came from instead of the page body.
+      // Only when focus was inside the menu: a mouse user keeps their focus.
+      const trigger = document.querySelector<HTMLButtonElement>(`[${PLAYER_SETTINGS_TRIGGER_ATTR}]`);
+      const focusWasInMenu =
+        settingsOpen &&
+        document.activeElement instanceof Element &&
+        document.activeElement.closest(`[${PLAYER_MENU_ATTR}]`) !== null;
       setContextMenu(null);
       onCloseSettings();
+      if (focusWasInMenu) trigger?.focus();
     };
     // Fullscreen, theater mode or the mini player resize the player under an open menu.
     let observedOnce = false;

@@ -60,3 +60,75 @@ describe("player settings menu", () => {
     expect(rows.slice(-2)).toEqual(switches);
   });
 });
+
+describe("player settings menu dismiss", () => {
+  const menuProps = (onClose: () => void, triggerRef?: { current: HTMLButtonElement | null }) => ({
+    open: true,
+    pane: "root" as const,
+    onPaneChange: () => {},
+    onClose,
+    qualities: [],
+    selectedQualityId: "auto",
+    isDashPlayback: false,
+    captions: [],
+    selectedCaptionId: "off",
+    setSelectedCaptionId: () => {},
+    audioTracks: [],
+    setSelectedAudioTrackId: () => {},
+    speedOptions: [1] as [number],
+    speedSliderEnabled: false,
+    playbackRate: 1 as const,
+    onSelectPlaybackRate: () => {},
+    ...(triggerRef ? { triggerRef } : {}),
+  });
+
+  it("closes when focus leaves the menu", async () => {
+    const onClose = vi.fn();
+    const trigger = document.createElement("button");
+    const outside = document.createElement("button");
+    document.body.append(trigger, outside);
+    const localHost = document.createElement("div");
+    document.body.appendChild(localHost);
+    const localRoot = createRoot(localHost);
+    await act(async () => {
+      localRoot.render(createElement(PlayerSettingsMenu, menuProps(onClose, { current: trigger })));
+    });
+    try {
+      const inside = localHost.querySelector<HTMLButtonElement>('[role="menu"] button')!;
+      await act(async () => inside.focus());
+      expect(onClose).not.toHaveBeenCalled();
+      await act(async () => outside.focus());
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => localRoot.unmount());
+      localHost.remove();
+      trigger.remove();
+      outside.remove();
+    }
+  });
+
+  it("closes on Escape and returns focus to the button that opened it", async () => {
+    const onClose = vi.fn();
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    const localHost = document.createElement("div");
+    document.body.appendChild(localHost);
+    const localRoot = createRoot(localHost);
+    await act(async () => {
+      localRoot.render(createElement(PlayerSettingsMenu, menuProps(onClose, { current: trigger })));
+    });
+    try {
+      const inside = localHost.querySelector<HTMLButtonElement>('[role="menu"] button')!;
+      await act(async () => inside.focus());
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      await act(async () => localRoot.unmount());
+      localHost.remove();
+      trigger.remove();
+    }
+  });
+});

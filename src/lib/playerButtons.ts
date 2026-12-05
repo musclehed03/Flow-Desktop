@@ -22,7 +22,8 @@ export type PlayerButtonId =
   | "captions"
   | "playOn"
   | "theater"
-  | "fullscreen";
+  | "fullscreen"
+  | "deviantControls";
 
 /** Every control on the player bar someone can do without. Play and Settings always stay. */
 export const PLAYER_BUTTON_ROWS: readonly PlayerButtonRow[] = [
@@ -39,6 +40,7 @@ export const PLAYER_BUTTON_ROWS: readonly PlayerButtonRow[] = [
   { id: "playOn", setting: SETTINGS.PLAYER_BUTTON_PLAY_ON, title: "settings_button_play_on", summary: "settings_button_play_on_desc" },
   { id: "theater", setting: SETTINGS.PLAYER_BUTTON_THEATER, title: "settings_button_theater", summary: "settings_button_theater_desc" },
   { id: "fullscreen", setting: SETTINGS.PLAYER_BUTTON_FULLSCREEN, title: "settings_button_fullscreen", summary: "settings_button_fullscreen_desc" },
+  { id: "deviantControls", setting: SETTINGS.PLAYER_BUTTON_DEVIANT_CONTROLS, title: "settings_button_deviant_controls", summary: "settings_button_deviant_controls_desc" },
 ];
 
 /** A whole-object selector would re-render on any setting, so this returns one flag per call. */

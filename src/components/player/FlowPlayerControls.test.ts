@@ -19,7 +19,7 @@ const { SETTINGS } = await import("../../lib/settings/schema");
 const host = document.createElement("div");
 let root: Root;
 
-const controls = (fullscreen = false, extra: { title?: string; showFullscreenTitle?: boolean; isPopOut?: boolean } = {}) =>
+const controls = (fullscreen = false, extra: { title?: string; showFullscreenTitle?: boolean; isPopOut?: boolean; chapters?: never } = {}) =>
   createElement(FlowPlayerControls, {
         ...extra,
         containerRef: createRef<HTMLDivElement>(),
@@ -44,7 +44,8 @@ const controls = (fullscreen = false, extra: { title?: string; showFullscreenTit
         setIsScrubbing: () => {},
       });
 const render = (...args: Parameters<typeof controls>) => act(() => root.render(controls(...args)));
-const hasButton = (title: string) => !!host.querySelector(`button[title="${title}"]`);
+const button = (title: string) => host.querySelector<HTMLButtonElement>(`button[title="${title}"]`);
+const hasButton = (title: string) => !!button(title);
 const setButton = (id: string, shown: boolean) => {
   const row = PLAYER_BUTTON_ROWS.find((candidate) => candidate.id === id)!;
   useAppSettingsStore.setState((s) => ({ values: { ...s.values, [row.setting]: String(shown) } }));
@@ -77,9 +78,10 @@ describe("player bar buttons", () => {
     expect(hasButton(getString(titleKey))).toBe(false);
   });
 
-  it("hides Play on and the fullscreen comments button", () => {
+  it("keeps the comments button in every mode, hidden only when switched off", () => {
+    render(false);
+    expect(hasButton(getString("watch_comments"))).toBe(true);
     render(true);
-    expect(hasButton("Play on")).toBe(true);
     expect(hasButton(getString("watch_comments"))).toBe(true);
     act(() => {
       setButton("playOn", false);
@@ -130,23 +132,66 @@ describe("small controls", () => {
 });
 
 describe("queue button", () => {
-  const queueButton = () => hasButton(getString("queue_title"));
+  const queueButton = () => button(getString("queue_title"));
+  const queueEmptyButton = () => button(getString("player_queue_empty"));
 
-  it("is hidden for a single video with nothing queued", () => {
+  it("stays on the bar, disabled, for a single video with nothing queued", () => {
     usePlayerStore.setState({ queue: [video], playlistContext: null });
     render();
-    expect(queueButton()).toBe(false);
+    expect(queueEmptyButton()?.disabled).toBe(true);
   });
 
   it("shows once there is a queue", () => {
     render();
-    expect(queueButton()).toBe(true);
+    expect(queueButton()?.disabled).toBe(false);
   });
 
   it("shows for a playlist, however short", () => {
     usePlayerStore.setState({ queue: [video], playlistContext: { id: "list", title: "A list" } as never });
     render();
-    expect(queueButton()).toBe(true);
+    expect(queueButton()?.disabled).toBe(false);
+  });
+});
+
+describe("uniform bar", () => {
+  it("keeps chapters on the bar in every mode, disabled with no chapters", () => {
+    render(false);
+    expect(button(getString("player_chapters_none"))?.disabled).toBe(true);
+    render(true);
+    expect(button(getString("player_chapters_none"))?.disabled).toBe(true);
+  });
+
+  it("enables chapters once the video has some", () => {
+    render(false, { chapters: [{ title: "Intro", startSeconds: 0, endSeconds: 30 }] as never });
+    expect(button(getString("player_panel_chapters"))?.disabled).toBe(false);
+  });
+
+  it("keeps theater on the bar in fullscreen, disabled there", () => {
+    render(false);
+    expect(button(getString("player_theater_mode"))?.disabled).toBe(false);
+    render(true);
+    expect(button(getString("player_theater_unavailable"))?.disabled).toBe(true);
+  });
+
+  it("disables comments when the video has none", () => {
+    usePlayerStore.setState({ isCommentsAvailable: false });
+    render();
+    expect(button(getString("watch_no_comments"))?.disabled).toBe(true);
+  });
+
+  it("scrolls to the comments on the page from the windowed bar", () => {
+    const section = document.createElement("div");
+    section.id = "watch-comments";
+    const scroll = vi.fn();
+    section.scrollIntoView = scroll;
+    document.body.appendChild(section);
+    try {
+      render(false);
+      act(() => button(getString("watch_comments"))!.click());
+      expect(scroll).toHaveBeenCalledTimes(1);
+    } finally {
+      section.remove();
+    }
   });
 });
 

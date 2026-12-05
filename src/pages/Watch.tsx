@@ -260,9 +260,11 @@ export function Watch() {
   );
   const commentsShown = commentsEnabled && !offlineRecord && !isLocalFile;
   const comments = commentsShown && playbackSettled ? (
-    <Suspense fallback={<div className="h-32" />}>
-      <CommentsSection videoId={videoId} />
-    </Suspense>
+    <div id="watch-comments">
+      <Suspense fallback={<div className="h-32" />}>
+        <CommentsSection videoId={videoId} />
+      </Suspense>
+    </div>
   ) : null;
   const related = relatedVideosEnabled && !isLocalFile ? (
     <RelatedVideos

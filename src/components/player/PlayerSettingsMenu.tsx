@@ -45,6 +45,7 @@ import { LOOK_SPEEDS } from "../../lib/spherical/view";
 import { useLookSpeed } from "../../lib/spherical/useLookSpeed";
 import { MOTION_EASE, motionMs } from "../../lib/motion";
 import { PLAYER_MENU_ATTR } from "../../lib/playerMenuDismiss";
+import { useDismissOnOutsideInteraction } from "../../lib/useDismissOnOutsideInteraction";
 import { VIDEO_FIT_LABELS, VIDEO_FITS } from "../../lib/videoFit";
 import { interfaceDir } from "../../lib/direction";
 
@@ -133,6 +134,8 @@ interface PlayerSettingsMenuProps {
   spherical?: { shown: boolean; onToggle: (shown: boolean) => void } | null;
   /** The player's session loop; null where a video can't loop (live streams). */
   loop?: { on: boolean; onToggle: () => void } | null;
+  /** The button that opened the menu; focus returns to it when the menu closes. */
+  triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
 export function PlayerSettingsMenu({
@@ -158,6 +161,7 @@ export function PlayerSettingsMenu({
   onSelectPlaybackRate,
   spherical = null,
   loop = null,
+  triggerRef,
 }: PlayerSettingsMenuProps) {
   const [lookSpeed, setLookSpeed] = useLookSpeed();
   const eqActive = useEqActive();
@@ -173,6 +177,16 @@ export function PlayerSettingsMenu({
   const shownPaneRef = useRef(pane);
   const wasOpenRef = useRef(open);
   const settledHeightRef = useRef<number | null>(null);
+
+  // The gesture layer already closes this menu on a press outside it and on
+  // Escape; this hook adds the missing half — closing when focus leaves the
+  // menu — and returns focus to the button that opened it.
+  const menuRef = useDismissOnOutsideInteraction<HTMLDivElement>({
+    open,
+    onDismiss: onClose,
+    additionalRefs: triggerRef ? [triggerRef] : [],
+    restoreFocusRef: triggerRef,
+  });
 
   // The height a pane change starts from, kept current while nothing is animating.
   useEffect(() => {
@@ -249,6 +263,7 @@ export function PlayerSettingsMenu({
 
   return (
     <div
+      ref={menuRef}
       {...{ [PLAYER_MENU_ATTR]: "" }}
       role="menu"
       aria-label={getString("player_menu_settings")}

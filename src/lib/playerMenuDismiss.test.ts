@@ -5,6 +5,7 @@ import {
   PLAYER_VIDEO_LAYER_ATTR,
   classifyPlayerPress,
   dismissForPress,
+  topmostOpenPanel,
 } from "./playerMenuDismiss";
 
 function mount(html: string) {
@@ -43,5 +44,21 @@ describe("dismissForPress", () => {
   it("closes whatever is open on any other press", () => {
     expect(dismissForPress("video", both)).toEqual({ closeSettings: true, closeContext: true });
     expect(dismissForPress("elsewhere", { settings: true, context: false })).toEqual({ closeSettings: true, closeContext: false });
+  });
+});
+
+describe("topmostOpenPanel", () => {
+  it("closes the fullscreen side panel before the sidebar ones", () => {
+    expect(topmostOpenPanel({ fullscreenPanel: "queue", queue: true, chapters: true, chat: true })).toBe("fullscreen");
+  });
+
+  it("then the sidebar panels in queue, chapters, chat order", () => {
+    expect(topmostOpenPanel({ fullscreenPanel: null, queue: true, chapters: true, chat: true })).toBe("queue");
+    expect(topmostOpenPanel({ fullscreenPanel: null, queue: false, chapters: true, chat: true })).toBe("chapters");
+    expect(topmostOpenPanel({ fullscreenPanel: null, queue: false, chapters: false, chat: true })).toBe("chat");
+  });
+
+  it("closes nothing when no panel is open", () => {
+    expect(topmostOpenPanel({ fullscreenPanel: null, queue: false, chapters: false, chat: false })).toBeNull();
   });
 });

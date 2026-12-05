@@ -14,6 +14,7 @@ import { Slider } from '../ui/Slider';
 import { requestVideoSeek } from '../../lib/playerEvents';
 import { useSurfaceLayout } from '../../lib/useSurfaceLayout';
 import { SURFACE_DOCK_KEEP_OUT } from '../../lib/surfaceLayout';
+import { usePlayerButton } from '../../lib/playerButtons';
 
 const VISUALIZER_CONSTRAINTS = { minWidth: 280, minHeight: 140, margin: 12 } as const;
 
@@ -41,6 +42,7 @@ export function Visualizers() {
   const surface = useVisualizerUi((state) => state.surface);
   const [simple] = useBoolPref(SETTINGS.SIMPLIFIED_VIEW_ENABLED);
   const [focus] = useBoolPref(SETTINGS.SENSORY_FOCUS_ENABLED);
+  const showDeviantControls = usePlayerButton("deviantControls");
   const music = useMusicPlayerStore((state) => state.currentTrack);
   const video = usePlayerStore((state) => state.currentVideo);
   const musicPlaying = useMusicPlayerStore((state) => state.isPlaying);
@@ -133,7 +135,7 @@ export function Visualizers() {
         />
         <button type="button" data-player-control="queue" aria-label={getString('sensory_player_queue')} className="grid h-8 w-8 place-items-center rounded-full" onClick={openQueue}><ListMusic size={18} /></button>
         <button type="button" data-player-control="fullscreen" aria-label={getString('visualizer_fullscreen')} aria-pressed={surface === 'music' ? musicFullscreen : videoFullscreen} className="grid h-8 w-8 place-items-center rounded-full" onClick={() => { if (surface === 'music') void toggleMusicFullscreen(); else usePlayerStore.getState().setIsVideoFullscreen(!usePlayerStore.getState().isVideoFullscreen); }}><Maximize2 size={18} /></button>
-        <button type="button" data-player-control="deviant-controls" aria-label={getString('sensory_controls')} aria-haspopup="dialog" className="grid h-8 w-8 place-items-center rounded-full" onClick={() => document.querySelector<HTMLButtonElement>('[aria-controls="deviant-controls-dialog"]')?.click()}><Brain size={18} /></button>
+        {showDeviantControls && <button type="button" data-player-control="deviant-controls" aria-label={getString('sensory_controls')} aria-haspopup="dialog" className="grid h-8 w-8 place-items-center rounded-full" onClick={() => document.querySelector<HTMLButtonElement>('[aria-controls="deviant-controls-dialog"]')?.click()}><Brain size={18} /></button>}
         <button type="button" data-player-control="visualizer" aria-label={getString('visualizer_customize')} aria-haspopup="dialog" className="grid h-8 w-8 place-items-center rounded-full" onClick={openVisualizerCustomizer}><SlidersHorizontal size={18} /></button>
         <button type="button" aria-label={getString('visualizer_close')} onClick={() => update({ ...config, enabled: false })}><X size={18} /></button>
       </div>
