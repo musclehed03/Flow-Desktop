@@ -35,6 +35,17 @@ describe("video fullscreen", () => {
   });
 });
 
+describe("player loop", () => {
+  it("ends when the player is dismissed, as Android clears its player loop", () => {
+    usePlayerStore.getState().setCurrentVideo(video("loop"));
+    usePlayerStore.getState().setRepeatMode("one");
+
+    usePlayerStore.getState().dismissVideoPlayer();
+
+    expect(usePlayerStore.getState().repeatMode).toBe("none");
+  });
+});
+
 describe("enrichCurrentVideo", () => {
   it("keeps the same video object when the patch changes nothing", () => {
     usePlayerStore.getState().setQueue([{ id: "stub", title: "", channelName: "" }], 0);
@@ -257,13 +268,38 @@ describe("pop-out mini player handoff", () => {
     expect(usePlayerStore.getState().isHandoffSilent).toBe(false);
   });
 
+  it("carries the speed once, and only for the video it came with", () => {
+    usePlayerStore.getState().setQueue([video("fast")], 0);
+    usePlayerStore.getState().setPipHandoff("fast", 30, true, 2);
+
+    expect(usePlayerStore.getState().consumeCarriedPlaybackRate()).toBe(2);
+    expect(usePlayerStore.getState().consumeCarriedPlaybackRate()).toBeNull();
+
+    usePlayerStore.getState().setPipHandoff("other", 30, true, 2);
+    expect(usePlayerStore.getState().consumeCarriedPlaybackRate()).toBeNull();
+  });
+
+  it("keeps a carried speed inside the player's range, and carries none without one", () => {
+    usePlayerStore.getState().setQueue([video("range")], 0);
+    usePlayerStore.getState().setPipHandoff("range", 0, true, 9);
+    expect(usePlayerStore.getState().consumeCarriedPlaybackRate()).toBe(4);
+
+    usePlayerStore.getState().setPipHandoff("range", 0, true, 2);
+    usePlayerStore.getState().setPipHandoff("range", 0, true);
+    expect(usePlayerStore.getState().consumeCarriedPlaybackRate()).toBeNull();
+
+    usePlayerStore.getState().setPipHandoff("range", 0, true, Number.NaN);
+    expect(usePlayerStore.getState().consumeCarriedPlaybackRate()).toBeNull();
+  });
+
   it("clears the pending handoff when playback is dismissed", () => {
     usePlayerStore.getState().setQueue([video("dismissed")], 0);
-    usePlayerStore.getState().setPipHandoff("dismissed", 90, true);
+    usePlayerStore.getState().setPipHandoff("dismissed", 90, true, 1.5);
 
     usePlayerStore.getState().dismissVideoPlayer();
 
     expect(usePlayerStore.getState().pipHandoff).toBeNull();
+    expect(usePlayerStore.getState().carriedPlaybackRate).toBeNull();
     expect(usePlayerStore.getState().videoPlayerMode).toBe("watch");
   });
 });

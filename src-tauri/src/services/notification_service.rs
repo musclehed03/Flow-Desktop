@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter, Manager};
 #[cfg(not(windows))]
 use tauri_plugin_notification::NotificationExt;
 
+use crate::api::innertube::transport::block::in_background;
 use crate::db;
 use crate::errors::AppResult;
 use crate::models::video::VideoSummary;
@@ -57,7 +58,8 @@ fn now_millis() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-async fn master_enabled(pool: &sqlx::SqlitePool) -> bool {
+/// Whether notifications are on at all.
+pub(crate) async fn notifications_on(pool: &sqlx::SqlitePool) -> bool {
     !matches!(
         db::settings::get_setting(pool, KEY_MASTER_ENABLED).await,
         Ok(Some(ref value)) if value == "false"
@@ -204,7 +206,12 @@ async fn post_native_toast(
     use crate::services::win_notify::{self, ToastCard};
 
     for entry in pending.iter().take(MAX_NATIVE_TOASTS) {
-        let thumbnail = download_thumbnail(client, &entry.video_id).await;
+        // Movies & TV notifications carry a title id, which has no YouTube thumbnail.
+        let thumbnail = if crate::titles::id::is_title_id(&entry.video_id) {
+            None
+        } else {
+            download_thumbnail(client, &entry.video_id).await
+        };
         win_notify::show(
             app,
             &ToastCard {
@@ -237,7 +244,7 @@ async fn post_native_toast(
 }
 
 pub async fn poll_subscriptions(app: &AppHandle, pool: &sqlx::SqlitePool) -> AppResult<usize> {
-    if !master_enabled(pool).await {
+    if !notifications_on(pool).await {
         return Ok(0);
     }
 
@@ -339,12 +346,19 @@ pub fn spawn_poll_loop(app: AppHandle, pool: sqlx::SqlitePool) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(STARTUP_DELAY_SECS)).await;
         loop {
-            match poll_subscriptions(&app, &pool).await {
+            match in_background(poll_subscriptions(&app, &pool)).await {
                 Ok(count) if count > 0 => {
                     tracing::info!("Subscription poll created {count} notification(s)");
                 }
                 Ok(_) => {}
                 Err(error) => tracing::error!(%error, "Subscription poll pass failed"),
+            }
+            match in_background(crate::titles::air_notify::poll(&app, &pool)).await {
+                Ok(count) if count > 0 => {
+                    tracing::info!("Movies & TV reminders created {count} notification(s)");
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "Movies & TV reminder pass failed"),
             }
             let minutes = interval_minutes(&pool).await;
             tokio::time::sleep(Duration::from_secs(minutes.saturating_mul(60))).await;

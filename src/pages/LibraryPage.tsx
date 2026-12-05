@@ -1,35 +1,45 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { Clock, Disc3, Download, FolderOpen, History, ListVideo, Music2, ThumbsUp } from "lucide-react";
+import { Bookmark, Clock, Disc3, Download, FolderOpen, HardDriveDownload, History, ListVideo, Music2, ThumbsUp } from "lucide-react";
 import type { VideoSummary } from "../types/video";
-import type { SongItem } from "../types/music";
-import { getString } from "../lib/i18n/index";
+import { getPlural, getString } from "../lib/i18n/index";
 import { hiddenOnLibraryPage, useHiddenLibrarySections } from "../lib/librarySections";
 import { useMusicEnabled, withMusic } from "../lib/useMusicContent";
 import { useShortsEnabled, videosWithShorts } from "../lib/useShortsContent";
 import { useLibrary, type LibraryPlaylist } from "../lib/useLibrary";
 import { historyVideoToSong, type HistoryVideo } from "../lib/useHistory";
+import { progressPercent } from "../lib/titles/continueCard";
+import { useTitlesEnabled } from "../lib/titles/useTitlesEnabled";
 import { useMusicPlayerStore } from "../store/useMusicPlayerStore";
+import { titleKey, useTitlesStore, watchedIds } from "../store/useTitlesStore";
+import { useTitleWatchStore } from "../store/useTitleWatchStore";
+import { nextSavedEpisode, savedPlayRequest } from "../lib/titles/savedTitles";
+import type { SavedTitle } from "../lib/api/titleDownloads";
+import type { TrackStatus } from "../lib/api/titleTracker";
 import {
   albumDetailPath,
   storedAlbumToItem,
   type StoredAlbum,
 } from "../store/useAlbumLibraryStore";
-import { LibraryShelf } from "../components/library/LibraryShelf";
+import { LIBRARY_CARD_WIDTH, LibraryShelf } from "../components/library/LibraryShelf";
+import { DownloadVideoShelfRow, MusicDownloadShelfRow } from "../components/library/DownloadShelfRows";
 import { RecapEntryCard } from "../components/recap/RecapEntryCard";
 import { Button } from "../components/ui/Button";
 import { VideoCard } from "../components/video/VideoCard";
 import { PlaylistCard } from "../components/video/PlaylistCard";
 import { MusicItemCard } from "../components/music/MusicItemCard";
 import { ShortCard } from "../components/shorts/ShortCard";
+import { TitlePosterCard } from "../components/titles/TitlePosterCard";
+import { useSavedTitleGroups } from "../components/titles/downloads/TitleDownloadsSections";
+import { formatBytes } from "../lib/downloadOptions";
+import { joinIsolated } from "../lib/direction";
 import { NotesShelf } from "../components/note/NotesShelf";
 import { ShortsIcon } from "../components/ui/ShortsIcon";
 import type { ShortVideoSummary } from "../types/video";
+import { changePosterAction } from "../lib/titles/posters";
 
 const videoIdOf = (item: { videoId?: string | null; id: string }) => item.videoId ?? item.id;
 
-// The `md:w-[320px]` of a library video card, the widest it is drawn.
-const LIBRARY_CARD_WIDTH = 320;
 
 function HistoryShelfRow({
   items,
@@ -154,21 +164,84 @@ function AlbumShelfRow({
   );
 }
 
-function DownloadVideoShelfRow({
-  videos,
-  onPlay,
-}: {
-  videos: VideoSummary[];
-  onPlay: (video: VideoSummary) => void;
-}) {
+const ACTIVE_STATUSES: ReadonlySet<TrackStatus> = new Set(["watching", "plan", "paused"]);
+
+/** Movies and shows still to finish (Watching, Plan to watch, Paused), newest first, while Movies & TV is on. */
+function TitlesWatchlistShelf() {
+  const all = useTitlesStore((s) => s.library);
+  const library = useMemo(() => all.filter((entry) => ACTIVE_STATUSES.has(entry.status)), [all]);
+  const loaded = useTitlesStore((s) => s.libraryLoaded);
+  const loadLibrary = useTitlesStore((s) => s.loadLibrary);
+  const continueItems = useTitlesStore((s) => s.continueItems);
+  const loadContinue = useTitlesStore((s) => s.loadContinue);
+  useEffect(() => {
+    void loadLibrary();
+    void loadContinue();
+  }, [loadLibrary, loadContinue]);
+  // Titles left part way show how far along they are.
+  const progress = useMemo(
+    () => new Map((continueItems ?? []).filter((c) => !c.upNext).map((c) => [c.title.id, progressPercent(c)])),
+    [continueItems],
+  );
   return (
-    <>
-      {videos.map((video, index) => (
-        <div key={`${video.id}-${index}`} className="w-[280px] md:w-[320px] shrink-0">
-          <VideoCard video={video} onPlay={onPlay} hideChannelAvatar thumbnailWidth={LIBRARY_CARD_WIDTH} />
+    <LibraryShelf
+      title={getString("library_titles_watchlist_label")}
+      icon={Bookmark}
+      viewAllTo="/library/titles"
+      isEmpty={loaded && library.length === 0}
+      emptyLabel={getString("titles_watchlist_empty_body")}
+    >
+      {library.map((entry) => (
+        <div key={entry.id} className="w-[150px] shrink-0 md:w-[176px]">
+          <TitlePosterCard item={entry} progress={progress.get(entry.id)} extraActions={[changePosterAction(entry)]} />
         </div>
       ))}
-    </>
+    </LibraryShelf>
+  );
+}
+
+/** A saved show plays the first saved episode not watched yet. */
+async function playSavedShow(tmdb: number, saved: SavedTitle[]) {
+  await useTitlesStore.getState().loadProgress("tv", tmdb).catch(() => undefined);
+  const next = nextSavedEpisode(saved, watchedIds(useTitlesStore.getState().progress[titleKey("tv", tmdb)]));
+  if (next) useTitleWatchStore.getState().watch(savedPlayRequest(next));
+}
+
+/** Saved movies and shows, newest first, while Movies & TV is on; a card plays what was saved. */
+function TitleDownloadsShelf() {
+  const navigate = useNavigate();
+  const { movies, shows } = useSavedTitleGroups("");
+  const watch = useTitleWatchStore((s) => s.watch);
+  const items = [
+    ...movies.map((movie) => ({
+      key: movie.mediaId,
+      item: { kind: "movie" as const, tmdb: movie.tmdbId, title: movie.title, year: movie.year, poster: movie.posterUrl },
+      caption: joinIsolated([movie.height ? getString("titles_quality_height", movie.height) : null, formatBytes(movie.sizeBytes)]),
+      onOpen: () => watch(savedPlayRequest(movie)),
+      extraActions: undefined,
+    })),
+    ...shows.map((show) => ({
+      key: `tv:${show.tmdb}`,
+      item: { kind: "tv" as const, tmdb: show.tmdb, title: show.title, year: show.year, poster: show.poster },
+      caption: joinIsolated([getPlural("titles_episodes_count", show.episodes), formatBytes(show.bytes)]),
+      onOpen: () => void playSavedShow(show.tmdb, show.saved),
+      extraActions: [{ id: "saved-episodes", label: getString("titles_saved_episodes"), icon: <HardDriveDownload size={18} />, group: "go" as const, onSelect: () => navigate("/downloads") }],
+    })),
+  ];
+  return (
+    <LibraryShelf
+      title={getString("library_title_downloads_label")}
+      icon={HardDriveDownload}
+      viewAllTo="/downloads"
+      isEmpty={items.length === 0}
+      emptyLabel={getString("library_title_downloads_empty")}
+    >
+      {items.map(({ key, item, caption, onOpen, extraActions }) => (
+        <div key={key} className="w-[150px] shrink-0 md:w-[176px]">
+          <TitlePosterCard item={item} caption={caption} onOpen={onOpen} extraActions={extraActions} />
+        </div>
+      ))}
+    </LibraryShelf>
   );
 }
 
@@ -181,19 +254,6 @@ function libraryStats(playlists: number, albums: number, shorts: number, shortsE
   return shortsEnabled
     ? getString("library_stats_summary_no_albums", playlists, shorts)
     : getString("library_stats_summary_playlists_only", playlists);
-}
-
-function MusicDownloadShelfRow({ songs }: { songs: SongItem[] }) {
-  const playQueue = useMusicPlayerStore((s) => s.playQueue);
-  return (
-    <>
-      {songs.map((song, index) => (
-        <div key={`${song.id}-${index}`} className="w-[160px] md:w-[200px] shrink-0">
-          <MusicItemCard variant="song" item={song} fill onPlay={() => void playQueue(songs, index)} />
-        </div>
-      ))}
-    </>
-  );
 }
 
 function ShortsShelfRow({ shorts }: { shorts: ShortVideoSummary[] }) {
@@ -228,7 +288,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onPlay, onAddToQueue }
 
   const shortsEnabled = useShortsEnabled();
   const musicEnabled = useMusicEnabled();
-  const hidden = hiddenOnLibraryPage(useHiddenLibrarySections(), shortsEnabled, musicEnabled);
+  const titlesEnabled = useTitlesEnabled();
+  const hidden = hiddenOnLibraryPage(useHiddenLibrarySections(), shortsEnabled, musicEnabled, titlesEnabled);
 
   const isEmpty = (length: number) => !loading && length === 0;
 
@@ -268,6 +329,9 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onPlay, onAddToQueue }
           <HistoryShelfRow items={historyShown} onPlay={onPlay} onAddToQueue={onAddToQueue} />
         </LibraryShelf>
       )}
+
+      {!hidden.has("TITLES_WATCHLIST") && <TitlesWatchlistShelf />}
+      {!hidden.has("TITLE_DOWNLOADS") && <TitleDownloadsShelf />}
 
       {!hidden.has("PLAYLISTS") && (
         <LibraryShelf

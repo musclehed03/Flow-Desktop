@@ -13,6 +13,9 @@ import { NotificationsBell } from '../notifications/NotificationsBell';
 import { activeTab, useTabsStore } from '../../store/useTabsStore';
 import { ProfileMenuButton } from '../profiles/ProfileMenuButton';
 import { useSidebarDrawer } from '../../lib/useSidebarDrawer';
+import { IS_MACOS_RUNTIME } from '../../lib/platform';
+import { useWindowButtonsPlace } from '../../lib/windowButtons';
+import { WindowButtons } from './WindowButtons';
 
 /** PageWrapper returns focus here when Escape closes the drawer. */
 export const SIDEBAR_MENU_BUTTON_ID = 'sidebar-menu-button';
@@ -32,21 +35,28 @@ export function Topbar() {
   const sidebarOpen = usesDrawer ? isWatchSidebarOpen : isSidebarExpanded;
   const showAppLogo = useAppSettingsStore((state) => state.values[SETTINGS.SHOW_APP_LOGO_ICON] !== 'false');
   const deepFlowActive = useAppSettingsStore((state) => state.values[SETTINGS.DEEP_FLOW_ACTIVE] === 'true');
+  const showProfile = useAppSettingsStore((state) => state.values[SETTINGS.SHOW_PROFILE_IN_TOP_BAR] !== 'false');
+  // The button is the only sign on screen that Deep Flow is on, so it stays while it is.
+  const showDeepFlow = useAppSettingsStore((state) => state.values[SETTINGS.SHOW_DEEP_FLOW_BUTTON] !== 'false') || deepFlowActive;
   const canGoBack = useTabsStore((state) => activeTab(state).index > 0);
   const tabCount = useTabsStore((state) => state.tabs.length);
   const canGoForward = useTabsStore((state) => {
     const tab = activeTab(state);
     return tab.index < tab.entries.length - 1;
   });
+  const windowButtons = useWindowButtonsPlace();
+  // Without the title bar, the top bar's empty space moves the window, and a double click maximizes it.
+  const dragRegion = !IS_MACOS_RUNTIME && windowButtons !== 'titlebar' ? { 'data-tauri-drag-region': true } : {};
 
   return (
     <header
+      {...dragRegion}
       className={`sticky top-0 z-40 flex h-14 items-center justify-between border-b border-transparent px-3 ${
         seeThrough ? 'bg-transparent transition-colors duration-200 ease-out' : 'bg-background'
       }`}
     >
       {/* Left */}
-      <div className="flex min-w-0 items-center gap-2">
+      <div {...dragRegion} className="flex min-w-0 items-center gap-2">
         <IconButton
           id={SIDEBAR_MENU_BUTTON_ID}
           aria-label={getString('sidebar_menu')}
@@ -94,27 +104,34 @@ export function Topbar() {
       </div>
 
       {/* Center - Search */}
-      <div className="flex max-w-[720px] flex-1 items-center justify-center px-4 md:px-8">
+      <div {...dragRegion} className="flex max-w-[720px] flex-1 items-center justify-center px-4 md:px-8">
         <TopbarSearch />
       </div>
 
       {/* Right */}
-      <div className="flex items-center gap-2">
+      <div {...dragRegion} className="flex items-center gap-2">
         <NotificationsBell />
-        <IconButton
-          onClick={() => {
-            void toggleDeepFlow();
-          }}
-          title={getString(deepFlowActive ? 'deep_flow_topbar_disable' : 'deep_flow_topbar_enable')}
-          aria-pressed={deepFlowActive}
-          className={deepFlowActive ? 'deep-flow-topbar-active' : undefined}
-        >
-          <HatGlasses />
-        </IconButton>
+        {showDeepFlow && (
+          <IconButton
+            onClick={() => {
+              void toggleDeepFlow();
+            }}
+            title={getString(deepFlowActive ? 'deep_flow_topbar_disable' : 'deep_flow_topbar_enable')}
+            aria-pressed={deepFlowActive}
+            className={deepFlowActive ? 'deep-flow-topbar-active' : undefined}
+          >
+            <HatGlasses />
+          </IconButton>
+        )}
         <IconButton onClick={() => navigate('/settings')} title={getString('settings_title')} aria-label={getString('settings_title')}>
           <Settings />
         </IconButton>
-        <ProfileMenuButton />
+        {showProfile && <ProfileMenuButton />}
+        {!IS_MACOS_RUNTIME && windowButtons === 'topbar' && (
+          <div className="ms-1 border-s border-outline-soft ps-2">
+            <WindowButtons variant="topbar" />
+          </div>
+        )}
       </div>
     </header>
   );

@@ -259,7 +259,7 @@ export function QueuePanel() {
         </button>
       </header>
 
-      <div className="flex shrink-0 items-center gap-2 border-b border-chrome-neutral-800 px-4 py-3">
+      <div className="flex shrink-0 items-center gap-2 border-b border-outline-soft px-4 py-3">
         <button
           type="button"
           aria-pressed={repeatMode !== "none"} aria-label={repeatLabels[repeatMode]} onClick={cycleRepeatMode}
@@ -310,7 +310,7 @@ export function QueuePanel() {
             onDragEnd={handleDragEnd}
           >
             <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
-              <div className="divide-y divide-chrome-neutral-800">
+              <div className="divide-y divide-outline-soft">
                 {queue.map((video, index) => (
                   <QueueRow
                     key={video.id}

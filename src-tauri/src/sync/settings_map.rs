@@ -51,6 +51,7 @@ const SHARED: &[Shared] = &[
     ),
     shared("dearrow_enabled", "dearrow_enabled", Kind::Bool),
     shared("dearrow_badge_enabled", "dearrow_badge_enabled", Kind::Bool),
+    shared("dearrow_random_frame", "dearrow_random_frame", Kind::Bool),
     shared("subtitles_enabled", "subtitles_enabled", Kind::Bool),
     shared("trending_region", "trending_region", Kind::Text),
     shared("hide_watched_videos", "hide_watched_videos", Kind::Bool),
@@ -59,6 +60,11 @@ const SHARED: &[Shared] = &[
     shared("return_youtube_dislikes", "rytd_enabled", Kind::Bool),
     shared("video_loop", "video_loop_enabled", Kind::Bool),
     shared("stable_volume", "stable_volume_enabled", Kind::Bool),
+    shared(
+        "subscriptions_pinned_channels",
+        "subs_pinned_channels",
+        Kind::Text,
+    ),
     shared(
         "subscriptions_show_videos",
         "subscription_show_videos",
@@ -112,6 +118,7 @@ const DESKTOP_ONLY: &[&str] = &[
     "mini_player_continue_watching_enabled",
     "mini_player_size",
     "paid_promotion_label",
+    "watch_layout",
     "idle_progress_strip_enabled",
     "player_controls_shade",
     "frame_step_buttons_enabled",
@@ -139,6 +146,8 @@ const DESKTOP_ONLY: &[&str] = &[
     "download_dialog_style",
     "home_feed_enabled",
     "show_app_logo_icon",
+    "show_profile_in_top_bar",
+    "show_deep_flow_button",
     "shorts_content_enabled",
     "channel_shorts_tab_when_hidden",
     "hide_watched_home_feed",
@@ -164,6 +173,7 @@ const DESKTOP_ONLY: &[&str] = &[
     "subscription_refresh_on_startup",
     "subscription_collaborations_enabled",
     "subs_sort_mode",
+    "subs_manual_order",
     "notif_shorts_enabled",
     "hide_unplayable_subscriptions",
     "show_region_picker_in_explore",
@@ -370,6 +380,42 @@ fn typed(kind: Kind, stored: &str) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn pinned_channels_cross_as_androids_comma_list() {
+        assert_eq!(
+            to_wire("subs_pinned_channels", "UCa,UCb"),
+            Some((
+                "subscriptions_pinned_channels".to_string(),
+                json!("UCa,UCb")
+            ))
+        );
+        assert_eq!(
+            from_wire("subscriptions_pinned_channels", &json!("UCb,UCa")),
+            Some(("subs_pinned_channels", "UCb,UCa".to_string()))
+        );
+    }
+
+    #[test]
+    fn the_manual_channel_order_stays_among_desktops() {
+        assert_eq!(
+            to_wire("subs_manual_order", "UCa,UCb").map(|(key, _)| key),
+            Some("desktop.subs_manual_order".to_string())
+        );
+    }
+
+    #[test]
+    fn the_dearrow_frame_switch_crosses_with_android_and_thumbnails_only_stays() {
+        assert_eq!(
+            to_wire("dearrow_random_frame", "false"),
+            Some(("dearrow_random_frame".to_string(), json!(false)))
+        );
+        assert_eq!(
+            from_wire("dearrow_random_frame", &json!(true)),
+            Some(("dearrow_random_frame", "true".to_string()))
+        );
+        assert_eq!(to_wire("dearrow_thumbnails_only", "true"), None);
+    }
 
     #[test]
     fn queue_autoplay_uses_androids_name_both_ways() {

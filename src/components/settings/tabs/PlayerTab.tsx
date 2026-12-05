@@ -75,6 +75,8 @@ export function PlayerTab() {
   const [miniContinueWatching, setMiniContinueWatching] = useBoolPref(SETTINGS.MINI_PLAYER_CONTINUE_WATCHING_ENABLED);
   const [miniPlayerSize, setMiniPlayerSize] = usePreference(SETTINGS.MINI_PLAYER_SIZE);
   const [paidPromotion, setPaidPromotion] = useBoolPref(SETTINGS.PAID_PROMOTION_LABEL);
+  const [descriptionTint, setDescriptionTint] = useBoolPref(SETTINGS.DESCRIPTION_TINT_ENABLED);
+  const [aiSummaries, setAiSummaries] = useBoolPref(SETTINGS.AI_SUMMARIES_ENABLED);
   const [idleProgress, setIdleProgress] = useBoolPref(SETTINGS.IDLE_PROGRESS_STRIP_ENABLED);
   const [frameStep, setFrameStep] = useBoolPref(SETTINGS.FRAME_STEP_BUTTONS_ENABLED);
 
@@ -133,7 +135,7 @@ export function PlayerTab() {
             { value: String(seconds), label: seconds === 0 ? getString('settings_autoplay_delay_none') : getPlural('settings_autoplay_delay_seconds', seconds) }
           ))} />
         </SettingItem>
-        <SettingItem title={getString('settings_loop_video')} description={getString('settings_loop_video_desc')}>
+        <SettingItem title={getString('settings_loop_every_video')} description={getString('settings_loop_every_video_desc')}>
           <ToggleSwitch checked={loop} onChange={setLoop} />
         </SettingItem>
         <SettingItem title={getString('settings_stable_volume')} description={getString('settings_stable_volume_desc')}>
@@ -308,6 +310,12 @@ export function PlayerTab() {
         </SettingItem>
         <SettingItem title={getString('settings_paid_promotion')} description={getString('settings_paid_promotion_desc')}>
           <ToggleSwitch checked={paidPromotion} onChange={setPaidPromotion} />
+        </SettingItem>
+        <SettingItem title={getString('settings_description_tint')} description={getString('settings_description_tint_desc')}>
+          <ToggleSwitch checked={descriptionTint} onChange={setDescriptionTint} />
+        </SettingItem>
+        <SettingItem title={getString('settings_ai_summaries')} description={getString('settings_ai_summaries_desc')}>
+          <ToggleSwitch checked={aiSummaries} onChange={setAiSummaries} />
         </SettingItem>
         <SettingItem title={getString('settings_idle_progress')} description={getString('settings_idle_progress_desc')}>
           <ToggleSwitch checked={idleProgress} onChange={setIdleProgress} />

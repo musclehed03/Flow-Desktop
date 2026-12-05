@@ -17,17 +17,19 @@ interface SearchFilterPanelProps {
   onClose: () => void;
 }
 
-const optionClass = (selected: boolean) =>
+/** A row in a filter column; shared with the Movies & TV filter panel. */
+export const optionClass = (selected: boolean) =>
   `flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-start text-sm transition-colors duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
     selected
       ? 'bg-surface-container-high font-semibold text-chrome-neutral-100'
       : 'text-chrome-neutral-300 hover:bg-surface-container hover:text-chrome-neutral-100'
   }`;
 
-function Column({ title, children, wide = false }: { title: string; children: ReactNode; wide?: boolean }) {
+/** A titled column of filter rows; shared with the Movies & TV filter panel. */
+export function Column({ title, children, wide = false }: { title: string; children: ReactNode; wide?: boolean }) {
   return (
     <div role="group" aria-label={title} className={`min-w-0 ${wide ? 'sm:col-span-2' : ''}`}>
-      <h3 className="mb-2 border-b border-outline-variant pb-1.5 text-xs font-semibold text-chrome-neutral-400">{title}</h3>
+      <h3 className="mb-2 border-b border-outline-soft pb-1.5 text-xs font-semibold text-chrome-neutral-400">{title}</h3>
       <div className={wide ? 'grid grid-cols-2 gap-x-2' : 'flex flex-col'}>{children}</div>
     </div>
   );
@@ -92,7 +94,7 @@ export function SearchFilterPanel({ filters, onChange, onClose }: SearchFilterPa
           onClose();
         }
       }}
-      className="animate-menu-in flex flex-col gap-3 rounded-2xl border border-outline-variant bg-surface-container-low px-4 pb-3 pt-4"
+      className="animate-menu-in flex flex-col gap-3 rounded-2xl border border-outline-soft bg-surface-container-low px-4 pb-3 pt-4"
     >
       <div className="grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-5">
         <RadioColumn
@@ -139,7 +141,7 @@ export function SearchFilterPanel({ filters, onChange, onClose }: SearchFilterPa
           onPick={(watchState) => onChange({ ...filters, watchState })}
         />
       </div>
-      <div className="flex items-center gap-3 border-t border-outline-variant pt-3">
+      <div className="flex items-center gap-3 border-t border-outline-soft pt-3">
         <p className="min-w-0 flex-1 text-xs text-chrome-neutral-400">{getString('search_filters_hint')}</p>
         <Button variant="secondary" size="sm" onClick={onClose}>
           {getString('search_filters_done')}

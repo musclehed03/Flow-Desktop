@@ -22,6 +22,9 @@ import { profileStorage } from "../lib/storage/profileStorage";
 import type { SponsorBlockSegment, DeArrowOverride, RydData } from "../lib/api/foss";
 
 export type PlaybackRate = number;
+
+const clampPlaybackRate = (rate: number): PlaybackRate => Math.min(4, Math.max(0.25, rate));
+
 export type RepeatMode = "none" | "one" | "all";
 export type QueueAddResult = "added" | "duplicate";
 export type PlayMode = "video" | "music";
@@ -147,6 +150,9 @@ export interface PlayerState {
    * Kept in memory rather than written to the saved-progress store, which Deep
    * Flow disables. */
   pipHandoff: { videoId: string; positionSeconds: number; playing: boolean } | null;
+  /** The speed a handoff from another window was playing at, kept apart from `pipHandoff`
+   *  because the player reads it when its source starts, after the stream has taken the rest. */
+  carriedPlaybackRate: { videoId: string; rate: PlaybackRate } | null;
   /** True while this window is decoding a video the *other* window is still
    * playing out loud — the pop-out warming up behind a handoff. It silences the
    * media element without touching the user's mute or volume. */
@@ -216,9 +222,11 @@ export interface PlayerState {
   /** Playback moved to the pop-out OS window; this window stops rendering it. */
   enterVideoWindowPip: () => void;
   expandVideoPlayer: () => void;
-  setPipHandoff: (videoId: string, positionSeconds: number, playing: boolean) => void;
+  setPipHandoff: (videoId: string, positionSeconds: number, playing: boolean, playbackRate?: number | null) => void;
   setHandoffSilent: (isHandoffSilent: boolean) => void;
   consumePipHandoff: (videoId: string) => { positionSeconds: number; playing: boolean } | null;
+  /** The carried speed for the current video, once. */
+  consumeCarriedPlaybackRate: () => PlaybackRate | null;
   /** Mirrors playback owned by the other window without taking it over. */
   applyPipRemoteState: (patch: {
     video?: VideoSummary;
@@ -301,6 +309,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   videoPipIntent: null,
   isVideoFullscreen: false,
   pipHandoff: null,
+  carriedPlaybackRate: null,
   isHandoffSilent: false,
   watchPageCache: null,
   autoplayCandidates: [],
@@ -382,7 +391,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setIsVideoFullscreenTransitioning: (isVideoFullscreenTransitioning) =>
     set({ isVideoFullscreenTransitioning }),
 
-  setPlaybackRate: (playbackRate) => set({ playbackRate: Math.min(4, Math.max(0.25, playbackRate)) }),
+  setPlaybackRate: (playbackRate) => set({ playbackRate: clampPlaybackRate(playbackRate) }),
 
   replaceQueue: (videos) => {
     const { currentVideo, isShuffle } = get();
@@ -863,6 +872,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       autoplayLoading: false,
       autoplayError: false,
       queue: [],
+      // The player's loop lasts until the player closes, as on Android.
+      repeatMode: "none",
       currentIndex: -1,
       playlistContext: null,
       isShuffle: false,
@@ -876,6 +887,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       videoPipIntent: null,
       isVideoFullscreen: false,
       pipHandoff: null,
+      carriedPlaybackRate: null,
       isHandoffSilent: false,
       watchPageCache: null,
       autoplayCandidates: [],
@@ -908,12 +920,22 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (!get().currentVideo) return;
     set({ videoPlayerMode: "watch", videoPipIntent: null });
   },
-  setPipHandoff: (videoId, positionSeconds, playing) => {
+  setPipHandoff: (videoId, positionSeconds, playing, playbackRate) => {
     const safePosition =
       Number.isFinite(positionSeconds) && positionSeconds > 0 ? positionSeconds : 0;
-    set({ pipHandoff: { videoId, positionSeconds: safePosition, playing } });
+    const carriedPlaybackRate =
+      typeof playbackRate === "number" && Number.isFinite(playbackRate) && playbackRate > 0
+        ? { videoId, rate: clampPlaybackRate(playbackRate) }
+        : null;
+    set({ pipHandoff: { videoId, positionSeconds: safePosition, playing }, carriedPlaybackRate });
   },
   setHandoffSilent: (isHandoffSilent) => set({ isHandoffSilent }),
+  consumeCarriedPlaybackRate: () => {
+    const carried = get().carriedPlaybackRate;
+    if (!carried) return null;
+    set({ carriedPlaybackRate: null });
+    return carried.videoId === get().currentVideo?.id ? carried.rate : null;
+  },
   consumePipHandoff: (videoId) => {
     const handoff = get().pipHandoff;
     if (!handoff || handoff.videoId !== videoId) return null;

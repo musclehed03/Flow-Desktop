@@ -3,7 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { useUiStore } from '../../store/useUiStore';
 import { useAppSettingsStore } from '../../store/useAppSettingsStore';
-import { useSubscriptionStore } from '../../store/useSubscriptionStore';
+import { useOrderedSubscriptions } from '../../lib/useOrderedSubscriptions';
 import { useSyncActivityStore } from '../../store/useSyncActivityStore';
 import { SidebarItem } from '../ui/SidebarItem';
 import { SidebarNavIcon, type SidebarNavIconName } from '../ui/SidebarNavIcon';
@@ -17,6 +17,7 @@ import { useShortsEnabled } from '../../lib/useShortsContent';
 import { useMusicEnabled } from '../../lib/useMusicContent';
 import { SETTINGS } from '../../lib/settings/schema';
 import { useNotesEnabled } from '../../lib/useNotes';
+import { useTitlesEnabled } from '../../lib/titles/useTitlesEnabled';
 
 type SidebarProps = {
   mode?: 'normal' | 'overlay';
@@ -56,7 +57,7 @@ export function Sidebar({ mode = 'normal' }: SidebarProps) {
   const isSubsSectionCollapsed = useUiStore((s) => s.isSubsSectionCollapsed);
   const toggleSubsSection = useUiStore((s) => s.toggleSubsSection);
   const setWatchSidebarOpen = useUiStore((s) => s.setWatchSidebarOpen);
-  const { subscriptions } = useSubscriptionStore();
+  const { channels: subscriptions, pinnedCount } = useOrderedSubscriptions();
   const location = useLocation();
   const [subsExpanded, setSubsExpanded] = useState(false);
   const shortsNavEnabled = useAppSettingsStore((state) => state.values[SETTINGS.SHORTS_NAVIGATION_ENABLED] !== 'false');
@@ -67,6 +68,7 @@ export function Sidebar({ mode = 'normal' }: SidebarProps) {
   const showMusicNav = musicEnabled && musicNavEnabled;
   const showCategoriesNav = useAppSettingsStore((state) => state.values[SETTINGS.CATEGORIES_NAV_TAB_ENABLED] !== 'false');
   const notesEnabled = useNotesEnabled();
+  const titlesEnabled = useTitlesEnabled();
 
   const isOverlay = mode === 'overlay';
   const expanded = isOverlay || isSidebarExpanded;
@@ -105,6 +107,7 @@ export function Sidebar({ mode = 'normal' }: SidebarProps) {
           {showCategoriesNav && <SidebarItem onOpenInNewTab={openInNewTab} to="/explore" {...navIconPair('explore')} label={getString('sidebar_explore')} onClick={closeOverlay} collapsed={collapsed} />}
           {showMusicNav && <SidebarItem onOpenInNewTab={openInNewTab} to="/music" {...navIconPair('music')} label={getString('sidebar_music')} onClick={closeOverlay} collapsed={collapsed} />}
           <SidebarItem onOpenInNewTab={openInNewTab} to="/player" {...navIconPair('player')} label={getString('sidebar_open_player')} onClick={closeOverlay} collapsed={collapsed} />
+          {titlesEnabled && <SidebarItem onOpenInNewTab={openInNewTab} to="/titles" {...navIconPair('titles')} label={getString('titles_nav')} onClick={closeOverlay} collapsed={collapsed} />}
         </nav>
 
         <SidebarTabs collapsed={collapsed} onNavigate={closeOverlay} />
@@ -129,6 +132,7 @@ export function Sidebar({ mode = 'normal' }: SidebarProps) {
               {!isSubsSectionCollapsed && (
                 <SubscriptionsNav
                   subscriptions={subscriptions}
+                  pinnedCount={pinnedCount}
                   subsExpanded={subsExpanded}
                   onToggleExpanded={() => setSubsExpanded(!subsExpanded)}
                   closeOverlay={closeOverlay}

@@ -9,6 +9,7 @@ import {
   Monitor,
   Scaling,
   Pause,
+  Repeat1,
   Sliders,
   SlidersHorizontal,
   SunDim,
@@ -34,6 +35,7 @@ import {
 } from "../../lib/audio/audioDelay";
 import { SleepTimerLabel } from "../sleep/SleepTimerLabel";
 import { SleepTimerPanel } from "../sleep/SleepTimerPanel";
+import { MenuScrollBox } from "./MenuScrollBox";
 import { useEqActive } from "../../lib/audio/eq/useEqualizer";
 import { videoEqAvailable } from "../../lib/audio/mediaEqEngine";
 import { useEqStore } from "../../store/useEqStore";
@@ -129,6 +131,8 @@ interface PlayerSettingsMenuProps {
   onSelectPlaybackRate: (rate: PlaybackRate) => void;
   /** The 360 view of the playing video, or null where the player can't show one (the mini player). */
   spherical?: { shown: boolean; onToggle: (shown: boolean) => void } | null;
+  /** The player's session loop; null where a video can't loop (live streams). */
+  loop?: { on: boolean; onToggle: () => void } | null;
 }
 
 export function PlayerSettingsMenu({
@@ -153,6 +157,7 @@ export function PlayerSettingsMenu({
   playbackRate,
   onSelectPlaybackRate,
   spherical = null,
+  loop = null,
 }: PlayerSettingsMenuProps) {
   const [lookSpeed, setLookSpeed] = useLookSpeed();
   const eqActive = useEqActive();
@@ -255,7 +260,7 @@ export function PlayerSettingsMenu({
           : "invisible pointer-events-none scale-[0.98] opacity-0 duration-[var(--motion-menu-out)] ease-[var(--motion-ease-exit)]",
       )}
     >
-      <div ref={panesRef} className="min-h-0 overflow-y-auto select-scrollbar-hidden">
+      <MenuScrollBox ref={panesRef} more className="min-h-0 overflow-y-auto select-scrollbar-hidden">
         {pane !== "root" && (
           <div className="mb-0.5 flex items-center justify-between">
             <button
@@ -309,6 +314,7 @@ export function PlayerSettingsMenu({
               <AudioLines size={18} />,
               () => onPaneChange("audio"),
             )}
+            {loop && toggleRow(getString("player_settings_loop"), loop.on, <Repeat1 size={18} />, loop.onToggle)}
             {settingRow(getString("player_menu_resize"), getString(VIDEO_FIT_LABELS[videoFit]), <Scaling size={18} />, () => onPaneChange("resize"))}
             {settingRow(getString("sleep_timer"), <SleepTimerLabel />, <Pause size={18} />, () => onPaneChange("sleep"))}
             {eqEditorHosted &&
@@ -345,18 +351,18 @@ export function PlayerSettingsMenu({
         )}
 
         {pane === "look-speed" && (
-          <div className={LIST}>
+          <MenuScrollBox className={LIST}>
             {LOOK_SPEEDS.map((speed) => (
               <button key={speed} type="button" onClick={() => pick(() => setLookSpeed(speed))} className={cx(ROW, "hover:bg-chrome-white/10")}>
                 <span>{`${speed}x`}</span>
                 {check(lookSpeed === speed)}
               </button>
             ))}
-          </div>
+          </MenuScrollBox>
         )}
 
         {pane === "speed" && (
-          <div className={LIST}>
+          <MenuScrollBox className={LIST}>
             {speedSliderEnabled && (
               <div className="rounded-lg px-3 py-3 text-sm text-chrome-zinc-100">
                 <div className="mb-2 flex items-center justify-between text-xs font-semibold text-chrome-zinc-300">
@@ -386,11 +392,11 @@ export function PlayerSettingsMenu({
                 {check(playbackRate === speed)}
               </button>
             ))}
-          </div>
+          </MenuScrollBox>
         )}
 
         {pane === "quality" && (
-          <div className={LIST}>
+          <MenuScrollBox className={LIST}>
             <button
               type="button"
               onClick={() => pick(() => onSelectQuality?.("auto"), true)}
@@ -430,11 +436,11 @@ export function PlayerSettingsMenu({
                 </button>
               );
             })}
-          </div>
+          </MenuScrollBox>
         )}
 
         {pane === "captions" && (
-          <div className={LIST}>
+          <MenuScrollBox className={LIST}>
             <button
               type="button"
               onClick={() => pick(() => setSelectedCaptionId("off"))}
@@ -478,11 +484,11 @@ export function PlayerSettingsMenu({
             )}
             <AddSubtitleFileRow rowClass={cx(ROW, "hover:bg-chrome-white/10")} />
             {selectedCaptionId !== "off" && <SubtitleTimingRow />}
-          </div>
+          </MenuScrollBox>
         )}
 
         {pane === "captions-translate" && (
-          <div className={LIST}>
+          <MenuScrollBox className={LIST}>
             {translatedCaptions.map((caption) => (
               <button
                 key={caption.id}
@@ -494,13 +500,13 @@ export function PlayerSettingsMenu({
                 {check(selectedCaptionId === caption.id)}
               </button>
             ))}
-          </div>
+          </MenuScrollBox>
         )}
 
         {pane === "captions-customize" && (
-          <div className="max-h-64 overflow-y-auto pe-1 select-scrollbar-hidden">
+          <MenuScrollBox className="max-h-64 overflow-y-auto pe-1 select-scrollbar-hidden">
             <SubtitleCustomizer />
-          </div>
+          </MenuScrollBox>
         )}
 
         {pane === "audio" && (
@@ -529,7 +535,7 @@ export function PlayerSettingsMenu({
                 </p>
               )}
             </div>
-            <div className={LIST}>
+            <MenuScrollBox className={LIST}>
             {audioTracks.length === 0 ? (
               <div className="px-3 py-4 text-sm text-chrome-zinc-400">{getString("player_menu_audio_original_only")}</div>
             ) : (
@@ -561,12 +567,12 @@ export function PlayerSettingsMenu({
                 );
               })
             )}
-            </div>
+            </MenuScrollBox>
           </div>
         )}
 
         {pane === "resize" && (
-          <div className={LIST}>
+          <MenuScrollBox className={LIST}>
             {VIDEO_FITS.map((fit) => (
               <button
                 key={fit}
@@ -578,15 +584,15 @@ export function PlayerSettingsMenu({
                 {check(videoFit === fit)}
               </button>
             ))}
-          </div>
+          </MenuScrollBox>
         )}
 
         {pane === "sleep" && (
-          <div className={LIST}>
+          <MenuScrollBox className={LIST}>
             <SleepTimerPanel tone="video" onDone={() => onPaneChange("root")} />
-          </div>
+          </MenuScrollBox>
         )}
-      </div>
+      </MenuScrollBox>
     </div>
   );
 }

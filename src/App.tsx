@@ -1,7 +1,7 @@
 import { Visualizers } from "./components/visualizer/Visualizers";
 import { RelatedSongsSidebar } from "./components/radio/RelatedSongsSidebar";
 import { DeviantControls } from "./components/accessibility/DeviantControls";
-import { lazy, Suspense, useCallback, useState, useEffect } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState, useEffect } from "react";
 import { registerAutoBackup } from "./lib/api/backup";
 import { getString } from "./lib/i18n/index";
 import { Routes, Route, Navigate, useNavigate, useLocation } from "react-router-dom";
@@ -55,6 +55,21 @@ import Subscriptions from "./pages/Subscriptions";
 import History from "./pages/History";
 import Downloads from "./pages/Downloads";
 import LocalMedia from "./pages/LocalMedia";
+import Titles from "./pages/Titles";
+import TitleDetails from "./pages/TitleDetails";
+import TitlesBrowse from "./pages/TitlesBrowse";
+import TitlesCollection from "./pages/TitlesCollection";
+import TitlesCompany from "./pages/TitlesCompany";
+import TitlesLibrary from "./pages/TitlesLibrary";
+import TitlesUpNext from "./pages/TitlesUpNext";
+import TitlesCalendar from "./pages/TitlesCalendar";
+import TitlesAnimeSeason from "./pages/TitlesAnimeSeason";
+import TitlesList from "./pages/TitlesList";
+import TitlePerson from "./pages/TitlePerson";
+import { TitlesOnly } from "./components/titles/TitlesOnly";
+import { TitlePlayerHost } from "./components/titles/player/TitlePlayerHost";
+import { MediaSourcesUpdater } from "./components/titles/sources/MediaSourcesUpdater";
+import { WatchHost } from "./components/titles/watch/WatchHost";
 import Likes from "./pages/Likes";
 import LibraryPage from "./pages/LibraryPage";
 import AlbumsLibrary from "./pages/AlbumsLibrary";
@@ -68,6 +83,7 @@ import { Watch } from "./pages/Watch";
 import { ShortsFeed } from "./components/shorts/ShortsFeed";
 import { LayoutGroup } from "framer-motion";
 import { ToastHost } from "./components/layout/ToastHost";
+import { TabSearchHost } from "./components/layout/TabSearchDialog";
 import { GlobalMusicAudio } from "./components/music/GlobalMusicAudio";
 import { MusicPlayerSheet } from "./components/music/sheet/MusicPlayerSheet";
 import { PlayingElsewhereBar } from "./components/playon/PlayingElsewhereBar";
@@ -102,6 +118,8 @@ import { HistorySettleController } from "./components/sync/HistorySettleControll
 import { WellbeingController } from "./components/settings/WellbeingController";
 import { DownloadDialog } from "./components/downloads/DownloadDialog";
 import { DownloadActivity } from "./components/downloads/DownloadActivity";
+import { TitleDownloadDock } from "./components/titles/downloads/TitleDownloadDock";
+import { TitleDownloadsHost } from "./components/titles/downloads/TitleDownloadsHost";
 import { DonationPromptHost } from "./components/donations/DonationPrompt";
 import { UpdateManager } from "./components/updater/UpdateManager";
 import { ConfirmHost } from "./components/common/ConfirmHost";
@@ -122,6 +140,8 @@ import { IS_MAIN_WINDOW } from "./lib/appWindow";
 import { SelectionMenu } from "./components/common/SelectionMenu";
 
 import { APP_TITLEBAR_HEIGHT, IS_LINUX_RUNTIME } from "./lib/platform";
+import { showsTitleBar, titleBarHeight, useWindowButtonsPlace } from "./lib/windowButtons";
+import { useMusicPlayerStore } from "./store/useMusicPlayerStore";
 import type { CSSProperties } from "react";
 import "./App.css";
 import { PlaybackSessionController } from "./components/player/PlaybackSessionController";
@@ -143,10 +163,22 @@ const Diagnostics = lazy(() => import("./pages/Diagnostics"));
 const Onboarding = lazy(() => import("./pages/Onboarding"));
 const FlowNeuroPersona = lazy(() => import("./pages/FlowNeuroPersona"));
 
-const windowLayoutStyle = { "--app-titlebar-height": `${APP_TITLEBAR_HEIGHT}px` } as CSSProperties;
-
 if (typeof document !== "undefined") {
   document.documentElement.style.setProperty("--app-titlebar-height", `${APP_TITLEBAR_HEIGHT}px`);
+}
+
+/**
+ * Whether the title bar shows on this screen, with its height published where the layers that
+ * sit below it read it: the layout div and `<html>` (the music sheet reads the latter, #693).
+ */
+function useTitleBar(screenHasTopBar: boolean) {
+  const shown = showsTitleBar(useWindowButtonsPlace(), screenHasTopBar);
+  const height = titleBarHeight(shown);
+  useEffect(() => {
+    document.documentElement.style.setProperty("--app-titlebar-height", `${height}px`);
+  }, [height]);
+  const style = useMemo(() => ({ "--app-titlebar-height": `${height}px` }) as CSSProperties, [height]);
+  return { shown, style };
 }
 
 function App() {
@@ -160,6 +192,7 @@ function App() {
   const setQueue = usePlayerStore((s) => s.setQueue);
   const navigate = useNavigate();
   const location = useLocation();
+  const musicPlayerOpen = useMusicPlayerStore((s) => s.currentTrack !== null && s.viewState !== "dock");
 
   // Clear the Linux startup-crash sentinel as soon as the app mounts
   useStartupHealth();
@@ -241,12 +274,16 @@ function App() {
     addToQueue(video);
   }, [addToQueue]);
 
+  const titleBar = useTitleBar(
+    !loadingOnboarding && tabsRestored && location.pathname !== "/onboarding" && !musicPlayerOpen,
+  );
+
   if (loadingOnboarding || !tabsRestored) {
     return (
-      <div style={windowLayoutStyle} className="relative flex h-screen flex-col overflow-hidden bg-background text-chrome-zinc-100 font-sans">
+      <div style={titleBar.style} className="relative flex h-screen flex-col overflow-hidden bg-background text-chrome-zinc-100 font-sans">
         <ThemeController />
       <DeviantControls /><RelatedSongsSidebar /><Visualizers />
-        <TitleBar />
+        <TitleBar shown={titleBar.shown} />
         <div className="flex flex-1 items-center justify-center">
           {arrivedFrom ? (
             <ProfileSwitchPanel profile={arrivedFrom} />
@@ -259,7 +296,7 @@ function App() {
   }
 
   return (
-    <div style={windowLayoutStyle} className="relative flex h-screen flex-col overflow-hidden bg-background text-chrome-zinc-100 font-sans">
+    <div style={titleBar.style} className="relative flex h-screen flex-col overflow-hidden bg-background text-chrome-zinc-100 font-sans">
       <ThemeController />
       <PlaybackSessionController />
       <MixedMediaQueueController />
@@ -267,7 +304,11 @@ function App() {
       <PlayerDropController />
       <DeviantControls /><RelatedSongsSidebar /><Visualizers />
       <SelectionMenu />
-      <TitleBar />
+      <WatchHost />
+      <TitlePlayerHost />
+      <TitleDownloadsHost />
+      <MediaSourcesUpdater />
+      <TitleBar shown={titleBar.shown} />
       <div data-app-content className="relative min-h-0 flex-1">
       <Routes>
         <Route path="/onboarding" element={<Suspense fallback={null}><Onboarding /></Suspense>} />
@@ -354,6 +395,21 @@ function App() {
           <Route path="local-media" element={
             <LocalMedia />
           } />
+          <Route element={<TitlesOnly />}>
+            <Route path="titles" element={<Titles />} />
+            <Route path="titles/:kind/:tmdb" element={<TitleDetails />} />
+            <Route path="titles/browse/:key" element={<TitlesBrowse />} />
+            <Route path="titles/up-next" element={<TitlesUpNext />} />
+            <Route path="titles/calendar" element={<TitlesCalendar />} />
+            <Route path="titles/anime/season" element={<TitlesAnimeSeason />} />
+            <Route path="titles/lists/:id" element={<TitlesList />} />
+            <Route path="library/titles" element={<TitlesLibrary />} />
+            <Route path="titles/person/:id" element={<TitlePerson />} />
+            <Route path="titles/collection/:id" element={<TitlesCollection />} />
+            <Route path="titles/company/:id" element={<TitlesCompany kind="company" />} />
+            <Route path="titles/network/:id" element={<TitlesCompany kind="network" />} />
+            <Route path="titles/person/anilist/:anilistId" element={<TitlePerson />} />
+          </Route>
           <Route path="liked" element={
             <Likes onPlay={handlePlayVideo} />
           } />
@@ -417,7 +473,7 @@ function App() {
       <DiscordPresenceController />
       <LayoutGroup id="downloads">
         <DownloadDialog />
-        <DownloadActivity />
+        <DownloadActivity extra={<TitleDownloadDock />} />
       </LayoutGroup>
       <DonationPromptHost enabled={IS_MAIN_WINDOW && location.pathname !== "/onboarding"} />
       <UpdateManager enabled={IS_MAIN_WINDOW && location.pathname !== "/onboarding"} />
@@ -431,6 +487,7 @@ function App() {
       <SwipeNavigationHost />
       <PinchGridHost />
       <ConfirmHost />
+      <TabSearchHost />
       <ToastHost />
     </div>
   );

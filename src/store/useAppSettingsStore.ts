@@ -20,7 +20,6 @@ type SettingsValues = Partial<Record<SettingKey, string>>;
 interface AppSettingsState {
   values: SettingsValues;
   loaded: boolean;
-  loading: boolean;
   lastError: string | null;
   /**
    * True when the last load fell back to defaults because a setting could not
@@ -59,53 +58,56 @@ const showInvalidValueToast = () => {
   });
 };
 
-export const useAppSettingsStore = create<AppSettingsState>((set, get) => ({
+let pendingLoad: Promise<void> | null = null;
+
+export const useAppSettingsStore = create<AppSettingsState>((set) => ({
   values: defaultValues(),
   loaded: false,
-  loading: false,
   lastError: null,
   loadFailed: false,
 
-  loadSettings: async () => {
-    if (get().loading) return;
+  loadSettings: () => {
+    // A caller arriving mid-load waits for it; returning early would let it read defaults.
+    pendingLoad ??= (async () => {
+      set({ lastError: null });
+      try {
+        const entries = await Promise.all(
+          SETTING_DEFINITIONS.map(async (definition) => {
+            const stored = await getSetting(definition.key);
+            if (definition.key === SETTINGS.SAFE_MOTION_ENABLED && stored === null) {
+              await persistSetting(definition.key, definition.defaultValue);
+            }
+            const parsed = normalizeSettingValue(definition, stored);
+            if (parsed.usedFallback) {
+              console.warn("Invalid persisted setting; using default", {
+                key: definition.key,
+                reason: parsed.reason,
+                stored,
+              });
+            }
+            return [definition.key, parsed.value] as const;
+          }),
+        );
 
-    set({ loading: true, lastError: null, loadFailed: false });
-    try {
-      const entries = await Promise.all(
-        SETTING_DEFINITIONS.map(async (definition) => {
-          const stored = await getSetting(definition.key);
-          if (definition.key === SETTINGS.SAFE_MOTION_ENABLED && stored === null) {
-            await persistSetting(definition.key, definition.defaultValue);
-          }
-          const parsed = normalizeSettingValue(definition, stored);
-          if (parsed.usedFallback) {
-            console.warn("Invalid persisted setting; using default", {
-              key: definition.key,
-              reason: parsed.reason,
-              stored,
-            });
-          }
-          return [definition.key, parsed.value] as const;
-        }),
-      );
-
-      set({
-        values: Object.fromEntries(entries) as SettingsValues,
-        loaded: true,
-        loading: false,
-        lastError: null,
-        loadFailed: false,
-      });
-    } catch (error) {
-      console.warn("Failed to load app settings", error);
-      set({
-        values: defaultValues(),
-        loaded: true,
-        loading: false,
-        lastError: error instanceof Error ? error.message : String(error),
-        loadFailed: true,
-      });
-    }
+        set({
+          values: Object.fromEntries(entries) as SettingsValues,
+          loaded: true,
+          lastError: null,
+          loadFailed: false,
+        });
+      } catch (error) {
+        console.warn("Failed to load app settings", error);
+        set({
+          values: defaultValues(),
+          loaded: true,
+          lastError: error instanceof Error ? error.message : String(error),
+          loadFailed: true,
+        });
+      }
+    })().finally(() => {
+      pendingLoad = null;
+    });
+    return pendingLoad;
   },
 
   hydrateSettings: (values) => {

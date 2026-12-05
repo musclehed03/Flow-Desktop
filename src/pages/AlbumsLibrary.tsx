@@ -82,7 +82,7 @@ export const AlbumsLibrary: React.FC = () => {
 
   return (
     <div className="flex-1 overflow-y-auto px-8 py-6">
-      <div className="space-y-6 pb-28">
+      <div className="space-y-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <h1 className="text-3xl font-bold tracking-tight text-chrome-neutral-100">
@@ -169,7 +169,7 @@ export const AlbumsLibrary: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-chrome-neutral-950/80 p-4">
           <form
             onSubmit={handleCreate}
-            className="w-full max-w-sm space-y-4 rounded-2xl border border-chrome-neutral-800 bg-surface-container p-6"
+            className="w-full max-w-sm space-y-4 rounded-2xl border border-outline-soft bg-surface-container p-6"
           >
             <h3 className="text-lg font-medium text-chrome-neutral-100">
               {getString("albums_create_title")}

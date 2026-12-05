@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
-import { ChevronRight, ExternalLink, FileText, Globe, Heart, History, Scale, Code2, Cpu, Monitor, User, Package, Fingerprint, Info, RefreshCw } from 'lucide-react';
+import { ChevronRight, ExternalLink, FileText, Globe, Heart, History, Scale, Code2, Cpu, Monitor, User, Package, Fingerprint, Info, RefreshCw, Film } from 'lucide-react';
 import { SettingsGroup } from '../SettingsGroup';
 import Logo from '../../common/Logo';
 import { Button } from '../../ui/Button';
@@ -20,6 +20,8 @@ import { SUPPORTER_TIER_LABELS } from '../../../lib/monetization/tiers';
 import { useSupporterStore } from '../../../store/useSupporterStore';
 import { ChangelogDialog } from '../about/ChangelogDialog';
 import { NoticesDialog } from '../about/NoticesDialog';
+import { TmdbAttribution } from '../../titles/TitleStates';
+import { useTitlesEnabled } from '../../../lib/titles/useTitlesEnabled';
 
 function GithubIcon({ size = 16 }: { size?: number }) {
   return (
@@ -83,6 +85,7 @@ export function AboutTab() {
   // Reserved monetization space (fixes batch #15): the status line. Free until a
   // verifier plugs in; nothing in the app is locked behind it.
   const supporterTier = useSupporterStore((s) => s.status.tier);
+  const titlesEnabled = useTitlesEnabled();
 
   useEffect(() => {
     let active = true;
@@ -203,6 +206,14 @@ export function AboutTab() {
         <div className="px-5 py-4">
           <p className="text-xs text-chrome-neutral-400 leading-relaxed">{getString('settings_license_text')}</p>
         </div>
+        {titlesEnabled && (
+          <>
+            <LinkRow icon={<Film size={16} />} label={getString('about_tmdb')} value={getString('about_tmdb_value')} href="https://www.themoviedb.org" />
+            <div className="px-5 py-4">
+              <TmdbAttribution />
+            </div>
+          </>
+        )}
       </SettingsGroup>
 
       <SettingsGroup title={getString('settings_group_device')}>

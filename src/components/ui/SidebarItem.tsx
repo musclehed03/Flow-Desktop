@@ -14,8 +14,10 @@ type SidebarItemProps = {
   rightElement?: ReactNode;
   /** Icon only, with the label as a tooltip. */
   collapsed?: boolean;
-  /** Middle-click or Cmd/Ctrl-click on a link: open its page in a background tab. Returns false when none opened. */
-  onOpenInNewTab?: (to: string) => boolean;
+  /** Middle-click or Cmd/Ctrl-click on a link: open its page in a background tab, named `title`. Returns false when none opened. */
+  onOpenInNewTab?: (to: string, title?: string) => boolean;
+  /** Right-click: the point to open a menu at. */
+  onContextMenu?: (point: { x: number; y: number }) => void;
 };
 
 const baseClasses =
@@ -46,6 +48,7 @@ export function SidebarItem({
   rightElement,
   collapsed = false,
   onOpenInNewTab,
+  onContextMenu,
 }: SidebarItemProps) {
   const [tooltipAnchor, setTooltipAnchor] = useState<DOMRect | null>(null);
   const tooltipHandlers = collapsed
@@ -58,6 +61,14 @@ export function SidebarItem({
     }
     : {};
   const tooltip = collapsed && tooltipAnchor ? <RailTooltip label={label} anchor={tooltipAnchor} /> : null;
+  const contextMenuHandler = onContextMenu
+    ? {
+      onContextMenu: (event: React.MouseEvent<HTMLElement>) => {
+        event.preventDefault();
+        onContextMenu({ x: event.clientX, y: event.clientY });
+      },
+    }
+    : {};
 
   if (to) {
     return (
@@ -67,17 +78,18 @@ export function SidebarItem({
           end={end}
           onClick={(event) => {
             setTooltipAnchor(null);
-            if (onOpenInNewTab && wantsBackgroundTab(event) && onOpenInNewTab(to)) {
+            if (onOpenInNewTab && wantsBackgroundTab(event) && onOpenInNewTab(to, label)) {
               event.preventDefault();
               return;
             }
             onClick?.();
           }}
           onAuxClick={(event) => {
-            if (event.button === 1 && onOpenInNewTab?.(to)) event.preventDefault();
+            if (event.button === 1 && onOpenInNewTab?.(to, label)) event.preventDefault();
           }}
           className={({ isActive: navActive }) => `${baseClasses} ${(isActive ?? navActive) ? activeClasses : idleClasses}`}
           {...tooltipHandlers}
+          {...contextMenuHandler}
         >
           {({ isActive: navActive }) => {
             const active = isActive ?? navActive;

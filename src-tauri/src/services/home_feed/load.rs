@@ -20,7 +20,11 @@ use super::seeds::{GraphCandidate, SeedInput, SeedSource, merge_candidates};
 use super::sources::{
     channel_uploads, refresh_subscription_store, rotating_window, subscription_window_size,
 };
-use super::{HomeFeedService, cache, channel_memory, kind_checks, neighbours, now_ms};
+use super::{
+    HomeFeedService, LOCAL_DATA_FAILED, cache, channel_memory, kind_checks, neighbours, now_ms,
+    telling_failure,
+};
+use crate::api::innertube::transport::block::in_background;
 use crate::flow_neuro::scoring::classify_persona;
 use crate::services::recommendation_service::{DiscoverySurface, RecommendationService};
 use crate::services::youtube_service::YoutubeService;
@@ -45,7 +49,8 @@ const PRIORITY_RETRY_MS: u64 = 30 * 60_000;
 const REFRESH_CONCURRENCY: usize = 3;
 
 /// The related lists of `seed_ids`, merged into graph candidates. A watched or liked seed's list
-/// also teaches co-watch.
+/// also teaches co-watch. `fresh` asks the site anew instead of using the lists held.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn related_graph(
     service: &HomeFeedService,
     yt: &YoutubeService,
@@ -54,6 +59,7 @@ pub(super) async fn related_graph(
     seeds: &[SeedInput],
     seed_ids: &[String],
     now: u64,
+    fresh: bool,
 ) -> Vec<GraphCandidate> {
     let by_id: HashMap<&str, &SeedInput> =
         seeds
@@ -69,10 +75,13 @@ pub(super) async fn related_graph(
                 map
             });
     let lists = join_all(seed_ids.iter().map(|seed_id| async move {
-        (
-            seed_id,
-            service.inner.related.get(yt, pool, seed_id, now).await,
-        )
+        let related = &service.inner.related;
+        let cards = if fresh {
+            related.get_fresh(yt, pool, seed_id, now).await
+        } else {
+            related.get(yt, pool, seed_id, now).await
+        };
+        (seed_id, cards)
     }))
     .await;
     let mut candidates = Vec::new();
@@ -132,11 +141,6 @@ pub(super) async fn report_searches(rec: &RecommendationService, searches: &[(St
     }
 }
 
-/// `HomeSnapshot::error` when the device's own data could not be read.
-const LOCAL_DATA_FAILED: &str = "local";
-/// `HomeSnapshot::error` when no source could be reached.
-const NETWORK_FAILED: &str = "network";
-
 impl HomeFeedService {
     /// Every search's first page, and whether each of them failed (no connection, not no results).
     async fn search_all(
@@ -144,21 +148,29 @@ impl HomeFeedService {
         yt: &YoutubeService,
         queries: &[String],
         now: u64,
-    ) -> (Vec<(String, Vec<Card>)>, bool) {
+    ) -> (Vec<(String, Vec<Card>)>, Option<&'static str>) {
         let pages = join_all(queries.iter().map(|query| async move {
             let page = self.inner.search_pages.first_page(yt, query, now).await;
             (query.clone(), page)
         }))
         .await;
         let all_failed = !pages.is_empty() && pages.iter().all(|(_, page)| page.is_err());
+        let failure = all_failed.then(|| {
+            telling_failure(
+                pages
+                    .iter()
+                    .filter_map(|(_, page)| page.as_ref().err().copied()),
+            )
+        });
         let searches = pages
             .into_iter()
             .map(|(query, page)| (query, page.unwrap_or_default()))
             .collect();
-        (searches, all_failed)
+        (searches, failure)
     }
 
-    pub(super) async fn load(&self, app: &AppHandle, generation: u64) {
+    /// `deep` is a refresh the viewer asked for, which fetches the related lists anew.
+    pub(super) async fn load(&self, app: &AppHandle, generation: u64, deep: bool) {
         let yt = app.state::<YoutubeService>();
         let rec = app.state::<RecommendationService>();
         let pool = app.state::<SqlitePool>();
@@ -181,11 +193,11 @@ impl HomeFeedService {
             feed.hides_seen = inputs.hides_seen_videos;
             feed.subscriptions_kept_off = !inputs.subscriptions_on_home;
         }
-        let ((searches, searches_failed), (related_seeds, related)) = tokio::join!(
+        let ((searches, searches_failure), (related_seeds, related)) = tokio::join!(
             self.search_all(&yt, &wave1, now),
-            self.related_lane(&yt, &rec, &pool, &inputs, now)
+            self.related_lane(&yt, &rec, &pool, &inputs, now, deep)
         );
-        let nothing_reached = searches_failed && related.is_empty();
+        let nothing_reached = searches_failure.filter(|_| related.is_empty());
         report_searches(&rec, &searches).await;
 
         let taste = TasteProfile::of(&brain, &classify_persona(&brain));
@@ -223,8 +235,7 @@ impl HomeFeedService {
         let mix = lanes::assemble(&lanes, &on_screen, followed.len(), brain.total_interactions);
         if mix.cards.is_empty() {
             // Nothing to show because no search could be reached is a failure, not an empty feed.
-            let error = nothing_reached.then_some(NETWORK_FAILED);
-            self.settle_without_feed(app, generation, error);
+            self.settle_without_feed(app, generation, nothing_reached);
             return;
         }
         let (laid_out, origins, related_picks) = layout(
@@ -305,6 +316,7 @@ impl HomeFeedService {
         pool: &SqlitePool,
         inputs: &Inputs,
         now: u64,
+        deep: bool,
     ) -> (Vec<SeedInput>, Vec<GraphCandidate>) {
         let disliked = inputs_disliked(inputs);
         let recent = inputs.recent_seeds(&disliked);
@@ -313,7 +325,7 @@ impl HomeFeedService {
             .select_related_seeds(&recent, MAX_RELATED_SEEDS, &long_term)
             .await;
         let all: Vec<SeedInput> = recent.into_iter().chain(long_term).collect();
-        let graph = related_graph(self, yt, rec, pool, &all, &ids, now).await;
+        let graph = related_graph(self, yt, rec, pool, &all, &ids, now, deep).await;
         (all, graph)
     }
 
@@ -336,7 +348,9 @@ impl HomeFeedService {
     fn start_after_paint(&self, app: &AppHandle, after: AfterPaint) {
         let service = self.clone();
         let app = app.clone();
-        tauri::async_runtime::spawn(async move { service.after_paint(&app, after).await });
+        tauri::async_runtime::spawn(async move {
+            in_background(service.after_paint(&app, after)).await;
+        });
     }
 
     /// Ends a load that painted nothing; `error` says why when it failed rather than found nothing.
@@ -525,19 +539,20 @@ impl HomeFeedService {
             .iter()
             .map(|c| c.id().to_string())
             .collect();
-        let candidates: Vec<GraphCandidate> = related_graph(self, yt, rec, pool, &all, &ids, now)
-            .await
-            .into_iter()
-            .filter(|g| {
-                g.card.is_valid()
-                    && !after.inputs.watched.contains(g.card.id())
-                    && !after.inputs.exclusions.hides(&g.card)
-            })
-            .filter(|g| {
-                super::filters::is_recent_suggestion(&g.card, now)
-                    && !on_screen.contains(g.card.id())
-            })
-            .collect();
+        let candidates: Vec<GraphCandidate> =
+            related_graph(self, yt, rec, pool, &all, &ids, now, false)
+                .await
+                .into_iter()
+                .filter(|g| {
+                    g.card.is_valid()
+                        && !after.inputs.watched.contains(g.card.id())
+                        && !after.inputs.exclusions.hides(&g.card)
+                })
+                .filter(|g| {
+                    super::filters::is_recent_suggestion(&g.card, now)
+                        && !on_screen.contains(g.card.id())
+                })
+                .collect();
         let enriched: Vec<Card> = lanes::rank_related(rec, &candidates, followed, &after.taste)
             .await
             .into_iter()

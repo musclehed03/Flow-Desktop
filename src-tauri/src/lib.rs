@@ -5,6 +5,8 @@
 mod ai_list;
 pub mod api;
 mod appimage;
+#[cfg(any(target_os = "linux", test))]
+mod appimage_links;
 pub mod backup;
 mod bridge;
 mod cache_usage;
@@ -28,7 +30,11 @@ mod local_media;
 #[cfg(target_os = "macos")]
 mod macos_dock;
 #[cfg(target_os = "macos")]
+mod macos_trackpad;
+#[cfg(target_os = "macos")]
 mod macos_window;
+#[cfg(feature = "media-ext")]
+pub mod media_ext;
 pub mod models;
 mod music_brain;
 pub mod profiles;
@@ -40,6 +46,7 @@ mod services;
 mod streaming;
 pub mod sync;
 pub mod sync2;
+pub mod titles;
 mod update_support;
 #[cfg(any(target_os = "linux", test))]
 mod web_process;
@@ -61,15 +68,15 @@ use commands::backup::{
 use commands::db::{
     add_watch_record, add_watch_records_bulk, clear_watch_history, delete_short_watch_records,
     delete_watch_record, get_music_history, get_setting, get_watch_history,
-    get_watch_history_years, get_watch_progress, get_watch_records, reset_app_data,
-    restore_watch_record, set_setting, watch_history_settled,
+    get_watch_history_years, get_watch_progress, get_watch_records, get_watched_count_by_channel,
+    reset_app_data, restore_watch_record, set_setting, watch_history_settled,
 };
 use commands::diagnostics::{
     clear_logs, crash_report_delete, crash_report_dismiss, crash_report_read, get_graphics_mode,
-    graphics_report, graphics_trial_shown, keep_graphics_trial, linux_codec_source,
-    log_frontend_event, logs_dir_path, read_logs, reset_visitor_identity, reveal_logs_folder,
-    revert_graphics_trial, set_graphics_mode, start_graphics_trial, startup_render_ok,
-    updates_supported,
+    get_page_painting, graphics_report, graphics_trial_shown, keep_graphics_trial,
+    linux_codec_source, log_frontend_event, logs_dir_path, read_logs, reset_visitor_identity,
+    reveal_logs_folder, revert_graphics_trial, set_graphics_mode, set_page_painting,
+    start_graphics_trial, startup_render_ok, updates_supported,
 };
 use commands::discord::{clear_discord_presence, set_discord_presence};
 use commands::downloads::{
@@ -81,7 +88,9 @@ use commands::downloads::{
     show_download_notification, start_download,
 };
 use commands::external::open_external;
-use commands::files::{save_recap_poster, write_backup_file, write_lyrics_file};
+use commands::files::{
+    save_recap_poster, write_backup_file, write_calendar_file, write_lyrics_file,
+};
 use commands::linked::{
     linked_accept_join, linked_add_device, linked_added_by, linked_answer,
     linked_answer_recovery_notice, linked_ask_to_join, linked_cancel, linked_cancel_login_change,
@@ -184,7 +193,7 @@ use commands::youtube::{
     get_unplayable_video_ids, get_video_category, get_video_details, get_video_metadata,
     get_video_storyboard, parse_subscription_export, resolve_channel_id,
     scan_subscription_collaborations, search_videos, stream_subscription_rss_feed,
-    submit_sponsorblock_segment,
+    submit_sponsorblock_segment, warm_search_suggestions,
 };
 use services::discord_presence::DiscordPresence;
 use services::music_service::MusicService;
@@ -269,6 +278,20 @@ fn init_tracing(
     guards
 }
 
+/// Registers Flow for `flow://`: an `AppImage` does it itself, everything else through the
+/// deep-link plugin.
+#[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
+fn register_link_scheme(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_deep_link::DeepLinkExt;
+    #[cfg(target_os = "linux")]
+    if appimage::in_appimage() {
+        return appimage_links::register(app);
+    }
+    app.deep_link()
+        .register_all()
+        .map_err(|error| error.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Resolve the embedded config up front so the Linux startup workarounds can
@@ -308,7 +331,9 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     let open_file_limit = linux_open_files::raise();
     #[cfg(target_os = "linux")]
-    let processor_painting = linux_nvidia::apply();
+    let processor_painting = linux_nvidia::apply(linux_startup::page_painting(
+        context.config().identifier.as_str(),
+    ));
     #[cfg(target_os = "linux")]
     let boot_report = linux_startup::begin(
         context.config().identifier.as_str(),
@@ -458,6 +483,7 @@ pub fn run() {
                 open_files_before = open_file_limit.map(|limit| limit.before),
                 open_files_after = open_file_limit.map(|limit| limit.after),
                 processor_painting,
+                render_gpus = linux_system::render_gpus().join(","),
                 "linux_startup_workarounds_applied"
             );
 
@@ -519,10 +545,21 @@ pub fn run() {
                     .flatten();
                 commands::db::apply_backend_setting(key, value.as_deref());
             }
+            let app_icon = tauri::async_runtime::block_on(db::settings::get_setting(
+                &pool,
+                services::app_icon::SETTING_KEY,
+            ))
+            .ok()
+            .flatten();
+            services::app_icon::apply(app.handle(), app_icon.as_deref());
 
             // Manage database pool
             app.manage(pool.clone());
             app.manage(ai_list::AiListService::new(&app_data_dir));
+            #[cfg(feature = "media-ext")]
+            app.manage(media_ext::repo::MediaSources::new(&app_data_dir));
+            #[cfg(feature = "media-ext")]
+            app.manage(media_ext::download::manager::TitleDownloads::default());
             let scrobbler = Arc::new(scrobble::scrobbler::Scrobbler::new(
                 pool.clone(),
                 Arc::new(scrobble::credentials::ProfileScoped::new(
@@ -661,11 +698,8 @@ pub fn run() {
             let registers_links = update_support
                 .registers_link_handler(tauri::utils::platform::bundle_type().as_ref());
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
-            if registers_links {
-                use tauri_plugin_deep_link::DeepLinkExt;
-                if let Err(error) = app.deep_link().register_all() {
-                    tracing::warn!("failed to register flow:// scheme: {error}");
-                }
+            if registers_links && let Err(error) = register_link_scheme(app.handle()) {
+                tracing::warn!("failed to register flow:// scheme: {error}");
             }
             #[cfg(target_os = "linux")]
             if !registers_links {
@@ -691,6 +725,8 @@ pub fn run() {
                 macos_window::install_close_handler(&main_window);
                 macos_window::allow_full_frame_rate(&main_window);
             }
+            #[cfg(target_os = "macos")]
+            macos_trackpad::install(app.handle());
 
             #[cfg(target_os = "linux")]
             if let Some(main_window) = app.get_webview_window("main") {
@@ -749,6 +785,7 @@ pub fn run() {
             get_explore_page,
             get_explore_grid,
             get_search_suggestions,
+            warm_search_suggestions,
             parse_subscription_export,
             get_watch_history,
             get_music_history,
@@ -761,6 +798,7 @@ pub fn run() {
             get_watch_records,
             get_watch_progress,
             get_watch_history_years,
+            get_watched_count_by_channel,
             clear_watch_history,
             reset_app_data,
             get_setting,
@@ -782,6 +820,7 @@ pub fn run() {
             write_backup_file,
             save_recap_poster,
             write_lyrics_file,
+            write_calendar_file,
             get_cached_lyrics,
             put_cached_lyrics,
             evict_cached_lyrics,
@@ -818,6 +857,155 @@ pub fn run() {
             retag_older_downloads,
             get_downloaded_video_ids,
             get_offline_stream,
+            commands::titles::titles_status,
+            commands::titles::titles_browse,
+            commands::titles::titles_for_you,
+            commands::titles::titles_continue,
+            commands::titles::titles_up_next,
+            commands::titles::titles_calendar,
+            commands::titles::titles_hero,
+            commands::titles::titles_dismiss_continue,
+            commands::titles::titles_browse_page,
+            commands::titles::titles_search,
+            commands::titles::titles_search_suggest,
+            commands::titles::titles_genres,
+            commands::titles::titles_movie,
+            commands::titles::titles_show,
+            commands::titles::titles_season,
+            commands::titles::titles_episode_ratings,
+            commands::titles::titles_facts,
+            commands::titles::titles_services,
+            commands::titles::titles_collection,
+            commands::titles::titles_library,
+            commands::titles::titles_library_set,
+            commands::titles::titles_progress,
+            commands::titles::titles_set_watched,
+            commands::titles::titles_save_progress,
+            commands::titles::titles_anime_rows,
+            commands::titles::titles_anime_chart,
+            commands::titles::titles_certifications,
+            commands::titles::titles_company,
+            commands::titles::titles_company_count,
+            commands::titles::titles_brands,
+            commands::titles::titles_recap,
+            commands::titles::titles_anime_watch_order,
+            commands::titles::titles_anime_details,
+            commands::titles::titles_anilist_staff,
+            commands::titles::titles_person,
+            commands::titles::titles_skips,
+            commands::titles::titles_episode_flags,
+            commands::titles::titles_poster_choices,
+            commands::titles::titles_picked_posters,
+            commands::titles::titles_pick_poster,
+            commands::titles::titles_match_anilist,
+            commands::title_imports::titles_import_read,
+            commands::title_imports::titles_import_apply,
+            commands::title_imports::titles_import_cancel,
+            commands::title_imports::titles_imports,
+            commands::title_imports::titles_import_undo,
+            commands::title_imports::titles_export,
+            commands::title_local_matches::titles_local_match_run,
+            commands::title_local_matches::titles_local_matches,
+            commands::title_local_matches::titles_local_files_reachable,
+            commands::title_local_matches::titles_local_match_set,
+            commands::title_lists::titles_lists,
+            commands::title_lists::titles_list_items,
+            commands::title_lists::titles_list_create,
+            commands::title_lists::titles_list_rename,
+            commands::title_lists::titles_list_set_rules,
+            commands::title_lists::titles_dynamic_page,
+            commands::title_lists::titles_list_delete,
+            commands::title_lists::titles_lists_order,
+            commands::title_lists::titles_list_add,
+            commands::title_lists::titles_list_remove,
+            commands::title_lists::titles_list_order,
+            commands::title_lists::titles_list_memberships,
+            commands::title_tracker::titles_track,
+            commands::title_tracker::titles_rate_progress,
+            commands::title_tracker::titles_diary,
+            commands::title_tracker::titles_diary_add,
+            commands::title_tracker::titles_diary_edit,
+            commands::title_tracker::titles_diary_remove,
+            commands::title_tracker::titles_mark_show,
+            commands::title_tracker::titles_undo_mark,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_close_stream,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_repo_preview,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_repo_add,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_repo_remove,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_repos,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_extensions,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_set_enabled,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_set_order,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_update,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_resolve,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_resolve_cancel,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_open,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_warm,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_stream_progress,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_recent_searches,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_report_failed,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_subtitles,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_open_subtitle,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_open_local_subtitle,
+            #[cfg(feature = "media-ext")]
+            commands::title_downloads::titles_download_start,
+            #[cfg(feature = "media-ext")]
+            commands::title_downloads::titles_download_pause,
+            #[cfg(feature = "media-ext")]
+            commands::title_downloads::titles_download_resume,
+            #[cfg(feature = "media-ext")]
+            commands::title_downloads::titles_download_cancel,
+            #[cfg(feature = "media-ext")]
+            commands::title_downloads::titles_download_progress,
+            #[cfg(feature = "media-ext")]
+            commands::title_downloads::titles_downloads,
+            #[cfg(feature = "media-ext")]
+            commands::title_downloads::titles_download_delete,
+            #[cfg(feature = "media-ext")]
+            commands::title_downloads::titles_download_reveal,
+            #[cfg(feature = "media-ext")]
+            commands::title_downloads::titles_download_options,
+            #[cfg(feature = "media-ext")]
+            commands::title_downloads::titles_download_open,
+            #[cfg(feature = "media-ext")]
+            commands::title_downloads::titles_local_file_open,
+            #[cfg(feature = "media-ext")]
+            commands::title_downloads::titles_download_cleanup_watched,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_stremio_preview,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_stremio_add,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_stremio_addons,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_stremio_remove,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_stremio_set_enabled,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_external_players,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_open_external,
+            #[cfg(feature = "media-ext")]
+            commands::media_ext::media_ext_sections,
             commands::local_media::local_media_library,
             commands::local_media::local_media_add_folder,
             commands::local_media::local_media_remove_folder,
@@ -913,6 +1101,8 @@ pub fn run() {
             startup_render_ok,
             get_graphics_mode,
             set_graphics_mode,
+            get_page_painting,
+            set_page_painting,
             start_graphics_trial,
             graphics_trial_shown,
             keep_graphics_trial,
@@ -922,6 +1112,7 @@ pub fn run() {
             updates_supported,
             set_player_fullscreen,
             commands::window::set_window_background,
+            commands::gestures::haptic_tick,
             commands::app_font::save_custom_font,
             commands::app_font::read_custom_font,
             commands::theme::theme_file_state,

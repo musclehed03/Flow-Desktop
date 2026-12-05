@@ -9,6 +9,8 @@ import { getString, type StringKey } from "../lib/i18n/index";
 import { IMPORT_EVERYTHING, IMPORT_FILE_EXTENSIONS, importFile, type ImportCounts, type ImportSelection, type ImportStage } from "../lib/backup/importFile";
 import { ImportSourceChooser } from "../components/import/ImportSourceChooser";
 import { ImportCountsList } from "../components/import/ImportCountsList";
+import { TitleImportSection } from "../components/titles/import/TitleImportSection";
+import { useTitlesEnabled } from "../lib/titles/useTitlesEnabled";
 
 export const ImportData: React.FC = () => {
   const flowInputRef = useRef<HTMLInputElement>(null);
@@ -33,6 +35,7 @@ export const ImportData: React.FC = () => {
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [counts, setCounts] = useState<ImportCounts | null>(null);
+  const titlesEnabled = useTitlesEnabled();
 
   const handleCardClick = () => {
     if (["reading", "parsing", "saving"].includes(importState)) return;
@@ -135,7 +138,7 @@ export const ImportData: React.FC = () => {
           >
             {importState === "idle" && (
               <div className="space-y-3 p-8">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-chrome-neutral-800 bg-surface-container-high">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-container-high">
                   <Upload className="h-5 w-5 text-chrome-neutral-400" />
                 </div>
                 <div className="space-y-1">
@@ -183,6 +186,8 @@ export const ImportData: React.FC = () => {
               </div>
             )}
           </div>
+
+          {titlesEnabled && <TitleImportSection />}
         </div>
 
         <div className="col-span-12 space-y-6 lg:col-span-5">
@@ -196,7 +201,7 @@ export const ImportData: React.FC = () => {
             ))}
           </SettingsGroup>
 
-          <div className="rounded-2xl border border-chrome-neutral-800 bg-surface-container-low p-5">
+          <div className="rounded-2xl surface-panel p-5">
             <div className="mb-3 flex items-center gap-2">
               <Database size={14} className="text-chrome-neutral-400" />
               <h4 className="text-xs font-semibold uppercase tracking-widest text-chrome-neutral-500">{getString("import_flowneuro_card_title")}</h4>

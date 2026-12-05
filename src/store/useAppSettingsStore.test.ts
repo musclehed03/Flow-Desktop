@@ -1,40 +1,91 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { getSetting, setSetting } from "../lib/api/db";
-import { useAppSettingsStore } from "./useAppSettingsStore";
-import { getSettingDefinition } from "../lib/settings/values";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const db = vi.hoisted(() => ({
+  stored: {} as Record<string, string>,
+  getSetting: vi.fn(),
+  setSetting: vi.fn(),
+}));
+vi.mock("../lib/api/db", () => ({
+  getSetting: db.getSetting,
+  setSetting: db.setSetting,
+}));
+
 import { SETTINGS } from "../lib/settings/schema";
+import { getSettingDefinition } from "../lib/settings/values";
+import { getSettingValue, useAppSettingsStore } from "./useAppSettingsStore";
+import { useSettingsStore } from "./useSettingsStore";
 
-vi.mock("../lib/api/db", () => ({ getSetting: vi.fn(), setSetting: vi.fn() }));
-const original = useAppSettingsStore.getState();
-afterEach(() => { useAppSettingsStore.setState(original); vi.clearAllMocks(); });
+// Each read waits a macrotask, like a real IPC round trip.
+const readStored = (key: string) =>
+  new Promise((resolve) => setTimeout(() => resolve(db.stored[key] ?? null), 0));
 
-it("defines both tuned settings as visible wired app-data booleans defaulting on", () => {
-  for (const key of [SETTINGS.MUSIC_VIDEO_FIRST_ENABLED, SETTINGS.KEEP_WATCHING_VIEW_ENABLED]) {
-    expect(getSettingDefinition(key)).toMatchObject({ area: "player", type: "boolean", defaultValue: "true", visibility: "visible", readiness: "wired", exportScope: "app-data" });
-  }
-});
+describe("useAppSettingsStore.loadSettings", () => {
+  beforeEach(() => {
+    db.stored = { [SETTINGS.DISCORD_RPC_MODE]: "music" };
+    db.getSetting.mockClear();
+    db.setSetting.mockClear();
+    db.getSetting.mockImplementation(readStored);
+    db.setSetting.mockImplementation(async (key: string, value: string) => {
+      db.stored[key] = value;
+    });
+    useAppSettingsStore.setState({ values: {}, loaded: false, lastError: null, loadFailed: false });
+  });
 
-describe.each([SETTINGS.MUSIC_VIDEO_FIRST_ENABLED, SETTINGS.KEEP_WATCHING_VIEW_ENABLED])("preference %s", (key) => {
-  it("writes through the repository and reloads the saved value after resetting memory", async () => {
-    const rows = new Map<string, string>();
-    vi.mocked(getSetting).mockImplementation(async (name) => rows.get(name) ?? null);
-    vi.mocked(setSetting).mockImplementation(async (name, value) => { rows.set(name, value); });
+  it("makes a caller that arrives mid-load wait for the stored values", async () => {
+    void useAppSettingsStore.getState().loadSettings();
+    await useAppSettingsStore.getState().loadSettings();
+
+    expect(getSettingValue(SETTINGS.DISCORD_RPC_MODE)).toBe("music");
+  });
+
+  it("reads the database once for overlapping calls and again for a later one", async () => {
+    await Promise.all([
+      useAppSettingsStore.getState().loadSettings(),
+      useAppSettingsStore.getState().loadSettings(),
+    ]);
+    const readsPerLoad = db.getSetting.mock.calls.length;
+
+    db.stored[SETTINGS.DISCORD_RPC_MODE] = "videos";
+    await useAppSettingsStore.getState().loadSettings();
+
+    expect(db.getSetting.mock.calls.length).toBe(readsPerLoad * 2);
+    expect(getSettingValue(SETTINGS.DISCORD_RPC_MODE)).toBe("videos");
+  });
+
+  it("gives the startup settings load the stored Discord mode", async () => {
+    // App.tsx starts both loads back to back.
+    void useAppSettingsStore.getState().loadSettings();
+    await useSettingsStore.getState().loadSettings();
+
+    expect(useSettingsStore.getState().discordMode).toBe("music");
+  });
+
+  it("writes a tuned preference through the repository and reloads the saved value after resetting memory", async () => {
+    const key = SETTINGS.MUSIC_VIDEO_FIRST_ENABLED;
     await useAppSettingsStore.getState().loadSettings();
     expect(useAppSettingsStore.getState().values[key]).toBe("true");
     expect(await useAppSettingsStore.getState().setSettingValue(key, "false")).toBe(true);
-    expect(setSetting).toHaveBeenCalledWith(key, "false");
+    expect(db.setSetting).toHaveBeenCalledWith(key, "false");
     useAppSettingsStore.setState({ values: {}, loaded: false });
     await useAppSettingsStore.getState().loadSettings();
     expect(useAppSettingsStore.getState().values[key]).toBe("false");
   });
+
+  it("marks a failed load so consumers can refuse to overwrite what they could not read (fixes batch #11)", async () => {
+    db.getSetting.mockRejectedValueOnce(new Error("database is locked"));
+    await useAppSettingsStore.getState().loadSettings();
+    const state = useAppSettingsStore.getState();
+    expect(state.loaded).toBe(true);
+    expect(state.loadFailed).toBe(true);
+    expect(state.lastError).toBe("database is locked");
+    expect(state.values[SETTINGS.MUSIC_VIDEO_FIRST_ENABLED]).toBe("true");
+  });
 });
 
-it("marks a failed load so consumers can refuse to overwrite what they could not read (fixes batch #11)", async () => {
-  vi.mocked(getSetting).mockRejectedValueOnce(new Error("database is locked"));
-  await useAppSettingsStore.getState().loadSettings();
-  const state = useAppSettingsStore.getState();
-  expect(state.loaded).toBe(true);
-  expect(state.loadFailed).toBe(true);
-  expect(state.lastError).toBe("database is locked");
-  expect(state.values[SETTINGS.MUSIC_VIDEO_FIRST_ENABLED]).toBe("true");
+describe("tuned settings definitions", () => {
+  it("defines both tuned settings as visible wired app-data booleans defaulting on", () => {
+    for (const key of [SETTINGS.MUSIC_VIDEO_FIRST_ENABLED, SETTINGS.KEEP_WATCHING_VIEW_ENABLED]) {
+      expect(getSettingDefinition(key)).toMatchObject({ area: "player", type: "boolean", defaultValue: "true", visibility: "visible", readiness: "wired", exportScope: "app-data" });
+    }
+  });
 });

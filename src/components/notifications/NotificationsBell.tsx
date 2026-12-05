@@ -11,6 +11,8 @@ import {
 } from "../../lib/api/notifications";
 import { useProxiedImageUrl } from "../../lib/useProxiedImageUrl";
 import { prefetchStreamInfo } from "../../lib/streamResolution";
+import { isTitleId } from "../../lib/titleId";
+import { titleIdPath } from "../../lib/titles/paths";
 import { getString } from "../../lib/i18n/index";
 import {
   BUCKET_TITLES,
@@ -94,6 +96,7 @@ function NotificationItem({
         {!notification.isRead && (
           <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-primary)]" aria-hidden />
         )}
+        {isTitleId(notification.videoId) ? null : (
         <button
           type="button"
           title={getString("notifications_save_to_watch_later")}
@@ -106,6 +109,7 @@ function NotificationItem({
         >
           <Clock3 size={15} />
         </button>
+        )}
         <button
           type="button"
           title={getString("notifications_dismiss")}
@@ -162,8 +166,9 @@ export function NotificationsBell() {
     let unlisten: (() => void) | undefined;
     let active = true;
     void onNotificationActivated((videoId) => {
-      prefetchStreamInfo(videoId);
-      navigate(`/watch/${videoId}`);
+      const title = titleIdPath(videoId);
+      if (!title) prefetchStreamInfo(videoId);
+      navigate(title ?? `/watch/${videoId}`);
     }).then((fn) => {
       if (active) unlisten = fn;
       else fn();
@@ -193,7 +198,7 @@ export function NotificationsBell() {
   const handleOpen = useCallback(
     (notification: NotificationRecord) => {
       closePanel();
-      prefetchStreamInfo(notification.videoId);
+      if (!isTitleId(notification.videoId)) prefetchStreamInfo(notification.videoId);
       navigate(notificationRoute(notification));
     },
     [closePanel, navigate],
@@ -250,9 +255,9 @@ export function NotificationsBell() {
           anchor={anchor}
           onClose={closePanel}
           closeOnScroll={false}
-          className="z-[70] flex max-h-[70vh] w-[22rem] flex-col overflow-hidden rounded-2xl border border-chrome-neutral-800 bg-surface-container-high"
+          className="z-[70] flex max-h-[70vh] w-[22rem] flex-col overflow-hidden rounded-2xl border border-outline-soft bg-surface-container-high"
         >
-          <div className="flex items-center justify-between border-b border-chrome-neutral-800 px-4 py-3">
+          <div className="flex items-center justify-between border-b border-outline-soft px-4 py-3">
             <h2 className="text-base font-medium text-chrome-neutral-200">
               {getString("notifications_title")}
             </h2>

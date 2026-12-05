@@ -134,6 +134,44 @@ pub struct DescriptionExtras {
     pub factoids: Vec<Factoid>,
     pub music: Vec<MusicCard>,
     pub links: Vec<CreatorLink>,
+    /// The channel card at the end of the panel.
+    pub channel: Option<DescriptionChannel>,
+    /// "How this was made": the note on altered or synthetic content.
+    pub disclosure: Option<Disclosure>,
+    /// The site's own AI summary of the video, which only some videos have.
+    pub summary: Option<AiSummary>,
+}
+
+/// The summary of a video the site writes with its AI, with the words it shows around it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSummary {
+    /// "Summary".
+    pub label: Option<String>,
+    /// "AI-generated video summary".
+    pub title: Option<String>,
+    /// "AI can make mistakes, so double-check it."
+    pub disclaimer: Option<String>,
+    pub paragraphs: Vec<String>,
+}
+
+/// The channel card the description panel ends with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DescriptionChannel {
+    pub name: String,
+    /// "1.2M subscribers".
+    pub subtitle: Option<String>,
+    pub avatar_url: Option<String>,
+    pub channel_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Disclosure {
+    pub title: Option<String>,
+    pub header: Option<String>,
+    pub body: Option<crate::models::rich_text::RichText>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +199,8 @@ pub struct MusicCard {
 pub struct CreatorLink {
     pub title: String,
     pub url: String,
+    /// The site's icon, drawn on the link's chip.
+    pub icon_url: Option<String>,
 }
 
 /// One page of the watch page's related lane, and the token for the next.
