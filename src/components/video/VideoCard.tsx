@@ -8,17 +8,12 @@ import { Plus, Ban, Bell, BellRing, Check, Info, ListStart, MoreVertical, Trash2
 import type { VideoSummary } from '../../types/video';
 import { Button } from '../ui/Button';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useImageFallback } from '../../lib/useImageFallback';
-import { deArrowThumbnail } from '../../lib/api/foss';
-import { cardThumbnail } from './cardThumbnail';
+import { useCardArt } from './useCardArt';
 import { dontRecommendLabel } from '../../lib/dontRecommendLabel';
-import { useDeArrowOverrideState } from '../../lib/useDeArrowOverride';
-import { useOriginalTitle } from '../../lib/useOriginalTitle';
 import { getVideoDetails } from '../../lib/api/youtube';
-import { useSettingsStore } from '../../store/useSettingsStore';
 import { useAppSettingsStore } from '../../store/useAppSettingsStore';
 import { useChannelAvatar } from '../../lib/useChannelAvatar';
-import { isUnavailableYoutubeThumbnail, isYoutubeVideoId, resolveYoutubeThumbnailCandidates, upgradeAvatarUrl, avatarSize } from '../../lib/thumbnails';
+import { isUnavailableYoutubeThumbnail, isYoutubeVideoId, upgradeAvatarUrl, avatarSize } from '../../lib/thumbnails';
 import { thumbnailColorSample } from '../../lib/thumbnailTiers';
 import { IS_LINUX_RUNTIME, hoverMotion } from '../../lib/platform';
 import { useProxiedImageUrl } from '../../lib/useProxiedImageUrl';
@@ -94,9 +89,9 @@ export interface VideoCardProps {
 }
 
 
-// The widest each row layout draws its thumbnail: `w-40`, `sm:w-48` and `xl:w-[360px]`.
+// The widest each row layout draws its thumbnail: `w-48`, `sm:w-48` and `xl:w-[360px]`.
 const ROW_THUMBNAIL_WIDTHS: Partial<Record<NonNullable<VideoCardProps['variant']>, number>> = {
-  compact: 160,
+  compact: 192,
   list: 192,
   search: 360,
 };
@@ -134,6 +129,12 @@ function getTitleClampStyle(maxLines: string | undefined): React.CSSProperties |
     overflow: 'hidden',
   };
 }
+
+/**
+ * A one-line title cut at the character. `line-clamp` cuts after the last whole word, which leaves
+ * the end of a narrow row empty.
+ */
+const ONE_LINE_TITLE: React.CSSProperties = { overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' };
 
 function VideoCardComponent({
   video,
@@ -214,7 +215,6 @@ function VideoCardComponent({
   const isReminded = useUpcomingReminderStore((s) => s.ids.has(video.id));
   const toggleReminder = useUpcomingReminderStore((s) => s.toggle);
 
-  const dearrowEnabled = useSettingsStore((s) => s.dearrowEnabled);
   const titleClampStyle = getTitleClampStyle(
     useAppSettingsStore((state) => state.values[SETTINGS.VIDEO_TITLE_MAX_LINES])
   );
@@ -235,34 +235,21 @@ function VideoCardComponent({
   const byline = isCollab ? collaboratorsByline(collaborators) : video.channelName;
   // Only a channel card draws this; asking for it on every video card cost each an IPC call.
   const channelCardAvatarUrl = useProxiedImageUrl(isChannel ? upgradeAvatarUrl(video.thumbnailUrl) : undefined);
-  // Cached and de-duplicated across cards and remounts by the hook; this used to
-  // be a bare `getDeArrowOverride` in an effect, one IPC per card, every mount.
-  const { override: dearrowOverride, settled: dearrowSettled } = useDeArrowOverrideState(
-    isChannel || isLocalFile ? null : video.id,
-    dearrowEnabled,
-    cardRef,
-  );
-  const overriddenTitle = dearrowOverride?.title || null;
-  const dearrowRandomFrame = useAppSettingsStore((state) => state.values[SETTINGS.DEARROW_RANDOM_FRAME] !== "false");
-  const dearrowThumbnailsOnly = useAppSettingsStore((state) => state.values[SETTINGS.DEARROW_THUMBNAILS_ONLY] === "true");
-  const thumbnailsOnly = dearrowEnabled && dearrowThumbnailsOnly;
-  const dearrowThumbnail = cardThumbnail(
-    { isShort: video.isShort, isLive: isLiveVideo, isUpcoming: video.isUpcoming, isLocalFile, isChannel },
-    deArrowThumbnail(video.id, dearrowOverride, {
-      randomFrame: dearrowRandomFrame || thumbnailsOnly,
-      cardDurationSeconds: video.durationSeconds,
-      liveOrUpcoming: isLiveVideo || !!video.isUpcoming,
-    }),
-    dearrowSettled,
-    thumbnailsOnly,
-  );
-
-  // Asked only once DeArrow has none to give: its title would replace this one.
-  const originalTitle = useOriginalTitle(
-    isChannel || isLocalFile || overriddenTitle || !dearrowSettled ? null : video.id,
-    cardRef,
-  );
-  const displayTitle = overriddenTitle || originalTitle || video.title;
+  const {
+    title: displayTitle,
+    thumbnail: {
+      src: displayThumbnail,
+      onError: handleThumbnailError,
+      onLoad: rememberThumbnailLoad,
+      isLast: isLastThumbnail,
+    },
+  } = useCardArt(video, {
+    isChannel,
+    isLocalFile,
+    isLive: isLiveVideo,
+    thumbnailWidth: thumbnailWidth ?? ROW_THUMBNAIL_WIDTHS[variant],
+    nearRef: cardRef,
+  });
   const play = useCallback((event?: React.MouseEvent) => {
     if (openedInBackgroundTab(event, route, displayTitle)) return;
     if (route.startsWith("/shorts/")) navigate(route);
@@ -273,20 +260,6 @@ function VideoCardComponent({
   }, [video, navigate, onPlay, route, displayTitle]);
   const tabClickProps = useMemo(() => backgroundTabClickProps(route, displayTitle), [route, displayTitle]);
   const cardKeys = useMemo(() => cardKeyboardProps(() => play(), route, displayTitle), [play, route, displayTitle]);
-  const drawnThumbnailWidth = thumbnailWidth ?? ROW_THUMBNAIL_WIDTHS[variant];
-  const thumbnailCandidates = useMemo(
-    () => dearrowThumbnail.hold ? [] : resolveYoutubeThumbnailCandidates(video.id, video.thumbnailUrl, drawnThumbnailWidth, {
-      url: dearrowThumbnail.url,
-      youTubeFrames: dearrowThumbnail.youTubeFrames,
-    }),
-    [drawnThumbnailWidth, dearrowThumbnail.hold, dearrowThumbnail.url, dearrowThumbnail.youTubeFrames, video.id, video.thumbnailUrl],
-  );
-  const {
-    src: displayThumbnail,
-    onError: handleThumbnailError,
-    onLoad: rememberThumbnailLoad,
-    isLast: isLastThumbnail,
-  } = useImageFallback(thumbnailCandidates);
   const thumbnailWashSample = isYoutubeVideoId(video.id) ? thumbnailColorSample(video.id) : displayThumbnail;
 
   // Channels, live streams, premieres and local files have no storyboard to preview.
@@ -723,7 +696,7 @@ function VideoCardComponent({
       >
         <ColorWash active={isHovered} color={dominantColor} alpha={0.2} spread="row" />
         <div
-          className="relative aspect-video w-40 shrink-0 cursor-pointer overflow-hidden rounded-xl bg-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className="relative aspect-video w-48 shrink-0 cursor-pointer overflow-hidden rounded-xl bg-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           onClick={play}
           {...tabClickProps}
           {...cardKeys}
@@ -760,9 +733,10 @@ function VideoCardComponent({
           <h3
             onClick={play}
           {...tabClickProps}
-            style={titleClampStyle}
+            style={titleClampStyle?.WebkitLineClamp === 1 ? ONE_LINE_TITLE : titleClampStyle}
+            title={displayTitle}
             dir="auto"
-            className="cursor-pointer text-sm font-medium leading-snug text-chrome-neutral-100 transition-colors group-hover:text-primary"
+            className="cursor-pointer pe-6 text-sm font-medium leading-snug text-chrome-neutral-100 transition-colors group-hover:text-primary"
           >
             {displayTitle}
           </h3>
@@ -777,7 +751,8 @@ function VideoCardComponent({
           <CardPills video={video} />
         </div>
 
-        <div className="relative shrink-0">
+        {/* Over the title's end rather than in a column of its own, so the lines below run to the edge. */}
+        <div className="absolute end-0 top-0.5">
           <button
             onClick={openMenuFromDots}
             className="rounded-full p-1 text-chrome-neutral-500 opacity-0 transition duration-150 ease-out hover:bg-chrome-neutral-800 hover:text-chrome-neutral-200 group-hover:opacity-100"
@@ -866,6 +841,7 @@ function VideoCardComponent({
               onClick={play}
               {...tabClickProps}
               dir="auto"
+              title={displayTitle}
               className="line-clamp-2 cursor-pointer text-base font-medium leading-snug text-chrome-neutral-100 transition-colors hover:text-[var(--color-primary)]"
             >
               {displayTitle}
@@ -902,6 +878,7 @@ function VideoCardComponent({
             {...tabClickProps}
               style={titleClampStyle}
               dir="auto"
+              title={displayTitle}
               className="cursor-pointer text-sm font-medium leading-snug text-chrome-neutral-100 transition-colors hover:text-[var(--color-primary)]"
             >
               {displayTitle}
@@ -1038,6 +1015,7 @@ function VideoCardComponent({
           {...tabClickProps}
             style={titleClampStyle}
             dir="auto"
+            title={displayTitle}
             className="text-chrome-zinc-100 text-sm font-medium leading-snug cursor-pointer hover:text-[var(--color-primary)] transition-colors"
           >
             {displayTitle}

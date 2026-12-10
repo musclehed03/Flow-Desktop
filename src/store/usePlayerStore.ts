@@ -139,6 +139,8 @@ export interface PlayerState {
   queueAdvanceVideoId: string | null;
   /** Videos added with Add to queue during a playlist: they play next and are never saved to it. */
   manualQueueIds: Set<string>;
+  /** The playing video, taken out of its playlist: it leaves the queue once playback moves on. */
+  leavingQueueId: string | null;
   playMode: PlayMode;
   currentTime: number;
   duration: number;
@@ -163,6 +165,8 @@ export interface PlayerState {
    * playback — related content, channel info, comments — waits on this so it
    * never competes with the first buffer. */
   playbackStartedVideoId: string | null;
+  /** A video opened with Start videos paused: it loads without playing until play is pressed. */
+  startPausedVideoId: string | null;
 
   isTheaterMode: boolean;
   /** How the picture fills the player, for this session as on Flow for Android. */
@@ -202,6 +206,8 @@ export interface PlayerState {
   /** Puts the video right after the current one, moving it there if it is already queued. */
   playVideoNext: (video: VideoSummary) => QueueAddResult;
   removeFromQueue: (index: number) => void;
+  /** Follows a video out of the playlist the queue plays: the playing one stays until playback moves on. */
+  detachFromPlaylist: (videoId: string) => void;
   /** Puts a removed video back at its old place, for Undo. */
   restoreQueueItem: (video: VideoSummary, index: number) => void;
   moveQueueItem: (fromIndex: number, toIndex: number) => void;
@@ -218,6 +224,8 @@ export interface PlayerState {
   setCurrentTime: (time: number) => void;
   setDuration: (duration: number) => void;
   markPlaybackStarted: (videoId: string) => void;
+  /** Opens the next load of `videoId` paused; null opens every video playing. */
+  armStartPaused: (videoId: string | null) => void;
   enterVideoPip: (intent: VideoPipIntent) => void;
   /** Playback moved to the pop-out OS window; this window stops rendering it. */
   enterVideoWindowPip: () => void;
@@ -283,6 +291,32 @@ export type VideoFit = "fit" | "fill" | "zoom";
 
 export type FullscreenPanel = "chapters" | "queue" | "chat" | "comments";
 
+/** Opening `videoId` plays it, unless Start videos paused armed it. An arm for another video lapses. */
+function openPlayingUnlessArmed(state: Pick<PlayerState, "startPausedVideoId">, videoId: string | null) {
+  const armed = videoId !== null && state.startPausedVideoId === videoId;
+  return { isPlaying: videoId !== null && !armed, startPausedVideoId: armed ? videoId : null };
+}
+
+/**
+ * The queue and index for moving to `index`: a video taken out of its playlist while it played
+ * leaves the queue now, unless it is the one being played again.
+ */
+function leaveFor(
+  state: Pick<PlayerState, "queue" | "leavingQueueId" | "unshuffledQueue">,
+  index: number,
+): Pick<PlayerState, "currentIndex" | "leavingQueueId"> & Partial<Pick<PlayerState, "queue" | "unshuffledQueue">> {
+  const { queue, leavingQueueId, unshuffledQueue } = state;
+  const at = leavingQueueId ? queue.findIndex((item) => item.id === leavingQueueId) : -1;
+  if (at < 0) return { currentIndex: index, leavingQueueId: null };
+  if (at === index) return { currentIndex: index, leavingQueueId };
+  return {
+    queue: queue.filter((_, i) => i !== at),
+    unshuffledQueue: unshuffledQueue?.filter((item) => item.id !== leavingQueueId) ?? null,
+    currentIndex: at < index ? index - 1 : index,
+    leavingQueueId: null,
+  };
+}
+
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentVideo: null,
   playedIds: [],
@@ -302,6 +336,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   unshuffledQueue: null,
   queueAdvanceVideoId: null,
   manualQueueIds: new Set<string>(),
+  leavingQueueId: null,
   playMode: "video",
   currentTime: 0,
   duration: 0,
@@ -314,6 +349,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   watchPageCache: null,
   autoplayCandidates: [],
   playbackStartedVideoId: null,
+  startPausedVideoId: null,
 
   isTheaterMode: getSavedTheaterMode(),
   videoFit: "fit",
@@ -339,7 +375,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({
       ...(video ? { playedIds: [...new Set([...get().playedIds, video.id])] } : {}),
       currentVideo: video,
-      isPlaying: !!video,
+      ...openPlayingUnlessArmed(get(), video?.id ?? null),
       isChaptersPanelOpen: false,
       isQueuePanelOpen: false,
       fullscreenPanel: null,
@@ -372,9 +408,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     });
   },
 
+  // Play pressed on a video opened paused: from here on it behaves like any other.
   setIsPlaying: (isPlaying) => {
     if (!isPlaying) { videoTransportGeneration++; videoRefill = null; }
-    set({ isPlaying, ...(!isPlaying ? { autoplayLoading: false } : {}) });
+    set({
+      isPlaying,
+      ...(isPlaying ? { startPausedVideoId: null } : { autoplayLoading: false }),
+    });
   },
 
   setVolume: (volume) => {
@@ -404,6 +444,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentIndex: Math.max(0, at),
       playlistContext: null,
       manualQueueIds: new Set<string>(),
+      leavingQueueId: null,
       unshuffledQueue: isShuffle ? queue : null,
     });
   },
@@ -436,8 +477,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       isShuffle: unshuffledQueue !== null,
       unshuffledQueue: unshuffledQueue && appendUniqueVideos([], unshuffledQueue),
       manualQueueIds: new Set<string>(),
+      leavingQueueId: null,
       currentVideo: nextVideo,
-      isPlaying: queue.length > 0,
+      ...openPlayingUnlessArmed(get(), nextVideo?.id ?? null),
       videoPlayerMode: "watch",
       videoPipIntent: null,
       isChaptersPanelOpen: false,
@@ -601,9 +643,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     });
   },
 
-  restoreQueueItem: (video, index) => {
+  detachFromPlaylist: (videoId) => {
     const { queue, currentIndex } = get();
-    if (queue.some((item) => item.id === video.id)) return;
+    const index = queue.findIndex((item) => item.id === videoId);
+    if (index < 0) return;
+    if (index === currentIndex) set({ leavingQueueId: videoId });
+    else get().removeFromQueue(index);
+  },
+
+  restoreQueueItem: (video, index) => {
+    const { queue, currentIndex, leavingQueueId } = get();
+    if (queue.some((item) => item.id === video.id)) {
+      if (leavingQueueId === video.id) set({ leavingQueueId: null });
+      return;
+    }
     const at = Math.max(0, Math.min(index, queue.length));
     set({
       queue: [...queue.slice(0, at), video, ...queue.slice(at)],
@@ -644,11 +697,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (!automatic) allowReplay(item.id);
     rememberPlayed(item.id);
     set({
-      currentIndex: index,
+      ...leaveFor(get(), index),
       playedIds: [...new Set([...get().playedIds, item.id])],
       currentVideo: item,
       queueAdvanceVideoId: null,
-      isPlaying: true,
+      ...openPlayingUnlessArmed(get(), item.id),
       currentTime: 0,
       duration: item.durationSeconds ?? 0,
       ...(getSettingValue(SETTINGS.KEEP_WATCHING_VIEW_ENABLED) !== "false"
@@ -769,11 +822,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const prevItem = queue[prevIndex];
       if (prevItem) {
         set({
-          currentIndex: prevIndex,
+          ...leaveFor(get(), prevIndex),
           currentVideo: prevItem,
           playedIds: [...new Set([...get().playedIds, prevItem.id])],
           queueAdvanceVideoId: prevItem.id,
           isPlaying: true,
+          startPausedVideoId: null,
           currentTime: 0,
           duration: prevItem.durationSeconds ?? 0,
           playbackStartedVideoId: null,
@@ -785,11 +839,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const lastItem = queue[lastIndex];
       if (lastItem) {
         set({
-          currentIndex: lastIndex,
+          ...leaveFor(get(), lastIndex),
           currentVideo: lastItem,
           playedIds: [...new Set([...get().playedIds, lastItem.id])],
           queueAdvanceVideoId: lastItem.id,
           isPlaying: true,
+          startPausedVideoId: null,
           currentTime: 0,
           duration: lastItem.durationSeconds ?? 0,
           playbackStartedVideoId: null,
@@ -879,6 +934,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       isShuffle: false,
       unshuffledQueue: null,
       manualQueueIds: new Set<string>(),
+      leavingQueueId: null,
       currentVideo: null,
       isPlaying: false,
       currentTime: 0,
@@ -892,6 +948,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       watchPageCache: null,
       autoplayCandidates: [],
       playbackStartedVideoId: null,
+      startPausedVideoId: null,
       isChaptersPanelOpen: false,
       isQueuePanelOpen: false,
       fullscreenPanel: null,
@@ -903,6 +960,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   // wake every subscriber of the store.
   setCurrentTime: (currentTime) => set((state) => (state.currentTime === currentTime ? state : { currentTime })),
   setDuration: (duration) => set((state) => (state.duration === duration ? state : { duration })),
+  armStartPaused: (videoId) => set({ startPausedVideoId: videoId }),
   markPlaybackStarted: (videoId) => {
     if (get().playbackStartedVideoId === videoId) return;
     if (get().currentVideo?.id !== videoId) return;
@@ -960,6 +1018,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       patch.currentVideo = video;
       patch.playedIds = [...new Set([...get().playedIds, video.id])];
       patch.duration = video.durationSeconds ?? 0;
+      patch.startPausedVideoId = null;
       patch.watchPageCache = null;
       patch.autoplayCandidates = [];
       patch.playbackStartedVideoId = null;

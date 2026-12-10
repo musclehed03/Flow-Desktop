@@ -1475,7 +1475,15 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     void state._loadIndex(nextIndex, { automatic: true });
   },
 
-  _reflectPlaying: (isPlaying) => set({ isPlaying }),
+  _reflectPlaying: (isPlaying) => {
+    // WebKit can start an element the user paused on its own, such as when the system wakes (#890).
+    if (isPlaying && userPaused) {
+      recordPlayerEvent("music started by itself while paused, paused again");
+      musicAudioEngine.pause();
+      return;
+    }
+    set({ isPlaying });
+  },
 
   _setBuffering: (isBuffering) => {
     stopStallWatch();

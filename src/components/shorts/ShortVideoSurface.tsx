@@ -21,6 +21,7 @@ import {
 import type { PlaybackRate } from "../../store/usePlayerStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { SETTINGS } from "../../lib/settings/schema";
+import { useSubtitlesByDefault } from "../../lib/settings/useSubtitlesByDefault";
 import { youtubeShortsUrl, youtubeWatchUrl } from "../../lib/youtubeUrl";
 import { copyText } from "../../lib/clipboard";
 import { getString } from "../../lib/i18n/index";
@@ -44,7 +45,7 @@ import { noteShortEnded, noteShortProgress } from "../../lib/shortViews";
 import { listenForShortsKeys } from "../../lib/shortsKeys";
 import { useVideoEq } from "../../lib/audio/useVideoEq";
 import { useNumberPref } from "../../lib/usePreference";
-import { videoEqAvailable } from "../../lib/audio/mediaEqEngine";
+import { useVideoEqAvailable } from "../../lib/audio/useVideoEqAvailable";
 import { useEqActive } from "../../lib/audio/eq/useEqualizer";
 import { useEqStore } from "../../store/useEqStore";
 
@@ -167,7 +168,7 @@ export function ShortVideoSurface({
   const customSpeedPresets = useAppSettingsStore((state) => state.values[SETTINGS.CUSTOM_SPEED_PRESETS] ?? "");
   const longPressSpeedSetting = useAppSettingsStore((state) => state.values[SETTINGS.LONG_PRESS_PLAYBACK_SPEED] ?? "2.0");
   const speedSliderEnabled = useAppSettingsStore((state) => state.values[SETTINGS.SPEED_SLIDER_ENABLED] === "true");
-  const subtitlesEnabled = useAppSettingsStore((state) => state.values[SETTINGS.SUBTITLES_ENABLED] === "true");
+  const subtitlesEnabled = useSubtitlesByDefault("shorts");
   const preferredSubtitleLanguage = useAppSettingsStore((state) => state.values[SETTINGS.PREFERRED_SUBTITLE_LANGUAGE] ?? "en");
 
   useSubtitleSettingsSync();
@@ -192,6 +193,7 @@ export function ShortVideoSurface({
   const [audioDelayMs] = useNumberPref(SETTINGS.VIDEO_AUDIO_DELAY_MS);
   useVideoEq(videoRef, audioRef, hasSeparateAudio ? audioUrl : null, 1, audioDelayMs);
   const eqActive = useEqActive();
+  const eqAvailable = useVideoEqAvailable();
   const eqEditorHosted = useEqStore((s) => s.editorHosted);
   const openEqEditor = useEqStore((s) => s.setEditorOpen);
   const [likeBurst, setLikeBurst] = useState(false);
@@ -809,7 +811,7 @@ export function ShortVideoSurface({
                 <SettingsRow
                   icon={<SlidersHorizontal size={18} />}
                   label={getString("music_equalizer")}
-                  value={getString(!videoEqAvailable() ? "eq_state_unavailable" : eqActive ? "eq_state_on" : "eq_state_off")}
+                  value={getString(!eqAvailable ? "eq_state_unavailable" : eqActive ? "eq_state_on" : "eq_state_off")}
                   onClick={() => {
                     setSettingsOpen(false);
                     openEqEditor(true);

@@ -1,3 +1,5 @@
+// First: clears a reset profile's web storage before anything reads it.
+import "./lib/profiles/bootReset";
 import { hydrateDjSession } from "./lib/djSession";
 import { SensoryRoot } from "./lib/useSensorySuite";
 import React from "react";

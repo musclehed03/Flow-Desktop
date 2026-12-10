@@ -9,14 +9,18 @@ import { probeMediaElementRouting } from "./webAudioProbe";
 // One context for every video player in this window; each player keeps its own chain.
 let sharedContext: AudioContext | null = null;
 let routingWorks: Promise<boolean | null> | null = null;
-// WebAudio failed or delivered silence in this window: video plays from its elements alone.
-// WebKitGTK starts there. It taps a routed element with a sink that does not follow the clock
-// (AudioSourceProviderGStreamer: `"sync", FALSE`), about a second ahead of the sound. Measured on
-// 2.52.6: the element's clock reads that second ahead, so the separate audio is kept out of step
-// with the picture; the second plays on after a pause; and a routed element is never released, so
-// each one a player drops leaves its decoder, threads and open files behind until the web process
-// runs out of them.
+// WebAudio failed or kept delivering silence in this window: video plays from its elements alone.
+// WebKitGTK starts there and stays there. It taps a routed element with a sink that does not
+// follow the clock (AudioSourceProviderGStreamer: `"sync", FALSE`), about a second ahead of the
+// sound. Measured on 2.52.6: the element's clock reads that second ahead, so the separate audio is
+// kept out of step with the picture; the second plays on after a pause; and a routed element is
+// never released, so each one a player drops leaves its decoder, threads and open files behind
+// until the web process runs out of them.
 let unavailable = IS_LINUX_RUNTIME;
+// One silent self-test can be a device waking up or a busy start, so only a run of them turns
+// the equalizer and Volume boost off.
+const SILENT_RESULTS_BEFORE_OFF = 3;
+let silentResults = 0;
 const routedElements = new Set<HTMLMediaElement>();
 /** Cancels the pending idle suspend when a video plays again. */
 let cancelIdleSuspend: (() => void) | null = null;
@@ -33,21 +37,51 @@ function cancelVideoIdleSuspend(): void {
   if (cancelIdleSuspend) { cancelIdleSuspend(); cancelIdleSuspend = null; }
 }
 
+const liveEngines = new Set<MediaEqEngine>();
+const availabilityListeners = new Set<() => void>();
+
+function setUnavailable(next: boolean): void {
+  if (unavailable === next) return;
+  unavailable = next;
+  for (const listener of availabilityListeners) listener();
+}
+
+const errorText = (error: unknown): string =>
+  error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+
 function videoContext(): AudioContext | null {
   if (!sharedContext) {
-    sharedContext = createAudioContext();
+    try {
+      sharedContext = createAudioContext();
+    } catch (error) {
+      void logToBackend("warn", "video equalizer: could not create an AudioContext", { error: errorText(error) });
+      return null;
+    }
     if (sharedContext) keepRunning(sharedContext, () => [...routedElements].some((el) => !el.paused));
   }
   return sharedContext;
 }
 
-/** Runs the routing self-test once per window; a test that could not run is tried again later. */
+/**
+ * Runs the routing self-test once per window. A test that could not run, or that heard silence
+ * fewer than three times in a row, is tried again on the next play.
+ */
 function checkRouting(ctx: AudioContext): Promise<boolean | null> {
-  routingWorks ??= probeMediaElementRouting(ctx).then((works) => {
-    if (works === null) routingWorks = null;
+  routingWorks ??= probeMediaElementRouting(ctx).then(({ works, peak, waitedMs }) => {
+    if (works === true) silentResults = 0;
+    if (works !== true) routingWorks = null;
     if (works === false) {
-      unavailable = true;
-      void logToBackend("warn", "video equalizer off: WebAudio returned silence from a media element");
+      silentResults += 1;
+      const off = silentResults >= SILENT_RESULTS_BEFORE_OFF;
+      void logToBackend("warn", "video equalizer: WebAudio returned silence from a media element", {
+        state: ctx.state,
+        sampleRate: ctx.sampleRate,
+        peak,
+        waitedMs,
+        silentResults,
+        off,
+      });
+      if (off) setUnavailable(true);
     }
     return works;
   });
@@ -75,6 +109,12 @@ export class MediaEqEngine {
   private videoElement: HTMLMediaElement | null = null;
   private delayNode: DelayNode | null = null;
   private videoDelayed = false;
+  // Elements WebAudio refused; each plays on its own and is not tried again.
+  private refused = new WeakSet<HTMLMediaElement>();
+
+  constructor() {
+    liveEngines.add(this);
+  }
 
   private get engaged(): boolean {
     return this.eqEngaged || this.boost > 1 || this.delayMs > 0;
@@ -105,19 +145,19 @@ export class MediaEqEngine {
       el.addEventListener("pause", armVideoIdleSuspend);
       el.addEventListener("ended", armVideoIdleSuspend);
     }
-    if (this.engaged) void this.route();
+    this.routeIfEngaged();
   }
 
   setEq(spec: EqGraphSpec, engaged: boolean): void {
     this.spec = spec;
     this.eqEngaged = engaged;
-    if (this.engaged) void this.route();
+    this.routeIfEngaged();
     this.chain?.apply(spec);
   }
 
   setBoost(gain: number): void {
     this.boost = gain;
-    if (this.engaged) void this.route();
+    this.routeIfEngaged();
     this.chain?.setBoost(gain);
   }
 
@@ -155,7 +195,12 @@ export class MediaEqEngine {
     }
   }
 
+  routeIfEngaged(): void {
+    if (this.engaged) void this.route();
+  }
+
   dispose(): void {
+    liveEngines.delete(this);
     this.setElements([]);
     this.chain?.output.disconnect();
     this.chain = null;
@@ -169,7 +214,8 @@ export class MediaEqEngine {
     if (unavailable || this.routing) return;
     const ctx = videoContext();
     if (!ctx) {
-      unavailable = true;
+      setUnavailable(true);
+      void logToBackend("warn", "video equalizer off: no AudioContext in this webview");
       return;
     }
     this.routing = true;
@@ -186,12 +232,30 @@ export class MediaEqEngine {
         this.delayNode.delayTime.setTargetAtTime(this.delayMs / 1000, ctx.currentTime, RAMP_TIME_CONSTANT);
         this.delayNode.connect(this.chain.input);
       }
-      for (const el of this.elements) this.connect(ctx, this.chain, el);
+      for (const el of this.elements) this.connectOrSkip(ctx, this.chain, el);
     } catch (error) {
-      unavailable = true;
-      console.warn("[mediaEqEngine] WebAudio unavailable, video plays without the equalizer", error);
+      setUnavailable(true);
+      void logToBackend("warn", "video equalizer off: WebAudio failed", {
+        error: errorText(error),
+        state: ctx.state,
+        sampleRate: ctx.sampleRate,
+      });
     } finally {
       this.routing = false;
+    }
+  }
+
+  /** One element WebAudio refuses (say, one already given a source) leaves the others routed. */
+  private connectOrSkip(ctx: AudioContext, chain: EqChain, el: HTMLMediaElement): void {
+    if (this.refused.has(el)) return;
+    try {
+      this.connect(ctx, chain, el);
+    } catch (error) {
+      this.refused.add(el);
+      void logToBackend("warn", "video equalizer: could not route an element", {
+        element: el.tagName.toLowerCase(),
+        error: errorText(error),
+      });
     }
   }
 
@@ -222,5 +286,28 @@ export class MediaEqEngine {
   }
 }
 
-/** False once WebAudio failed or proved silent for video in this window. */
+/** False once WebAudio failed, or kept proving silent, for video in this window. */
 export const videoEqAvailable = (): boolean => !unavailable;
+
+export function onVideoEqAvailabilityChange(listener: () => void): () => void {
+  availabilityListeners.add(listener);
+  return () => availabilityListeners.delete(listener);
+}
+
+/**
+ * Clears an earlier failure and runs the self-test now. Called from a click, which also lets a
+ * context the webview held back start. True when video audio comes out of WebAudio again.
+ */
+export async function retryVideoEq(): Promise<boolean> {
+  if (IS_LINUX_RUNTIME) return false;
+  silentResults = 0;
+  routingWorks = null;
+  const ctx = videoContext();
+  if (!ctx) return false;
+  const works = await checkRouting(ctx);
+  if (works === false) setUnavailable(true);
+  if (works !== true) return false;
+  setUnavailable(false);
+  for (const engine of liveEngines) engine.routeIfEngaged();
+  return true;
+}

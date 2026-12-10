@@ -11,7 +11,7 @@ import { useWheelValue } from '../../../lib/useWheelValue';
 import { useBoolPref, usePreference, useNumberPref } from '../../../lib/usePreference';
 import { getPlural, getString } from '../../../lib/i18n/index';
 import { SETTINGS } from '../../../lib/settings/schema';
-import { videoEqAvailable } from '../../../lib/audio/mediaEqEngine';
+import { VolumeBoostSetting } from './VolumeBoostSetting';
 import { isSettingDisabledUntilWired } from '../../../lib/settings/values';
 import { SUBTITLE_FONT_SCALES } from '../../../store/usePlayerStore';
 import { LONG_PRESS_OFF } from '../../../lib/pointerGesture';
@@ -44,11 +44,11 @@ export function PlayerTab() {
   const [restorePaused, setRestorePaused] = useBoolPref(SETTINGS.RESTORE_QUEUE_ON_OPEN, true);
   const [autoplay, setAutoplay] = useBoolPref(SETTINGS.AUTOPLAY_ENABLED, true);
   const [queueAutoplay, setQueueAutoplay] = useBoolPref(SETTINGS.QUEUE_AUTOPLAY_ENABLED, true);
+  const [startPaused, setStartPaused] = useBoolPref(SETTINGS.START_VIDEOS_PAUSED);
   const [autoplayDelay, setAutoplayDelay] = useNumberPref(SETTINGS.AUTOPLAY_COUNTDOWN_SECONDS, 0);
   const [loop, setLoop] = useBoolPref(SETTINGS.VIDEO_LOOP_ENABLED, false);
   const [stableVolume, setStableVolume] = useBoolPref(SETTINGS.STABLE_VOLUME_ENABLED, false);
   const [videoLoudness, setVideoLoudness] = useBoolPref(SETTINGS.VIDEO_LOUDNESS_NORMALIZATION, false);
-  const [volumeBoost, setVolumeBoost] = useBoolPref(SETTINGS.ALLOW_VOLUME_BOOST, false);
 
   const [rememberSpeed, setRememberSpeed] = useBoolPref(SETTINGS.REMEMBER_PLAYBACK_SPEED, false);
   const [speedPerChannel, setSpeedPerChannel] = useBoolPref(SETTINGS.SPEED_PER_CHANNEL);
@@ -65,6 +65,8 @@ export function PlayerTab() {
   const [controlsShade, setControlsShade] = usePreference(SETTINGS.PLAYER_CONTROLS_SHADE, 'standard');
 
   const [subtitles, setSubtitles] = useBoolPref(SETTINGS.SUBTITLES_ENABLED, false);
+  const [subtitlesVideos, setSubtitlesVideos] = useBoolPref(SETTINGS.SUBTITLES_VIDEOS_ENABLED, true);
+  const [subtitlesShorts, setSubtitlesShorts] = useBoolPref(SETTINGS.SUBTITLES_SHORTS_ENABLED, true);
   const [subtitleLang, setSubtitleLang] = usePreference(SETTINGS.PREFERRED_SUBTITLE_LANGUAGE, 'en');
   const [subtitleScale, setSubtitleScale] = usePreference(SETTINGS.SUBTITLE_FONT_SCALE, '100');
   const [subtitleBold, setSubtitleBold] = useBoolPref(SETTINGS.SUBTITLE_BOLD, true);
@@ -135,6 +137,9 @@ export function PlayerTab() {
             { value: String(seconds), label: seconds === 0 ? getString('settings_autoplay_delay_none') : getPlural('settings_autoplay_delay_seconds', seconds) }
           ))} />
         </SettingItem>
+        <SettingItem title={getString('settings_start_paused')} description={getString('settings_start_paused_desc')}>
+          <ToggleSwitch checked={startPaused} onChange={setStartPaused} />
+        </SettingItem>
         <SettingItem title={getString('settings_loop_every_video')} description={getString('settings_loop_every_video_desc')}>
           <ToggleSwitch checked={loop} onChange={setLoop} />
         </SettingItem>
@@ -144,13 +149,7 @@ export function PlayerTab() {
         <SettingItem title={getString('settings_video_loudness')} description={getString('settings_video_loudness_desc')}>
           <ToggleSwitch checked={videoLoudness} onChange={setVideoLoudness} />
         </SettingItem>
-        <SettingItem
-          title={getString('settings_volume_boost')}
-          description={getString(videoEqAvailable() ? 'settings_volume_boost_desc' : 'settings_volume_boost_unavailable')}
-          disabled={!videoEqAvailable()}
-        >
-          <ToggleSwitch checked={volumeBoost} onChange={setVolumeBoost} disabled={!videoEqAvailable()} />
-        </SettingItem>
+        <VolumeBoostSetting />
       </SettingsGroup>
 
       <SettingsGroup title={getString('settings_group_speed')}>
@@ -214,6 +213,12 @@ export function PlayerTab() {
       <SettingsGroup title={getString('settings_group_subtitles')}>
         <SettingItem title={getString('settings_closed_captions')} description={getString('settings_closed_captions_desc')}>
           <ToggleSwitch checked={subtitles} onChange={setSubtitles} />
+        </SettingItem>
+        <SettingItem title={getString('settings_subtitles_videos')} description={getString('settings_subtitles_videos_desc')} disabled={!subtitles}>
+          <ToggleSwitch checked={subtitlesVideos} onChange={setSubtitlesVideos} disabled={!subtitles} />
+        </SettingItem>
+        <SettingItem title={getString('settings_subtitles_shorts')} description={getString('settings_subtitles_shorts_desc')} disabled={!subtitles}>
+          <ToggleSwitch checked={subtitlesShorts} onChange={setSubtitlesShorts} disabled={!subtitles} />
         </SettingItem>
         <SettingItem title={getString('settings_preferred_language')}>
           <Select value={subtitleLang} onChange={setSubtitleLang} options={subtitleLanguageOptions} />

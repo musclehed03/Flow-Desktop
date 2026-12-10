@@ -312,16 +312,11 @@ pub async fn titles_download_options(
     folder: Option<String>,
     app: AppHandle,
 ) -> CommandResult<DownloadOptions> {
-    use tauri::Manager;
     let candidate = resolve::candidate(&resolve_id, stream_id).ok_or_else(|| {
         AppError::StreamExpired("That stream is no longer available; look for sources again".into())
     })?;
-    let videos = app
-        .path()
-        .video_dir()
-        .or_else(|_| app.path().download_dir())
-        .ok();
-    let root = paths::root(folder.as_deref(), videos).map_err(AppError::Validation)?;
+    let root = paths::root(folder.as_deref(), manager::videos_folder(&app))
+        .map_err(AppError::Validation)?;
     let mut out = DownloadOptions {
         kind: candidate.stream.kind,
         qualities: Vec::new(),
@@ -651,6 +646,24 @@ pub async fn titles_download_cleanup_watched(pool: State<'_, SqlitePool>) -> Com
         }
     }
     Ok(deleted)
+}
+
+/// Adds files in the download folder the list doesn't have (from another install or an earlier
+/// build); returns how many.
+#[tauri::command]
+pub async fn titles_download_find_earlier(
+    app: AppHandle,
+    pool: State<'_, SqlitePool>,
+) -> CommandResult<usize> {
+    let folder = crate::db::settings::get_setting(
+        crate::db::device::pool(&pool),
+        "titles_download_location",
+    )
+    .await?;
+    let root = paths::root(folder.as_deref(), manager::videos_folder(&app))
+        .map_err(AppError::Validation)?;
+    let tmdb = crate::titles::tmdb::Tmdb::from_settings();
+    Ok(crate::media_ext::download::recover::run(&app, &tmdb, &pool, &root).await)
 }
 
 #[cfg(test)]

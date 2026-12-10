@@ -12,7 +12,7 @@ const REGENERATE = "run node scripts/generate-notices.mjs";
 function cargoDependencies(toml: string): string[] {
   const names: string[] = [];
   let inDependencies = false;
-  // Cargo.toml checks out with CRLF on Windows; the table match below anchors at end of line.
+  // A Windows checkout can turn the file's line endings into CRLF.
   for (const line of toml.split(/\r?\n/)) {
     const table = line.match(/^\[(.+)\]$/)?.[1];
     if (table) inDependencies = table.endsWith("dependencies") && !table.includes("dev-") && !table.includes("build-");

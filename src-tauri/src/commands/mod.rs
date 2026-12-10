@@ -27,6 +27,7 @@ pub mod native_audio;
 pub mod notes;
 pub mod notifications;
 pub mod pip;
+pub mod portable;
 pub mod process;
 pub mod profiles;
 pub mod recap;
