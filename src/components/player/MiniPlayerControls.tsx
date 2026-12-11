@@ -183,7 +183,7 @@ export const MiniPlayerControls: React.FC<MiniPlayerControlsProps> = ({
             isPlaying={isPlaying}
             onPrevious={playPrevious}
             onTogglePlay={togglePlay}
-            onNext={() => playNext()}
+            onNext={() => playNext(true)}
             labels={{
               previous: getString('sensory_player_previous'),
               play: getString('sensory_player_play'),

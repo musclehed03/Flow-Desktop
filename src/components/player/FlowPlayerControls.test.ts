@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../playon/PlayOnButton", () => ({ PlayOnButton: () => createElement("button", { title: "Play on" }) }));
-vi.mock("./PlayerSettingsMenu", () => ({ PlayerSettingsMenu: () => null, qualityLabel: () => "Auto" }));
+vi.mock("./PlayerSettingsMenu", () => ({ PlayerSettingsMenu: () => null, qualityLabel: () => "Auto", speedLabel: (speed: number) => `${speed}x` }));
 vi.mock("../../lib/useWheelVolume", () => ({ useWheelVolume: () => () => {} }));
 
 const { FlowPlayerControls, elapsedOrRemaining } = await import("./FlowPlayerControls");
@@ -44,7 +44,8 @@ const controls = (fullscreen = false, extra: { title?: string; showFullscreenTit
         setIsScrubbing: () => {},
       });
 const render = (...args: Parameters<typeof controls>) => act(() => root.render(controls(...args)));
-const button = (title: string) => host.querySelector<HTMLButtonElement>(`button[title="${title}"]`);
+// Next trades its tooltip for a preview card when it has something to show, keeping its name in aria-label.
+const button = (title: string) => host.querySelector<HTMLButtonElement>(`button[title="${title}"], button[aria-label="${title}"]`);
 const hasButton = (title: string) => !!button(title);
 const setButton = (id: string, shown: boolean) => {
   const row = PLAYER_BUTTON_ROWS.find((candidate) => candidate.id === id)!;
@@ -67,6 +68,7 @@ describe("player bar buttons", () => {
     ["nextPrevious", "sensory_player_next"],
     ["queue", "queue_title"],
     ["quality", "player_menu_quality"],
+    ["speed", "player_menu_speed"],
     ["captions", "player_menu_captions"],
     ["theater", "player_theater_mode"],
     ["fullscreen", "player_fullscreen"],
@@ -78,9 +80,19 @@ describe("player bar buttons", () => {
     expect(hasButton(getString(titleKey))).toBe(false);
   });
 
+  it("previews what Next opens once Next is reached", () => {
+    usePlayerStore.setState({ queue: [video, { ...video, id: "second", title: "Second" }], currentIndex: 0 });
+    render();
+    expect(host.textContent).not.toContain("Second");
+    const next = host.querySelector<HTMLButtonElement>(`button[aria-label="${getString("sensory_player_next")}"]`)!;
+    act(() => next.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+    expect(host.textContent).toContain("Second");
+  });
+
   it("keeps the comments button in every mode, hidden only when switched off", () => {
     render(false);
     expect(hasButton(getString("watch_comments"))).toBe(true);
+    expect(hasButton("Play on")).toBe(true);
     render(true);
     expect(hasButton(getString("watch_comments"))).toBe(true);
     act(() => {

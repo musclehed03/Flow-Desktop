@@ -37,6 +37,7 @@ mod macos_window;
 pub mod media_ext;
 pub mod models;
 mod music_brain;
+mod portable;
 pub mod profiles;
 mod recap;
 mod relaunch;
@@ -147,11 +148,13 @@ use commands::pip::{
     PipState, close_pip_window, focus_main_window, focus_pip_source_window, open_pip_window,
     pip_session, pip_window_ready, set_pip_always_on_top,
 };
+use commands::portable::{portable_info, portable_remove_traces, portable_reveal_folder};
 use commands::process::relaunch_app;
 use commands::profiles::{
     profiles_cancel_switch, profiles_create, profiles_delete, profiles_hold_link, profiles_list,
-    profiles_prepare_switch, profiles_rename, profiles_set_ask_whos_watching, profiles_set_look,
-    profiles_set_photo, profiles_switch, profiles_take_held_link, profiles_take_launch_question,
+    profiles_prepare_switch, profiles_rename, profiles_reset, profiles_set_ask_whos_watching,
+    profiles_set_look, profiles_set_photo, profiles_switch, profiles_take_held_link,
+    profiles_take_launch_question, profiles_take_reset_outcome,
 };
 use commands::recommendation::{
     add_blocked_topic, add_preferred_topic, block_channel, bootstrap_from_history,
@@ -183,9 +186,9 @@ use commands::tray::{
 };
 use commands::window::{PlayerFullscreenState, set_player_fullscreen};
 use commands::youtube::{
-    fetch_subtitles, get_channel_about, get_channel_details, get_channel_page, get_channel_tab,
-    get_comments, get_dearrow_override, get_explore_destination, get_explore_grid,
-    get_explore_page, get_live_chat, get_mix_playlist, get_more_related_videos,
+    detect_content_country, fetch_subtitles, get_channel_about, get_channel_details,
+    get_channel_page, get_channel_tab, get_comments, get_dearrow_override, get_explore_destination,
+    get_explore_grid, get_explore_page, get_live_chat, get_mix_playlist, get_more_related_videos,
     get_non_music_segments, get_original_title, get_paid_promotion, get_playlist_details,
     get_post_comments, get_related_videos, get_return_youtube_dislike, get_sabr_debug_state,
     get_search_suggestions, get_short_comments, get_sponsorblock_segments, get_stream_info,
@@ -297,7 +300,20 @@ pub fn run() {
     // Resolve the embedded config up front so the Linux startup workarounds can
     // key their crash sentinel to the real bundle identifier. Must run before any
     // GTK/WebKitGTK init (which happens in `.build()` below).
-    let context = tauri::generate_context!();
+    let mut context = tauri::generate_context!();
+    if let Some(folder) = portable::folder() {
+        if let Some(problem) = portable::startup_problem() {
+            portable::show_startup_problem(problem);
+            return;
+        }
+        // A second launch from this folder has nothing to hand over: links never reach a
+        // portable copy.
+        if !portable::claim_folder(folder) {
+            portable::show_startup_problem("Flow is already running from this folder.");
+            return;
+        }
+        portable::apply(context.config_mut());
+    }
     relaunch::capture_launch_env();
     let crash_folder = profiles::app_data_dir(context.config().identifier.as_str())
         .map(|dir| services::crash_report::folder(&dir));
@@ -317,6 +333,10 @@ pub fn run() {
                 Some("no app data folder for the profile registry".to_string()),
             ),
         };
+
+    // Read before the windows exist: their first page clears a reset profile's web storage.
+    let pending_reset = profiles::app_data_dir(context.config().identifier.as_str())
+        .and_then(|dir| profiles::reset::pending_for(&dir, &active_profile));
 
     // Before any window opens, since the web view holds its cache while it runs.
     if let Some(dir) = profiles::app_data_dir(context.config().identifier.as_str()) {
@@ -355,7 +375,10 @@ pub fn run() {
     // spawning a duplicate; we just raise the window here.
     #[cfg(desktop)]
     {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        // A portable copy holds its own folder lock instead (`portable::claim_folder`), so it
+        // runs next to the installed app.
+        if portable::folder().is_none() {
+            builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // The desktop file's "New window" action launches Flow again with this flag.
             if argv.iter().any(|arg| arg == "--new-window") {
                 let handle = app.clone();
@@ -389,6 +412,7 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }));
+        }
 
         // Start maximized on the first launch, then restore the last normal
         // size/position and maximized state. Fullscreen is intentionally not
@@ -414,7 +438,10 @@ pub fn run() {
     }
 
     builder
-        .plugin(profiles::webview_plugin(&active_profile))
+        .plugin(profiles::webview_plugin(
+            &active_profile,
+            pending_reset.as_ref(),
+        ))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
@@ -518,6 +545,12 @@ pub fn run() {
             // Each profile has its own YouTube visitor identity; a new one is fetched on first open.
             let profile_root = active_profile.root(&app_data_dir);
             std::fs::create_dir_all(&profile_root)?;
+            if let Some(pending) = &pending_reset {
+                profiles::reset::forget_visitor_identity(&profile_root);
+                if pending.scope == profiles::reset::ResetScope::App {
+                    profiles::reset::forget_app_folders(&app_data_dir);
+                }
+            }
             extractor.keep_identity_in(profile_root.join("visitor_identity.json"));
             let youtube_service = YoutubeService::new(extractor.clone());
             let link_resolver = commands::youtube::link_resolver(youtube_service.clone());
@@ -538,6 +571,32 @@ pub fn run() {
                 &active_profile,
             ))
             .map_err(|error| Box::new(std::io::Error::new(std::io::ErrorKind::Other, error)))?;
+
+            // Before anything reads the profile: the brains below load from these rows.
+            let reset_outcome = pending_reset.as_ref().map(|pending| {
+                let wiped = tauri::async_runtime::block_on(async {
+                    if pending.delete_downloads {
+                        profiles::reset::remove_downloaded_files(&pool).await?;
+                    }
+                    profiles::reset::wipe(&pool, pending.scope, pending.delete_downloads).await
+                });
+                profiles::reset::finish(&app_data_dir);
+                match wiped {
+                    Ok(()) => {
+                        tracing::info!(
+                            profile = %active_profile.id,
+                            scope = pending.scope.as_str(),
+                            "profile reset"
+                        );
+                        "done"
+                    }
+                    Err(error) => {
+                        tracing::error!(profile = %active_profile.id, %error, "profile reset failed");
+                        "failed"
+                    }
+                }
+            });
+            app.manage(profiles::reset::ResetOutcome::new(reset_outcome));
 
             for key in commands::db::BACKEND_SETTINGS {
                 let value = tauri::async_runtime::block_on(db::settings::get_setting(&pool, key))
@@ -781,6 +840,7 @@ pub fn run() {
             get_short_comments,
             get_post_comments,
             get_live_chat,
+            detect_content_country,
             get_explore_destination,
             get_explore_page,
             get_explore_grid,
@@ -812,6 +872,8 @@ pub fn run() {
             profiles_prepare_switch,
             profiles_cancel_switch,
             profiles_switch,
+            profiles_reset,
+            profiles_take_reset_outcome,
             profiles_hold_link,
             profiles_take_held_link,
             profiles_take_launch_question,
@@ -991,6 +1053,8 @@ pub fn run() {
             #[cfg(feature = "media-ext")]
             commands::title_downloads::titles_download_cleanup_watched,
             #[cfg(feature = "media-ext")]
+            commands::title_downloads::titles_download_find_earlier,
+            #[cfg(feature = "media-ext")]
             commands::media_ext::media_ext_stremio_preview,
             #[cfg(feature = "media-ext")]
             commands::media_ext::media_ext_stremio_add,
@@ -1096,6 +1160,9 @@ pub fn run() {
             clear_logs,
             logs_dir_path,
             reveal_logs_folder,
+            portable_info,
+            portable_reveal_folder,
+            portable_remove_traces,
             open_external,
             reset_visitor_identity,
             startup_render_ok,

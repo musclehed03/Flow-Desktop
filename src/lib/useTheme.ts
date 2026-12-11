@@ -23,6 +23,7 @@ import { useSystemDarkMode } from "./useSystemDarkMode";
 import { useThemeFileSync } from "./useThemeFile";
 import { saveBootTheme } from "./profiles/bootTheme";
 import { useAppFont } from "./appFont";
+import { useScrollbars } from "./scrollbars";
 
 export function useTheme() {
   const pickedThemeId = useAppSettingsStore((state) => state.values[SETTINGS.THEME_ID] ?? "default");
@@ -148,6 +149,7 @@ export function ThemeController() {
   }, [colorBlindEnabled, followSystem, paletteValue, theme, variant]);
 
   useAppFont();
+  useScrollbars();
 
   return createElement("div", { className: "theme-ambient-layer", "aria-hidden": "true" });
 }

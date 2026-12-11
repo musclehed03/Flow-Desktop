@@ -20,6 +20,7 @@ import { SUPPORTER_TIER_LABELS } from '../../../lib/monetization/tiers';
 import { useSupporterStore } from '../../../store/useSupporterStore';
 import { ChangelogDialog } from '../about/ChangelogDialog';
 import { NoticesDialog } from '../about/NoticesDialog';
+import { PortableGroup } from '../about/PortableGroup';
 import { TmdbAttribution } from '../../titles/TitleStates';
 import { useTitlesEnabled } from '../../../lib/titles/useTitlesEnabled';
 
@@ -61,6 +62,8 @@ function LinkRow({ icon, label, value, href, onSelect }: { icon: ReactNode; labe
     </Row>
   );
 }
+
+const LATEST_RELEASE_URL = 'https://github.com/Flow-Tube/Flow-Desktop/releases/latest';
 
 const unknown = () => getString('settings_unknown');
 
@@ -151,14 +154,19 @@ export function AboutTab() {
 
       <SettingsGroup title={getString('settings_group_updates')}>
         {updateSupport && !updateSupport.supported && updateSupport.reason ? (
-          <div className="px-5 py-4">
-            <div className="text-sm font-medium text-chrome-neutral-200">
-              {getString(updateBlockedStringKey(updateSupport.reason))}
+          <>
+            <div className="px-5 py-4">
+              <div className="text-sm font-medium text-chrome-neutral-200">
+                {getString(updateBlockedStringKey(updateSupport.reason))}
+              </div>
+              <div className="text-xs text-chrome-neutral-400 mt-0.5">
+                {getString('settings_check_for_updates_desc', appMetadata?.version ?? unknown())}
+              </div>
             </div>
-            <div className="text-xs text-chrome-neutral-400 mt-0.5">
-              {getString('settings_check_for_updates_desc', appMetadata?.version ?? unknown())}
-            </div>
-          </div>
+            {updateSupport.reason === 'portable' && (
+              <LinkRow icon={<Package size={16} />} label={getString('settings_updates_download')} value="" href={LATEST_RELEASE_URL} />
+            )}
+          </>
         ) : (
           <>
             <div className="flex items-center justify-between px-5 py-4">
@@ -183,6 +191,8 @@ export function AboutTab() {
           </>
         )}
       </SettingsGroup>
+
+      <PortableGroup />
 
       <SettingsGroup title={getString('settings_group_contact')}>
         <LinkRow icon={<Globe size={16} />} label={getString('settings_website')} value="flow-tube.org" href="https://flow-tube.org" />

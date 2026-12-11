@@ -22,6 +22,7 @@ import { recoveryPosition } from "./playerProgress";
 import { recordAutoReResolve, shouldAutoReResolve, type ReResolveHistory } from "./videoRecoveryPolicy";
 import { isFinishedPosition, resumeStartSeconds } from "./resumePolicy";
 import { useAppSettingsStore } from "../store/useAppSettingsStore";
+import { IS_LINUX_RUNTIME } from "./platform";
 import type {
   AudioTrack,
   CaptionTrack,
@@ -82,6 +83,9 @@ export const clearLocalWatchProgress = (videoId: string) => {
   }
 };
 
+/** Start videos paused armed this video when it was picked; playing it here would clear that. */
+const opensPaused = (videoId: string) => usePlayerStore.getState().startPausedVideoId === videoId;
+
 /**
  * Where playback should pick up, and whether it should be running when it does.
  * A handoff between the main window and the pop-out player wins over saved
@@ -99,7 +103,7 @@ const resolveHandoff = (video: VideoSummary, isLive: boolean) => {
   const reachedByQueue = queueAdvanceVideoId === video.id && playbackStartedVideoId !== video.id;
   return {
     resumeTime: isLive || reachedByQueue ? 0 : readSavedWatchProgress(video.id, video.durationSeconds ?? 0),
-    playing: true,
+    playing: !opensPaused(video.id),
   };
 };
 
@@ -141,12 +145,18 @@ const browserSupportsDash = (info: StreamInfo) =>
   info.variants.some((variant) => !!variant.mimeType && MediaSource.isTypeSupported(variant.mimeType)) &&
   info.audioTracks.some((track) => !!track.mimeType && MediaSource.isTypeSupported(track.mimeType));
 
-const computeAvailableSourceModes = (info: StreamInfo): SourceMode[] => {
+/**
+ * The order sources are tried in. On Linux, HLS comes before the direct files: WebKitGTK
+ * downloads a whole fragmented MP4 before it reports any metadata, so a long video sat on
+ * a black picture for the full 30 second timeout there before HLS was tried (#935).
+ */
+export const computeAvailableSourceModes = (info: StreamInfo, isLinux = IS_LINUX_RUNTIME): SourceMode[] => {
   const modes: SourceMode[] = [];
   const isLive = !!info.isLive;
 
   if (isLive && info.hlsManifestUrl) modes.push("hls");
   if (info.dashManifestUrl && browserSupportsDash(info)) modes.push("dash-native");
+  if (isLinux && info.hlsManifestUrl && !modes.includes("hls")) modes.push("hls");
   if (!isLive) {
     const canUseAdaptive = (info.audioTracks || []).some((track) => !!track.localUrl);
     const hasDirect =
@@ -305,7 +315,7 @@ export function useVideoStream(videoId: string | undefined): VideoStream {
       setStreamUrl(local.url);
       setStreamVideoId(video.id);
       publishCaptions(local.captions);
-      setIsPlaying(handoff ? handoff.playing : true);
+      setIsPlaying(handoff ? handoff.playing : !opensPaused(video.id));
       if (!video.thumbnailUrl) {
         void getLocalCover(video.id).then((cover) => {
           if (cover) usePlayerStore.getState().enrichCurrentVideo(video.id, { thumbnailUrl: cover });

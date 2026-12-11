@@ -21,6 +21,7 @@ import { startWatchProgress } from "./store/useWatchProgressStore";
 import { useSubscriptionStore } from "./store/useSubscriptionStore";
 import { useNotificationStore } from "./store/useNotificationStore";
 import { getOnboardingStatus } from "./lib/api/recommendation";
+import { useProfileResetNotice } from "./lib/profiles/useProfileResetNotice";
 import { catchUpOnce } from "./lib/linked/catchUp";
 import { useStartupHealth } from "./lib/useStartupHealth";
 import { useSlowGraphicsNotice } from "./lib/graphicsTrial";
@@ -142,6 +143,7 @@ import { SelectionMenu } from "./components/common/SelectionMenu";
 import { APP_TITLEBAR_HEIGHT, IS_LINUX_RUNTIME } from "./lib/platform";
 import { showsTitleBar, titleBarHeight, useWindowButtonsPlace } from "./lib/windowButtons";
 import { useMusicPlayerStore } from "./store/useMusicPlayerStore";
+import { armStartPausedFor } from "./lib/startPaused";
 import type { CSSProperties } from "react";
 import "./App.css";
 import { PlaybackSessionController } from "./components/player/PlaybackSessionController";
@@ -239,6 +241,7 @@ function App() {
   }, []);
 
   useEffect(() => startWatchProgress(), []);
+  useProfileResetNotice();
 
   // Check onboarding state from sqlite db setting
   useEffect(() => {
@@ -266,6 +269,7 @@ function App() {
     a fresh closure per render defeats `React.memo(VideoCard)` for the whole feed.
   */
   const handlePlayVideo = useCallback((video: VideoSummary) => {
+    armStartPausedFor(video.id);
     setQueue([video], 0);
     navigate(`/watch/${video.id}`);
   }, [setQueue, navigate]);
