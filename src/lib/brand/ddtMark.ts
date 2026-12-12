@@ -38,14 +38,20 @@ export function showDdtLettering(size: number): boolean {
 
 // Splash flicker intro frames (Sonja, 2026-11-04): old red logo -> flicker red
 // <-> house mark -> dark -> pink/cyan flicker -> lock on the time-correct
-// variant. Flash-safe: short frames, and completely still under Safe Motion
-// (the caller renders only the final frame then).
+// variant. Flash-safe: short frames, house takeover lengthened so it reads,
+// and completely still under Safe Motion / prefers-reduced-motion (the caller
+// renders only the final frame briefly then).
 export type SplashFrame =
   | { kind: "legacy"; ms: number }
   | { kind: "house"; ms: number }
   | { kind: "dark"; ms: number }
   | { kind: "variant"; variant: DdtVariant; ms: number }
   | { kind: "final"; variant: DdtVariant };
+
+/** Beat to hold the final lock mark + "Dollhouse Deviants Tuned" before unmount. */
+export const SPLASH_FINAL_HOLD_MS = 650;
+/** Brief static hold on the final lock under Safe Motion / prefers-reduced-motion. */
+export const SPLASH_REDUCED_MOTION_HOLD_MS = 350;
 
 export function getSplashFrames(now: Date = new Date()): SplashFrame[] {
   const finalVariant = getDdtVariant(now);
@@ -54,10 +60,36 @@ export function getSplashFrames(now: Date = new Date()): SplashFrame[] {
     { kind: "legacy", ms: 220 },
     { kind: "house", ms: 130 },
     { kind: "legacy", ms: 130 },
-    { kind: "house", ms: 130 },
+    { kind: "house", ms: 320 },
     { kind: "dark", ms: 160 },
     { kind: "variant", variant: otherVariant, ms: 130 },
     { kind: "variant", variant: finalVariant, ms: 130 },
     { kind: "final", variant: finalVariant },
   ];
+}
+
+export function getSplashSequenceDurationMs(
+  frames: readonly SplashFrame[] = getSplashFrames(),
+): number {
+  let total = 0;
+  for (const frame of frames) {
+    if ("ms" in frame) total += frame.ms;
+  }
+  return total;
+}
+
+export function getSplashMinDurationMs(
+  reducedMotion: boolean,
+  frames: readonly SplashFrame[] = getSplashFrames(),
+): number {
+  if (reducedMotion) return SPLASH_REDUCED_MOTION_HOLD_MS;
+  return getSplashSequenceDurationMs(frames) + SPLASH_FINAL_HOLD_MS;
+}
+
+export function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
 }

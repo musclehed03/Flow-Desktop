@@ -1,10 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DDT_CYAN,
   DDT_MIN_SIZE,
   DDT_PINK,
+  SPLASH_FINAL_HOLD_MS,
+  SPLASH_REDUCED_MOTION_HOLD_MS,
   getDdtVariant,
   getSplashFrames,
+  getSplashMinDurationMs,
+  getSplashSequenceDurationMs,
+  prefersReducedMotion,
   showDdtLettering,
   DDT_PALETTES,
 } from "./ddtMark";
@@ -46,12 +51,12 @@ describe("showDdtLettering", () => {
 });
 
 describe("getSplashFrames", () => {
-  it("opens on the legacy red logo and flickers red <-> house before going dark", () => {
+  it("opens on the legacy red logo and flickers red <-> house (with lengthened house takeover) before going dark", () => {
     const frames = getSplashFrames(at(9));
     expect(frames[0]).toEqual({ kind: "legacy", ms: 220 });
     expect(frames[1]).toEqual({ kind: "house", ms: 130 });
     expect(frames[2]).toEqual({ kind: "legacy", ms: 130 });
-    expect(frames[3]).toEqual({ kind: "house", ms: 130 });
+    expect(frames[3]).toEqual({ kind: "house", ms: 320 });
     expect(frames[4]).toEqual({ kind: "dark", ms: 160 });
   });
 
@@ -73,5 +78,45 @@ describe("getSplashFrames", () => {
     const last = frames[frames.length - 1];
     expect(last).toEqual({ kind: "final", variant: "cyan" });
     expect(last && "ms" in last).toBe(false);
+  });
+});
+
+describe("splash duration timing", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("sums all timed frames in getSplashFrames()", () => {
+    const frames = getSplashFrames(at(9));
+    expect(getSplashSequenceDurationMs(frames)).toBe(220 + 130 + 130 + 320 + 160 + 130 + 130);
+  });
+
+  it("minimum duration covers full sequence plus a hold beat under normal motion", () => {
+    const frames = getSplashFrames(at(15));
+    const seqMs = getSplashSequenceDurationMs(frames);
+    const minMs = getSplashMinDurationMs(false, frames);
+    expect(minMs).toBe(seqMs + SPLASH_FINAL_HOLD_MS);
+    expect(minMs).toBeGreaterThan(seqMs);
+  });
+
+  it("minimum duration shortens to brief final-lock hold under reduced motion", () => {
+    const frames = getSplashFrames(at(15));
+    const seqMs = getSplashSequenceDurationMs(frames);
+    const reducedMs = getSplashMinDurationMs(true, frames);
+    expect(reducedMs).toBe(SPLASH_REDUCED_MOTION_HOLD_MS);
+    expect(reducedMs).toBeGreaterThan(0);
+    expect(reducedMs).toBeLessThan(seqMs);
+  });
+
+  it("reads prefers-reduced-motion safely", () => {
+    vi.stubGlobal("window", {
+      matchMedia: (q: string) => ({ matches: q.includes("prefers-reduced-motion: reduce") }),
+    });
+    expect(prefersReducedMotion()).toBe(true);
+
+    vi.stubGlobal("window", {
+      matchMedia: () => ({ matches: false }),
+    });
+    expect(prefersReducedMotion()).toBe(false);
   });
 });

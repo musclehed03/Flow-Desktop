@@ -1,7 +1,7 @@
 import { Visualizers } from "./components/visualizer/Visualizers";
 import { RelatedSongsSidebar } from "./components/radio/RelatedSongsSidebar";
 import { DeviantControls } from "./components/accessibility/DeviantControls";
-import { lazy, Suspense, useCallback, useMemo, useState, useEffect } from "react";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { registerAutoBackup } from "./lib/api/backup";
 import { getString } from "./lib/i18n/index";
 import { Routes, Route, Navigate, useNavigate, useLocation } from "react-router-dom";
@@ -35,6 +35,9 @@ import { markSwitching } from "./store/useProfilesStore";
 import { ProfileSwitchOverlay } from "./components/profiles/ProfileSwitchOverlay";
 import { ProfileSwitchPanel } from "./components/profiles/ProfileSwitchPanel";
 import { SplashIntro } from "./components/common/SplashIntro";
+import { getSplashMinDurationMs, prefersReducedMotion } from "./lib/brand/ddtMark";
+import { SETTINGS } from "./lib/settings/schema";
+import { useBoolPref } from "./lib/usePreference";
 import { WhosWatchingOverlay } from "./components/profiles/WhosWatchingOverlay";
 import { takeSwitchingTo } from "./lib/profiles/switchProfile";
 
@@ -221,6 +224,25 @@ function App() {
   const [loadingOnboarding, setLoadingOnboarding] = useState(IS_MAIN_WINDOW);
   // A switch restarts the app; keep its "Switching to …" up until this profile is ready.
   const [arrivedFrom] = useState(() => (IS_MAIN_WINDOW ? takeSwitchingTo() : null));
+  // Hold the startup splash long enough for the full DDT sequence + final lock beat
+  // (or a brief static lock under Safe Motion / prefers-reduced-motion) even if boot
+  // finishes earlier.
+  const [safeMotion] = useBoolPref(SETTINGS.SAFE_MOTION_ENABLED);
+  const reducedMotion = safeMotion || prefersReducedMotion();
+  const splashStartMs = useRef(Date.now());
+  const [splashDone, setSplashDone] = useState(() => !IS_MAIN_WINDOW || arrivedFrom !== null);
+
+  useEffect(() => {
+    if (splashDone) return;
+    const minDurationMs = getSplashMinDurationMs(reducedMotion);
+    const remainingMs = Math.max(0, minDurationMs - (Date.now() - splashStartMs.current));
+    if (remainingMs === 0) {
+      setSplashDone(true);
+      return;
+    }
+    const timer = setTimeout(() => setSplashDone(true), remainingMs);
+    return () => clearTimeout(timer);
+  }, [splashDone, reducedMotion]);
 
   useEffect(() => {
     void useFeedActionsStore.getState().load();
@@ -278,11 +300,13 @@ function App() {
     addToQueue(video);
   }, [addToQueue]);
 
+  const showSplash = loadingOnboarding || !tabsRestored || !splashDone;
+
   const titleBar = useTitleBar(
-    !loadingOnboarding && tabsRestored && location.pathname !== "/onboarding" && !musicPlayerOpen,
+    !showSplash && location.pathname !== "/onboarding" && !musicPlayerOpen,
   );
 
-  if (loadingOnboarding || !tabsRestored) {
+  if (showSplash) {
     return (
       <div style={titleBar.style} className="relative flex h-screen flex-col overflow-hidden bg-background text-chrome-zinc-100 font-sans">
         <ThemeController />

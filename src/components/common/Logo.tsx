@@ -8,6 +8,7 @@ import {
   DDT_PINK,
   getDdtVariant,
   getSplashFrames,
+  prefersReducedMotion,
   showDdtLettering,
   type DdtVariant,
   type SplashFrame,
@@ -33,6 +34,8 @@ interface LogoProps {
   intro?: boolean;
   /** Override the time-picked variant (splash frames, tests). */
   variant?: DdtVariant;
+  /** Called when the intro locks onto its final DDT mark (immediately under Safe Motion). */
+  onFinalLock?: () => void;
 }
 
 export const Logo: React.FC<LogoProps> = ({
@@ -41,8 +44,10 @@ export const Logo: React.FC<LogoProps> = ({
   showText = false,
   intro = false,
   variant: variantProp,
+  onFinalLock,
 }) => {
   const [safeMotion] = useBoolPref(SETTINGS.SAFE_MOTION_ENABLED);
+  const reducedMotion = safeMotion || prefersReducedMotion();
   // Picked once at mount: the mark is right whenever the app starts, and it
   // does not flip mid-session (the OS icon cannot rotate either).
   const [pickedVariant] = useState(() => variantProp ?? getDdtVariant());
@@ -50,7 +55,7 @@ export const Logo: React.FC<LogoProps> = ({
   const [frameIndex, setFrameIndex] = useState(0);
 
   useEffect(() => {
-    if (!intro || safeMotion) return;
+    if (!intro || reducedMotion) return;
     const frame = frames[frameIndex];
     if (!frame || !("ms" in frame)) return;
     const timer = setTimeout(
@@ -58,12 +63,18 @@ export const Logo: React.FC<LogoProps> = ({
       frame.ms,
     );
     return () => clearTimeout(timer);
-  }, [intro, safeMotion, frames, frameIndex]);
+  }, [intro, reducedMotion, frames, frameIndex]);
 
   const frame: SplashFrame =
-    intro && !safeMotion
+    intro && !reducedMotion
       ? frames[frameIndex] ?? { kind: "final", variant: pickedVariant }
       : { kind: "final", variant: pickedVariant };
+
+  useEffect(() => {
+    if (frame.kind === "final") {
+      onFinalLock?.();
+    }
+  }, [frame.kind, onFinalLock]);
 
   const renderDdtMark = (variant: DdtVariant) => {
     const palette = DDT_PALETTES[variant];
@@ -89,8 +100,8 @@ export const Logo: React.FC<LogoProps> = ({
     );
   };
 
-  // Under Safe Motion the mark is completely still: no intro, no hover scale.
-  const motionClass = safeMotion
+  // Under Safe Motion / reduced motion the mark is completely still: no intro, no hover scale.
+  const motionClass = reducedMotion
     ? ""
     : "transition-transform duration-300 hover:scale-105 active:scale-95";
 
