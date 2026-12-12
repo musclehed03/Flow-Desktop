@@ -375,11 +375,20 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends rpm
 
       # rpmsign rewrites each RPM, so it signs before the updater signatures do.
+      # Fork: only when this repo carries its own RPM signing key secrets;
+      # without them the RPMs ship unsigned, as before, instead of failing
+      # the release. The published key in packaging/rpm/flow-rpm.asc must
+      # match the secret key or the signing script refuses it.
       - name: Sign the RPMs
         env:
           RPM_GPG_PRIVATE_KEY: ${{ secrets.RPM_GPG_PRIVATE_KEY }}
           RPM_GPG_PASSPHRASE: ${{ secrets.RPM_GPG_PASSPHRASE }}
-        run: bash scripts/sign-rpm-packages.sh upload packaging/rpm/flow-rpm.asc
+        run: |
+          if [ -z "$RPM_GPG_PRIVATE_KEY" ] || [ -z "$RPM_GPG_PASSPHRASE" ]; then
+            echo "::notice::No RPM signing key secrets in this repo, so the RPMs ship unsigned."
+            exit 0
+          fi
+          bash scripts/sign-rpm-packages.sh upload packaging/rpm/flow-rpm.asc
 
       - name: Plan the signatures
         env:
