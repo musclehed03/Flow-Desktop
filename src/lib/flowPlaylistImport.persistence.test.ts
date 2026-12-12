@@ -32,7 +32,7 @@ it("writes the existing playlist blob once and emits one library refresh after t
     const [key, blob] = vi.mocked(setSetting).mock.calls[0]!;
     expect(key).toBe("user_playlists");
     const saved = JSON.parse(blob);
-    expect(saved.map((p: { name: string }) => p.name)).toEqual(["Watch Later", "Existing", "Favorites", "Favorites tracks"]);
+    expect(saved.map((p: { name: string }) => p.name)).toEqual(["View Later", "Existing", "Favorites", "Favorites tracks"]);
     expect(saved[2].tracks).toEqual([
       { id: "second", title: "Second", channelName: "Artist" },
       { id: "first", title: "First", channelName: "Artist", addedAtInPlaylist: 12 },

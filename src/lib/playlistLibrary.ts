@@ -30,9 +30,9 @@ export const PLAYLIST_LIBRARY_UPDATED_EVENT = "flow:playlist-library-updated";
 
 const WATCH_LATER_PLAYLIST_DEFAULTS: StoredPlaylist = {
   id: WATCH_LATER_PLAYLIST_ID,
-  name: "Watch Later",
-  sourceTitle: "Watch Later",
-  description: "Videos saved to watch later",
+  name: "View Later",
+  sourceTitle: "View Later",
+  description: "Videos saved to view later",
   tracks: [],
   createdAt: "1970-01-01T00:00:00.000Z",
   source: "Owned",
