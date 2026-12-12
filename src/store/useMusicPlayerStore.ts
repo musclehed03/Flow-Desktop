@@ -108,6 +108,7 @@ interface PersistedMusicConfig {
   eqGains: number[];
   normalizationEnabled: boolean;
   repeatMode: MusicRepeatMode;
+  repeatModeBeforeOne?: Exclude<MusicRepeatMode, "one">;
   isShuffle: boolean;
   radioEnabled: boolean;
 }
@@ -117,6 +118,7 @@ const DEFAULT_CONFIG: PersistedMusicConfig = {
   eqGains: Array(10).fill(0),
   normalizationEnabled: true,
   repeatMode: "none",
+  repeatModeBeforeOne: "none",
   isShuffle: false,
   radioEnabled: true,
 };
@@ -158,6 +160,7 @@ const saveConfig = (get: () => MusicPlayerState) => {
       eqGains: s.eqGains,
       normalizationEnabled: s.normalizationEnabled,
       repeatMode: s.repeatMode,
+      repeatModeBeforeOne: s.repeatModeBeforeOne,
       isShuffle: s.isShuffle,
       radioEnabled: s.radioEnabled,
     };
@@ -333,6 +336,7 @@ interface MusicPlayerState {
 
   // --- modes (persisted) ---
   repeatMode: MusicRepeatMode;
+  repeatModeBeforeOne: Exclude<MusicRepeatMode, "one">;
   isShuffle: boolean;
   radioEnabled: boolean; // autoplay similar music when the queue runs out
   // A station the user started by name runs until the next queue even with autoplay off.
@@ -489,6 +493,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   nativeState: emptyNativeAudioState(),
 
   repeatMode: initialConfig.repeatMode,
+  repeatModeBeforeOne: initialConfig.repeatModeBeforeOne === "all" ? "all" : "none",
   isShuffle: initialConfig.isShuffle,
   radioEnabled: initialConfig.radioEnabled,
   radioStationActive: false,
@@ -512,6 +517,13 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
 
   playTrack: async (track) => {
     transportGeneration++;
+    const current = get().currentTrack;
+    if (!current || videoIdOf(track) !== videoIdOf(current)) {
+      if (get().repeatMode === "one") {
+        set({ repeatMode: get().repeatModeBeforeOne === "all" ? "all" : "none" });
+        saveConfig(get);
+      }
+    }
     set({ station: null, playedIds: get().playedIds.filter((id) => id !== videoIdOf(track)), radioError: false });
     const remote = remoteControl();
     if (remote) return remote.play([videoIdOf(track)], 0, true);
@@ -533,6 +545,13 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     if (remote) return remote.play(tracks.map(videoIdOf), startIndex, true);
     resetRadioSession(tracks.map(videoIdOf));
     const first = Math.max(0, Math.min(startIndex, tracks.length - 1));
+    const current = get().currentTrack;
+    if (!start && (!current || videoIdOf(tracks[first]!) !== videoIdOf(current))) {
+      if (get().repeatMode === "one") {
+        set({ repeatMode: get().repeatModeBeforeOne === "all" ? "all" : "none" });
+        saveConfig(get);
+      }
+    }
     const shuffled = get().isShuffle;
     set({
       ...freshQueue(shuffled ? shuffleFrom(tracks, first) : tracks, shuffled ? tracks : null),
@@ -695,6 +714,12 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     if (!track) return;
     set({ restoredPaused: false });
     const outgoing = get().currentTrack;
+    if (!options?.automatic && options?.resumeAt === undefined && (!outgoing || videoIdOf(track) !== videoIdOf(outgoing))) {
+      if (get().repeatMode === "one") {
+        set({ repeatMode: get().repeatModeBeforeOne === "all" ? "all" : "none" });
+        saveConfig(get);
+      }
+    }
     const fade = !!outgoing && get().isPlaying && options?.resumeAt === undefined && !shouldWatchSong(track)
       && shouldCrossfade(getSettingValue(SETTINGS.MUSIC_CROSSFADE_ENABLED) === 'true', options?.automatic || options?.manual ? 'advance' : 'explicit', getSettingValue(SETTINGS.CROSSFADE_EVERYTHING) === 'true');
     const outgoingDuration = get().duration || outgoing?.duration || 0;
@@ -1037,8 +1062,14 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   next: () => {
     const remote = remoteControl();
     if (remote) return remote.command("next");
-    const { queue, currentIndex, repeatMode } = get();
+    const { queue, currentIndex } = get();
     if (queue.length === 0) return;
+    let repeatMode = get().repeatMode;
+    if (repeatMode === "one") {
+      repeatMode = get().repeatModeBeforeOne === "all" ? "all" : "none";
+      set({ repeatMode });
+      saveConfig(get);
+    }
     if (repeatMode === "none" && currentIndex + 1 >= queue.length && dispatchMixedMediaEnded("music")) return;
 
     // Genius DJ steers Next only when it is actually steering the music —
@@ -1046,7 +1077,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     // queue itself is the order: shuffle already rearranged it, so Next,
     // Previous, Up next and the preload all follow the same list.
     if (targetNovelty() !== undefined && repeatMode !== "all") {
-      const next = nextMusicIndex({ ...get(), repeatMode: repeatMode === "one" ? "none" : repeatMode });
+      const next = nextMusicIndex({ ...get(), repeatMode });
       if (next >= 0) { void get()._loadIndex(next, { automatic: true }); return; }
       if (!selectRadioOn(get())) { musicAudioEngine.pause(); set({ isPlaying: false }); return; }
       const generation = transportGeneration;
@@ -1089,11 +1120,17 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   previous: () => {
     const remote = remoteControl();
     if (remote) return remote.command("previous");
-    const { queue, currentIndex, progress, repeatMode } = get();
+    const { queue, currentIndex, progress } = get();
     if (queue.length === 0) return;
     if (progress > 3) {
       get().seek(0);
       return;
+    }
+    let repeatMode = get().repeatMode;
+    if (repeatMode === "one") {
+      repeatMode = get().repeatModeBeforeOne === "all" ? "all" : "none";
+      set({ repeatMode });
+      saveConfig(get);
     }
     if (currentIndex === 0 && repeatMode !== "all" && dispatchMixedMediaPrevious("music")) return;
     let prevIndex = currentIndex - 1;
@@ -1136,8 +1173,12 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
 
   cycleRepeat: () => {
     const order: MusicRepeatMode[] = ["none", "all", "one"];
-    const repeatMode = order[(order.indexOf(get().repeatMode) + 1) % order.length];
-    set({ repeatMode });
+    const current = get().repeatMode;
+    const repeatMode = order[(order.indexOf(current) + 1) % order.length] ?? "none";
+    const repeatModeBeforeOne: Exclude<MusicRepeatMode, "one"> = repeatMode === "one"
+      ? (current === "one" ? get().repeatModeBeforeOne : current)
+      : repeatMode;
+    set({ repeatMode, repeatModeBeforeOne });
     saveConfig(get);
   },
 

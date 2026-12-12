@@ -132,6 +132,7 @@ export interface PlayerState {
   currentIndex: number;
   playlistContext: PlaylistContext | null;
   repeatMode: RepeatMode;
+  repeatModeBeforeOne: Exclude<RepeatMode, "one">;
   isShuffle: boolean;
   /** The order turning shuffle off restores; null while shuffle is off. */
   unshuffledQueue: VideoSummary[] | null;
@@ -332,6 +333,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentIndex: -1,
   playlistContext: null,
   repeatMode: "none",
+  repeatModeBeforeOne: "none",
   isShuffle: false,
   unshuffledQueue: null,
   queueAdvanceVideoId: null,
@@ -372,6 +374,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setCurrentVideo: (video) => {
     const isNew = get().currentVideo?.id !== video?.id;
     if (isNew) videoTransportGeneration++;
+    if (video && isNew && get().repeatMode === "one") {
+      set({ repeatMode: get().repeatModeBeforeOne === "all" ? "all" : "none" });
+    }
     set({
       ...(video ? { playedIds: [...new Set([...get().playedIds, video.id])] } : {}),
       currentVideo: video,
@@ -466,6 +471,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         : Math.max(0, Math.min(startIndex, queue.length - 1));
     const nextVideo = safeIndex >= 0 ? queue[safeIndex] || null : null;
     const isNew = get().currentVideo?.id !== nextVideo?.id;
+    if (nextVideo && isNew && get().repeatMode === "one") {
+      set({ repeatMode: get().repeatModeBeforeOne === "all" ? "all" : "none" });
+    }
     set({
       queue,
       playedIds: nextVideo ? [...new Set([...get().playedIds, nextVideo.id])] : get().playedIds,
@@ -694,6 +702,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (!automatic) videoTransportGeneration++;
     const item = get().queue[index];
     if (!item) return;
+    if (!automatic && item.id !== get().currentVideo?.id && get().repeatMode === "one") {
+      set({ repeatMode: get().repeatModeBeforeOne === "all" ? "all" : "none" });
+    }
     if (!automatic) allowReplay(item.id);
     rememberPlayed(item.id);
     set({
@@ -720,8 +731,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       remote.command("next");
       return null;
     }
-    const { queue, currentIndex, repeatMode, autoplayCandidates } = get();
+    const { queue, currentIndex, autoplayCandidates } = get();
     if (queue.length === 0) return null;
+    let repeatMode = get().repeatMode;
+    if (repeatMode === "one") {
+      repeatMode = get().repeatModeBeforeOne === "all" ? "all" : "none";
+      set({ repeatMode });
+    }
 
     let nextIndex = currentIndex + 1;
     if (geniusEnabled() && repeatMode === "none") {
@@ -806,13 +822,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   playPrevious: () => {
     const remote = remoteControl();
     if (remote) return remote.command("previous");
-    const { queue, currentIndex, currentTime, repeatMode } = get();
+    const { queue, currentIndex, currentTime } = get();
     if (queue.length === 0) return;
 
     if (currentTime > 3) {
       set({ currentTime: 0 });
       window.dispatchEvent(new CustomEvent("flow-player-seek", { detail: { time: 0 } }));
       return;
+    }
+
+    let repeatMode = get().repeatMode;
+    if (repeatMode === "one") {
+      repeatMode = get().repeatModeBeforeOne === "all" ? "all" : "none";
+      set({ repeatMode });
     }
 
     if (currentIndex === 0 && repeatMode !== "all" && dispatchMixedMediaPrevious("video")) return;
@@ -857,11 +879,21 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
-  setRepeatMode: (repeatMode) => set({ repeatMode }),
+  setRepeatMode: (repeatMode) => {
+    const current = get().repeatMode;
+    const repeatModeBeforeOne: Exclude<RepeatMode, "one"> = repeatMode === "one"
+      ? (current === "one" ? get().repeatModeBeforeOne : current)
+      : repeatMode;
+    set({ repeatMode, repeatModeBeforeOne });
+  },
   cycleRepeatMode: () => {
     const order: RepeatMode[] = ["none", "all", "one"];
-    const current = order.indexOf(get().repeatMode);
-    set({ repeatMode: order[(current + 1) % order.length] ?? "none" });
+    const current = get().repeatMode;
+    const repeatMode = order[(order.indexOf(current) + 1) % order.length] ?? "none";
+    const repeatModeBeforeOne: Exclude<RepeatMode, "one"> = repeatMode === "one"
+      ? (current === "one" ? get().repeatModeBeforeOne : current)
+      : repeatMode;
+    set({ repeatMode, repeatModeBeforeOne });
   },
 
   toggleShuffle: () => {
@@ -929,6 +961,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       queue: [],
       // The player's loop lasts until the player closes, as on Android.
       repeatMode: "none",
+  repeatModeBeforeOne: "none",
       currentIndex: -1,
       playlistContext: null,
       isShuffle: false,

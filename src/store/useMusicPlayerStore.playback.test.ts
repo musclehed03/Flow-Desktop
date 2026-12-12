@@ -550,3 +550,52 @@ describe("a song the user paused", () => {
     expect(useMusicPlayerStore.getState().isPlaying).toBe(true);
   });
 });
+
+describe("repeat-one break on manual track changes", () => {
+  it("falls back to repeat-all when repeat-one was entered from repeat-all and the user skips next", async () => {
+    await useMusicPlayerStore.getState().playQueue([song("a"), song("b")], 0);
+    useMusicPlayerStore.getState().cycleRepeat(); // none -> all
+    useMusicPlayerStore.getState().cycleRepeat(); // all -> one
+    expect(useMusicPlayerStore.getState().repeatMode).toBe("one");
+
+    useMusicPlayerStore.getState().next();
+    expect(useMusicPlayerStore.getState().repeatMode).toBe("all");
+  });
+
+  it("falls back to off when repeat-one was on from off and the user presses previous or picks another track", async () => {
+    await useMusicPlayerStore.getState().playQueue([song("a"), song("b")], 1);
+    useMusicPlayerStore.setState({ repeatMode: "one", repeatModeBeforeOne: "none", progress: 0 });
+
+    useMusicPlayerStore.getState().previous();
+    expect(useMusicPlayerStore.getState().repeatMode).toBe("none");
+
+    useMusicPlayerStore.setState({ repeatMode: "one", repeatModeBeforeOne: "none" });
+    await useMusicPlayerStore.getState().playTrack(song("c"));
+    expect(useMusicPlayerStore.getState().repeatMode).toBe("none");
+  });
+
+  it("keeps repeat-one on natural track end and when previous only restarts the current track", async () => {
+    await useMusicPlayerStore.getState().playQueue([song("a"), song("b")], 0);
+    useMusicPlayerStore.setState({ repeatMode: "one", repeatModeBeforeOne: "none", progress: 10 });
+
+    useMusicPlayerStore.getState().previous();
+    expect(useMusicPlayerStore.getState().repeatMode).toBe("one");
+
+    useMusicPlayerStore.getState().handleEnded();
+    expect(useMusicPlayerStore.getState().repeatMode).toBe("one");
+    expect(engine.replay).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps repeat-all and shuffle across manual track changes", async () => {
+    await useMusicPlayerStore.getState().playQueue([song("a"), song("b"), song("c")], 0);
+    useMusicPlayerStore.setState({ repeatMode: "all", repeatModeBeforeOne: "all", isShuffle: true, progress: 0 });
+
+    useMusicPlayerStore.getState().next();
+    expect(useMusicPlayerStore.getState().repeatMode).toBe("all");
+    expect(useMusicPlayerStore.getState().isShuffle).toBe(true);
+
+    useMusicPlayerStore.getState().previous();
+    expect(useMusicPlayerStore.getState().repeatMode).toBe("all");
+    expect(useMusicPlayerStore.getState().isShuffle).toBe(true);
+  });
+});

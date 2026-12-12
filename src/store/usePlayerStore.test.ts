@@ -787,3 +787,49 @@ describe("playback position", () => {
     unsubscribe();
   });
 });
+
+describe("repeat-one break on manual track changes", () => {
+  it("falls back to repeat-all when cycling into repeat-one and manually skipping next or previous", () => {
+    usePlayerStore.getState().setQueue([video("a"), video("b")], 0);
+    usePlayerStore.getState().cycleRepeatMode(); // none -> all
+    usePlayerStore.getState().cycleRepeatMode(); // all -> one
+    expect(usePlayerStore.getState().repeatMode).toBe("one");
+
+    usePlayerStore.getState().playNext();
+    expect(usePlayerStore.getState().repeatMode).toBe("all");
+    expect(usePlayerStore.getState().currentVideo?.id).toBe("b");
+
+    usePlayerStore.getState().setRepeatMode("one");
+    usePlayerStore.getState().setCurrentTime(0);
+    usePlayerStore.getState().playPrevious();
+    expect(usePlayerStore.getState().repeatMode).toBe("all");
+    expect(usePlayerStore.getState().currentVideo?.id).toBe("a");
+  });
+
+  it("falls back to off when repeat-one was enabled from off and another video is selected", () => {
+    usePlayerStore.getState().setQueue([video("a"), video("b")], 0);
+    usePlayerStore.getState().setRepeatMode("one");
+    expect(usePlayerStore.getState().repeatMode).toBe("one");
+
+    usePlayerStore.getState().playQueueItem(1);
+    expect(usePlayerStore.getState().repeatMode).toBe("none");
+
+    usePlayerStore.getState().setRepeatMode("one");
+    usePlayerStore.getState().setCurrentVideo(video("c"));
+    expect(usePlayerStore.getState().repeatMode).toBe("none");
+  });
+
+  it("keeps repeat-one when previous only seeks to the start, and keeps repeat-all and shuffle on manual skip", () => {
+    usePlayerStore.getState().setQueue([video("a"), video("b"), video("c")], 0);
+    usePlayerStore.getState().setRepeatMode("one");
+    usePlayerStore.getState().setCurrentTime(10);
+    usePlayerStore.getState().playPrevious();
+    expect(usePlayerStore.getState().repeatMode).toBe("one");
+
+    usePlayerStore.getState().setRepeatMode("all");
+    usePlayerStore.getState().toggleShuffle();
+    usePlayerStore.getState().playNext();
+    expect(usePlayerStore.getState().repeatMode).toBe("all");
+    expect(usePlayerStore.getState().isShuffle).toBe(true);
+  });
+});
