@@ -1,3 +1,7 @@
+[![Title card](title-card.png)](https://github.com/musclehed03)
+
+[github.com/musclehed03](https://github.com/musclehed03) · [dollhousedeviants.com](https://dollhousedeviants.com)
+
 <p align="center">
   <img src="docs/assets/dollhouse-deviants-logo.jpg" alt="Dollhouse Deviants" width="420">
 </p>
