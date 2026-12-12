@@ -54,6 +54,7 @@ import { useCodecHealthStore } from "../../store/useCodecHealthStore";
 import { sponsorBlockCategoryLabel } from "../../lib/sponsorBlockCategories";
 import { usePersistedPlayerVolume } from "../../lib/usePersistedPlayerVolume";
 import { recordPlayerEvent } from "../../lib/playerDiagnostics";
+import { isUnaskedStart } from "../../lib/player/unaskedStart";
 import { shouldPublishPlaybackTime } from "../../lib/playerProgress";
 import { SponsorBlockTracker } from "../../lib/sponsorBlockPolicy";
 import { useManualSponsorSegment } from "../../lib/useManualSponsorSegment";
@@ -145,6 +146,7 @@ import {
   hasMediaPlaybackProgressed,
   BUFFERING_SPINNER_DELAY_MS,
   hasSourceSwitchTimedOut,
+  isTimeBuffered,
   shouldEnterMediaBuffering,
 } from "../../lib/mediaBuffering";
 import { resumeHasLanded } from "../../lib/resumePolicy";
@@ -588,7 +590,8 @@ export const Player: React.FC<PlayerProps> = ({
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const bufferingTimerRef = useRef<number | null>(null);
-  const frameHold = useFrameHold(videoRef);
+  const holdsSeekFrames = useAppSettingsStore((state) => state.values[SETTINGS.SEEK_FRAME_HOLD_ENABLED] !== "false");
+  const frameHold = useFrameHold(videoRef, IS_LINUX_RUNTIME, holdsSeekFrames);
 
   // Every exit from buffering has to drop both the flag and the clock reading
   // it started from; leaving one behind is what strands the spinner.
@@ -1423,9 +1426,20 @@ export const Player: React.FC<PlayerProps> = ({
       nextTime = dur > 0 ? Math.min(Math.max(time, 0), dur) : Math.max(time, 0);
       nextTime = sponsorSkipTarget(nextTime) ?? nextTime;
     }
-    frameHold.around({ kind: "seek", target: nextTime }, () => {
-      video.currentTime = nextTime;
-    });
+    const buffered = isTimeBuffered(video.buffered, nextTime);
+    const dragging = isScrubbing;
+    frameHold.around(
+      { kind: "seek", target: nextTime },
+      () => {
+        video.currentTime = nextTime;
+      },
+      (end, gapMs) => {
+        // How long a Linux seek showed no new frame, and what kind of seek it was (#949).
+        if (gapMs !== null) {
+          logPlayerEventRef.current("seek-gap", { to: nextTime, end, gapMs, buffered, drag: dragging, height: video.videoHeight });
+        }
+      },
+    );
     if (audio) {
       audioHoldRef.current = false;
       lastAudioResyncAtRef.current = performance.now();
@@ -1435,7 +1449,13 @@ export const Player: React.FC<PlayerProps> = ({
       }
     }
     setCurrentTime(nextTime);
-  }, [duration, frameHold, isLive, setCurrentTime, sponsorSkipTarget]);
+  }, [duration, frameHold, isLive, isScrubbing, setCurrentTime, sponsorSkipTarget]);
+
+  // A drag on the seek bar seeks on every move; its seeks share one held frame (#949).
+  useEffect(() => {
+    if (isScrubbing) frameHold.beginDrag();
+    else frameHold.endDrag();
+  }, [isScrubbing, frameHold]);
 
   // Letting go of the seek bar inside such a segment skips it too.
   const wasScrubbingRef = useRef(false);
@@ -1491,6 +1511,20 @@ export const Player: React.FC<PlayerProps> = ({
       audio?.pause();
     }
   }, [error, isDashPlayback, setIsPlaying, src, usesExternalAudio]);
+
+  // Something other than Flow started the video or its audio while paused, such as WebKit on wake.
+  const pauseUnaskedStart = (element: "video" | "audio"): boolean => {
+    const unasked = isUnaskedStart({
+      wanted: desiredPlayingRef.current,
+      storePlaying: usePlayerStore.getState().isPlaying,
+      switchingSource: sourceSwitchingRef.current || qualitySwitchSnapshotRef.current !== null,
+    });
+    if (!unasked) return false;
+    logPlayerEvent("media-started-by-itself", { element, window: document.visibilityState });
+    videoRef.current?.pause();
+    audioRef.current?.pause();
+    return true;
+  };
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -2958,6 +2992,7 @@ export const Player: React.FC<PlayerProps> = ({
           if (activeVideoId) usePlayerStore.getState().markPlaybackStarted(activeVideoId);
         }}
         onPlay={() => {
+          if (pauseUnaskedStart("video")) return;
           desiredPlayingRef.current = true;
           setHasStartedPlayback(true);
           setIsPlaying(true);
@@ -3037,6 +3072,7 @@ export const Player: React.FC<PlayerProps> = ({
           src={selectedAudioTrack.localUrl}
           preload="auto"
           onLoadedMetadata={handleAudioLoadedMetadata}
+          onPlay={() => pauseUnaskedStart("audio")}
           onError={handleAudioError}
           className="hidden"
         />
