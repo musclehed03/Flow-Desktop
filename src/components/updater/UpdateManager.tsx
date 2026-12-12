@@ -1,10 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useUpdaterStore } from "../../store/useUpdaterStore";
 import { UpdateDialog } from "./UpdateDialog";
-import { checkForkRelease } from "../../lib/forkUpdateCheck";
-import { openExternal } from "../../lib/openExternal";
-import { getString } from "../../lib/i18n/index";
-import { useUiStore } from "../../store/useUiStore";
 
 /**
  * Delay the startup check so it never competes with first paint or the initial
@@ -17,9 +13,9 @@ const STARTUP_CHECK_DELAY_MS = 4000;
 export const LONG_SESSION_CHECK_MS = 12 * 60 * 60 * 1000;
 
 /**
- * Runs a silent update check shortly after launch and again every 12 hours (when
- * `enabled` and the user hasn't disabled auto-checks) and hosts the global update
- * dialog. Mount once at the app root.
+ * Runs a silent Tauri updater check shortly after launch and again every 12
+ * hours (when `enabled` and the user hasn't disabled auto-checks) and hosts
+ * the global update dialog. Mount once at the app root.
  */
 export function UpdateManager({ enabled }: { enabled: boolean }) {
   const startedRef = useRef(false);
@@ -33,19 +29,19 @@ export function UpdateManager({ enabled }: { enabled: boolean }) {
       const store = useUpdaterStore.getState();
       await store.loadPreferences();
       const latest = useUpdaterStore.getState();
-      // An open dialog or an update waiting for its restart is not interrupted.
-      if (cancelled || !latest.autoCheck || latest.phase !== "idle") return;
-      // The fork checks its own releases, not upstream's: a fork release gets a
-      // toast pointing at the fork's release page.
-      try {
-        const release = await checkForkRelease();
-        if (!cancelled && release) useUiStore.getState().showToast({
-          title: getString("fork_update_available"),
-          message: getString("fork_update_version", release.version),
-          actions: [{ label: getString("fork_update_view"), onSelect: () => void openExternal(release.url) }],
-          durationMs: 12000,
-        });
-      } catch (error) { console.warn("Fork update check failed", error); }
+      // An open dialog, an active check/download, or an installed update waiting
+      // for restart is never interrupted.
+      if (
+        cancelled
+        || !latest.autoCheck
+        || latest.dialogOpen
+        || latest.phase === "checking"
+        || latest.phase === "downloading"
+        || latest.phase === "installed"
+      ) {
+        return;
+      }
+      await latest.checkForUpdates({ silent: true });
     };
     const startup = window.setTimeout(() => void check(), STARTUP_CHECK_DELAY_MS);
     const recheck = window.setInterval(() => void check(), LONG_SESSION_CHECK_MS);

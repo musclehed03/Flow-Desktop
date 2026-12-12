@@ -27,6 +27,8 @@ export type UpdaterPhase =
 interface UpdaterPreferences {
   autoCheck: boolean;
   skippedVersion: string | null;
+  updateNotifications: boolean;
+  dismissedBannerVersion: string | null;
 }
 
 /**
@@ -54,6 +56,8 @@ interface UpdaterState {
 
   autoCheck: boolean;
   skippedVersion: string | null;
+  updateNotifications: boolean;
+  dismissedBannerVersion: string | null;
   prefsLoaded: boolean;
   /** `null` until the backend has said whether this install updates itself. */
   support: UpdateSupport | null;
@@ -61,16 +65,28 @@ interface UpdaterState {
   loadPreferences: () => Promise<void>;
   loadSupport: () => Promise<UpdateSupport>;
   setAutoCheck: (enabled: boolean) => Promise<void>;
+  setUpdateNotifications: (enabled: boolean) => Promise<void>;
   checkForUpdates: (
     options?: { silent?: boolean },
   ) => Promise<"available" | "uptodate" | "error" | "unsupported">;
+  openDialog: () => void;
   installUpdate: () => Promise<void>;
   skipCurrentVersion: () => Promise<void>;
+  dismissBanner: () => Promise<void>;
   dismiss: () => void;
 }
 
 async function persistPreferences(prefs: UpdaterPreferences) {
   await setSetting(UPDATER_PREFS_KEY, JSON.stringify(prefs));
+}
+
+function currentPreferences(state: UpdaterState): UpdaterPreferences {
+  return {
+    autoCheck: state.autoCheck,
+    skippedVersion: state.skippedVersion,
+    updateNotifications: state.updateNotifications,
+    dismissedBannerVersion: state.dismissedBannerVersion,
+  };
 }
 
 export const useUpdaterStore = create<UpdaterState>((set, get) => ({
@@ -87,6 +103,8 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
 
   autoCheck: true,
   skippedVersion: null,
+  updateNotifications: true,
+  dismissedBannerVersion: null,
   prefsLoaded: false,
   support: null,
 
@@ -98,11 +116,20 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
       set({
         autoCheck: prefs.autoCheck !== false,
         skippedVersion: prefs.skippedVersion ?? null,
+        updateNotifications: prefs.updateNotifications !== false,
+        dismissedBannerVersion:
+          typeof prefs.dismissedBannerVersion === "string" ? prefs.dismissedBannerVersion : null,
         prefsLoaded: true,
       });
     } catch (error) {
       console.error("Failed to load updater preferences", error);
-      set({ autoCheck: true, skippedVersion: null, prefsLoaded: true });
+      set({
+        autoCheck: true,
+        skippedVersion: null,
+        updateNotifications: true,
+        dismissedBannerVersion: null,
+        prefsLoaded: true,
+      });
     }
   },
 
@@ -115,32 +142,44 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   setAutoCheck: async (enabled) => {
     set({ autoCheck: enabled });
     try {
-      await persistPreferences({ autoCheck: enabled, skippedVersion: get().skippedVersion });
+      await persistPreferences({ ...currentPreferences(get()), autoCheck: enabled });
     } catch (error) {
       console.error("Failed to persist auto-check preference", error);
     }
   },
 
+  setUpdateNotifications: async (enabled) => {
+    set({ updateNotifications: enabled });
+    try {
+      await persistPreferences({ ...currentPreferences(get()), updateNotifications: enabled });
+    } catch (error) {
+      console.error("Failed to persist update notification preference", error);
+    }
+  },
+
   checkForUpdates: async (options) => {
     const silent = options?.silent ?? false;
-    const phase = get().phase;
-    if (phase === "checking" || phase === "downloading") return "error";
+    const prevPhase = get().phase;
+    if (prevPhase === "checking" || prevPhase === "downloading" || prevPhase === "installed") {
+      return "error";
+    }
     if (!(await get().loadSupport()).supported) return "unsupported";
 
     set({ phase: "checking", errorMessage: null });
     try {
       const update = await checkForAppUpdate();
       if (!update) {
-        set({ phase: "idle" });
+        pendingUpdate = null;
+        set({ phase: "idle", latestVersion: null, dialogOpen: false });
         return "uptodate";
       }
 
       pendingUpdate = update;
 
-      // A silent startup check honours a version the user chose to skip; an
-      // explicit manual check always surfaces the dialog.
+      // A silent startup/periodic check honours a version the user chose to skip;
+      // an explicit manual check always surfaces the dialog.
       if (silent && get().skippedVersion === update.version) {
-        set({ phase: "idle" });
+        set({ phase: "idle", latestVersion: null });
         return "available";
       }
 
@@ -148,7 +187,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
       set({
         phase: manual ? "manual" : "available",
         manualPackage: manual,
-        dialogOpen: true,
+        dialogOpen: !silent,
         latestVersion: update.version,
         currentVersion: update.currentVersion,
         releaseNotes: update.body ?? null,
@@ -160,11 +199,21 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
       return "available";
     } catch (error) {
       console.error("Update check failed", error);
-      pendingUpdate = null;
-      // Leave the dialog closed; the manual caller surfaces its own toast.
-      set({ phase: "idle" });
+      if (silent && pendingUpdate && (prevPhase === "available" || prevPhase === "manual")) {
+        set({ phase: prevPhase });
+      } else {
+        pendingUpdate = null;
+        // Leave the dialog closed; the manual caller surfaces its own toast.
+        set({ phase: "idle" });
+      }
       return "error";
     }
+  },
+
+  openDialog: () => {
+    const { latestVersion, phase } = get();
+    if (!latestVersion || phase === "idle" || phase === "checking") return;
+    set({ dialogOpen: true });
   },
 
   installUpdate: async () => {
@@ -189,15 +238,35 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
     pendingUpdate = null;
     set({ dialogOpen: false, phase: "idle", skippedVersion: version });
     try {
-      await persistPreferences({ autoCheck: get().autoCheck, skippedVersion: version });
+      await persistPreferences({ ...currentPreferences(get()), skippedVersion: version });
     } catch (error) {
       console.error("Failed to persist skipped version", error);
     }
   },
 
+  dismissBanner: async () => {
+    const version = get().latestVersion;
+    if (!version) return;
+    set({ dismissedBannerVersion: version });
+    try {
+      await persistPreferences({ ...currentPreferences(get()), dismissedBannerVersion: version });
+    } catch (error) {
+      console.error("Failed to persist dismissed banner version", error);
+    }
+  },
+
   dismiss: () => {
     // Never tear the dialog down mid-install.
-    if (get().phase === "downloading") return;
+    const { phase, manualPackage } = get();
+    if (phase === "downloading") return;
+    if (phase === "available" || phase === "manual" || phase === "installed") {
+      set({ dialogOpen: false });
+      return;
+    }
+    if (phase === "error" && pendingUpdate) {
+      set({ dialogOpen: false, phase: manualPackage ? "manual" : "available", errorMessage: null });
+      return;
+    }
     set({ dialogOpen: false, phase: "idle" });
   },
 }));

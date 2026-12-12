@@ -82,6 +82,8 @@ export function AboutTab() {
   const [openDialog, setOpenDialog] = useState<'changelog' | 'notices' | null>(null);
   const autoCheck = useUpdaterStore((s) => s.autoCheck);
   const setAutoCheck = useUpdaterStore((s) => s.setAutoCheck);
+  const updateNotifications = useUpdaterStore((s) => s.updateNotifications);
+  const setUpdateNotifications = useUpdaterStore((s) => s.setUpdateNotifications);
   const checkForUpdates = useUpdaterStore((s) => s.checkForUpdates);
   const updateSupport = useUpdaterStore((s) => s.support);
   const showToast = useUiStore((s) => s.showToast);
@@ -186,7 +188,22 @@ export function AboutTab() {
                 <div className="text-sm font-medium text-chrome-neutral-200">{getString('settings_auto_update')}</div>
                 <div className="text-xs text-chrome-neutral-400 mt-0.5">{getString('settings_auto_update_desc')}</div>
               </div>
-              <ToggleSwitch checked={autoCheck} onChange={(value) => void setAutoCheck(value)} />
+              <ToggleSwitch
+                label={getString('settings_auto_update')}
+                checked={autoCheck}
+                onChange={(value) => void setAutoCheck(value)}
+              />
+            </div>
+            <div className="flex items-center justify-between px-5 py-4">
+              <div className="flex-1 min-w-0 me-4">
+                <div className="text-sm font-medium text-chrome-neutral-200">{getString('settings_update_notifications')}</div>
+                <div className="text-xs text-chrome-neutral-400 mt-0.5">{getString('settings_update_notifications_desc')}</div>
+              </div>
+              <ToggleSwitch
+                label={getString('settings_update_notifications')}
+                checked={updateNotifications}
+                onChange={(value) => void setUpdateNotifications(value)}
+              />
             </div>
           </>
         )}

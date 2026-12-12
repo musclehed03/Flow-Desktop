@@ -19,9 +19,12 @@ vi.mock("../lib/updateNotes", () => ({
   updateNotesFor: vi.fn(async () => null),
 }));
 
+const getSetting = vi.fn(async (): Promise<string | null> => null);
+const setSetting = vi.fn(async (_key: string, _value: string) => undefined);
+
 vi.mock("../lib/api/db", () => ({
-  getSetting: vi.fn(async () => null),
-  setSetting: vi.fn(async () => undefined),
+  getSetting: () => getSetting(),
+  setSetting: (key: string, value: string) => setSetting(key, value),
 }));
 
 const { useUpdaterStore } = await import("./useUpdaterStore");
@@ -95,5 +98,83 @@ describe("useUpdaterStore with an RPM that rpm refuses (#942)", () => {
     await useUpdaterStore.getState().checkForUpdates();
     await useUpdaterStore.getState().installUpdate();
     expect(useUpdaterStore.getState().phase).toBe("error");
+  });
+});
+
+describe("useUpdaterStore ticker and notification preferences", () => {
+  const update = { version: "0.2.0", currentVersion: "0.1.0", rawJson: {} };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getSetting.mockResolvedValue(null);
+    useUpdaterStore.setState({
+      phase: "idle",
+      dialogOpen: false,
+      latestVersion: null,
+      support: null,
+      manualPackage: null,
+      autoCheck: true,
+      updateNotifications: true,
+      dismissedBannerVersion: null,
+      skippedVersion: null,
+      prefsLoaded: false,
+    });
+    getUpdateSupport.mockResolvedValue({ supported: true, reason: null });
+    manualUpdatePackage.mockResolvedValue(null);
+    checkForAppUpdate.mockResolvedValue(update);
+  });
+
+  it("keeps dialog closed on silent check and opens it on openDialog()", async () => {
+    await expect(useUpdaterStore.getState().checkForUpdates({ silent: true })).resolves.toBe("available");
+    expect(useUpdaterStore.getState().phase).toBe("available");
+    expect(useUpdaterStore.getState().latestVersion).toBe("0.2.0");
+    expect(useUpdaterStore.getState().dialogOpen).toBe(false);
+
+    useUpdaterStore.getState().openDialog();
+    expect(useUpdaterStore.getState().dialogOpen).toBe(true);
+
+    useUpdaterStore.getState().dismiss();
+    expect(useUpdaterStore.getState().dialogOpen).toBe(false);
+    expect(useUpdaterStore.getState().phase).toBe("available");
+  });
+
+  it("persists dismissedBannerVersion and updateNotifications toggle", async () => {
+    useUpdaterStore.setState({ phase: "available", latestVersion: "0.2.0" });
+    await useUpdaterStore.getState().dismissBanner();
+    expect(useUpdaterStore.getState().dismissedBannerVersion).toBe("0.2.0");
+    expect(setSetting).toHaveBeenLastCalledWith(
+      "updater_preferences",
+      JSON.stringify({
+        autoCheck: true,
+        skippedVersion: null,
+        updateNotifications: true,
+        dismissedBannerVersion: "0.2.0",
+      }),
+    );
+
+    await useUpdaterStore.getState().setUpdateNotifications(false);
+    expect(useUpdaterStore.getState().updateNotifications).toBe(false);
+    expect(setSetting).toHaveBeenLastCalledWith(
+      "updater_preferences",
+      JSON.stringify({
+        autoCheck: true,
+        skippedVersion: null,
+        updateNotifications: false,
+        dismissedBannerVersion: "0.2.0",
+      }),
+    );
+
+    getSetting.mockResolvedValueOnce(
+      JSON.stringify({
+        autoCheck: true,
+        skippedVersion: null,
+        updateNotifications: false,
+        dismissedBannerVersion: "0.2.0",
+      }),
+    );
+    useUpdaterStore.setState({ prefsLoaded: false, updateNotifications: true, dismissedBannerVersion: null });
+    await useUpdaterStore.getState().loadPreferences();
+    expect(useUpdaterStore.getState().updateNotifications).toBe(false);
+    expect(useUpdaterStore.getState().dismissedBannerVersion).toBe("0.2.0");
   });
 });
