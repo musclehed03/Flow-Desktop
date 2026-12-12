@@ -51,7 +51,15 @@ describe("enqueueScrobble", () => {
   });
 
   it("keeps the newest two thousand, as the backend queue does", () => {
-    for (let n = 0; n < MAX_QUEUED_SCROBBLES + 5; n++) {
+    // Seed a full store directly: enqueueing 2,005 one at a time re-reads and
+    // re-writes the whole queue per call (O(n^2)), which timed this test out
+    // under full-suite load. The trim behavior under test is the same.
+    const seeded = Array.from({ length: MAX_QUEUED_SCROBBLES }, (_, n) => {
+      const entry = scrobble({ title: `Song ${n}`, timestampSec: n });
+      return { ...entry, id: scrobbleId(entry), attempts: 0, nextTryAtMs: NOW };
+    });
+    localStorage.setItem("lastfm_scrobble_queue_v1", JSON.stringify(seeded));
+    for (let n = MAX_QUEUED_SCROBBLES; n < MAX_QUEUED_SCROBBLES + 5; n++) {
       enqueueScrobble(scrobble({ title: `Song ${n}`, timestampSec: n }), NOW);
     }
     const stored = loadQueue();
