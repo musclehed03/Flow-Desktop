@@ -144,6 +144,7 @@ export class MusicAudioEngine {
   private nativeStateListeners = new Set<(state: NativeAudioState) => void>();
   private eqSpec: EqGraphSpec = EQ_GRAPH_OFF;
   private eqEngaged = false;
+  private visualizerEnabled = false;
   private speed = 1;
   private crossfadeEnabled = false;
   private crossfadeCurve: CrossfadeCurve = "EQUAL_POWER";
@@ -705,6 +706,11 @@ export class MusicAudioEngine {
     this.silentSince = 0;
   }
 
+  setVisualizerEnabled(enabled: boolean): void {
+    this.visualizerEnabled = enabled;
+    this.engageWhilePlaying();
+  }
+
   /**
    * Whether the track now playing runs Direct: the mode is on AND the track's
    * format is one Flow can leave alone — Opus at its native 48 kHz, so the
@@ -1257,7 +1263,7 @@ export class MusicAudioEngine {
     // stages, no analyser — unless the native engine is taking the samples,
     // in which case a tap-only graph carries them to the engine.
     if (this.isDirect()) return this.shouldUseNative();
-    return this.eqEngaged || this.crossfadeEnabled || this.processing.enabled;
+    return this.eqEngaged || this.crossfadeEnabled || this.processing.enabled || this.visualizerEnabled;
   }
 
   /**

@@ -12,6 +12,7 @@ import { graphChangesSound, graphSpec } from "./eq/graphPlan";
 import { changesSound } from "./eq/stateOps";
 import { musicAudioEngine } from "./musicAudioEngine";
 import { bindMutePause } from "./musicMutePause";
+import { parseVisualizerConfig } from "./visualizer";
 
 let bound = false;
 
@@ -71,15 +72,20 @@ export function bindMusicAudioSettings(): void {
     musicAudioEngine.setCrossfadeEnabled(crossfadeSettings().seconds > 0);
     musicAudioEngine.setCrossfadeCurve(getSettingValue(SETTINGS.MUSIC_CROSSFADE_CURVE) as CrossfadeCurve);
   };
+  const applyVisualizer = () => {
+    musicAudioEngine.setVisualizerEnabled(parseVisualizerConfig(getSettingValue(SETTINGS.VISUALIZER_CONFIG)).enabled);
+  };
 
   applyNormalization();
   applySpeed();
   applyCrossfade();
+  applyVisualizer();
   useAppSettingsStore.subscribe((state, previous) => {
     if (state.values === previous.values) return;
     applyNormalization();
     applySpeed();
     applyCrossfade();
+    applyVisualizer();
   });
   useCrossfadePauseStore.subscribe(applyCrossfade);
 

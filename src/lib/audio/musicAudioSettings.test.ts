@@ -17,6 +17,7 @@ vi.mock("../api/db", () => ({ getSetting: vi.fn(), setSetting: vi.fn() }));
 
 import { useAppSettingsStore } from "../../store/useAppSettingsStore";
 import { SETTINGS } from "../settings/schema";
+import { musicAudioEngine } from "./musicAudioEngine";
 import { bindMusicAudioSettings } from "./musicAudioSettings";
 
 describe("bindMusicAudioSettings", () => {
@@ -34,5 +35,21 @@ describe("bindMusicAudioSettings", () => {
     }));
     expect(player.normalizationEnabled).toBe(true);
     expect(player.setNormalizationEnabled).toHaveBeenCalledTimes(2);
+  });
+
+  it("wires visualizer enabled state into musicAudioEngine when VISUALIZER_CONFIG changes", () => {
+    const spy = vi.spyOn(musicAudioEngine, "setVisualizerEnabled");
+    bindMusicAudioSettings();
+
+    useAppSettingsStore.setState((s) => ({
+      values: { ...s.values, [SETTINGS.VISUALIZER_CONFIG]: JSON.stringify({ enabled: true }) },
+    }));
+    expect(spy).toHaveBeenLastCalledWith(true);
+
+    useAppSettingsStore.setState((s) => ({
+      values: { ...s.values, [SETTINGS.VISUALIZER_CONFIG]: JSON.stringify({ enabled: false }) },
+    }));
+    expect(spy).toHaveBeenLastCalledWith(false);
+    spy.mockRestore();
   });
 });

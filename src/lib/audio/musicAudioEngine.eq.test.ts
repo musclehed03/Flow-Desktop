@@ -309,3 +309,37 @@ describe("crossfade without WebAudio", () => {
     expect(pair[0].getAttribute("src")).toBeNull();
   });
 });
+
+describe("visualizer analyser", () => {
+  it("engages the WebAudio graph and exposes an analyser when the visualizer is enabled even with EQ, crossfade, and processing off", async () => {
+    vi.resetModules();
+    const { MusicAudioEngine } = await import("./musicAudioEngine");
+    const engine = new MusicAudioEngine();
+    const pair = elements();
+    engine.attach(pair);
+    Object.defineProperty(pair[0], "paused", { value: false, configurable: true });
+
+    expect(engine.getAnalyser()).toBeNull();
+
+    engine.setVisualizerEnabled(true);
+    expect(engine.getAnalyser()).not.toBeNull();
+
+    await engine.dispose();
+  });
+
+  it("also builds the analyser on play when the visualizer was enabled before playback started", async () => {
+    vi.resetModules();
+    const { MusicAudioEngine } = await import("./musicAudioEngine");
+    const engine = new MusicAudioEngine();
+    const pair = elements();
+    engine.attach(pair);
+
+    engine.setVisualizerEnabled(true);
+    expect(engine.getAnalyser()).toBeNull();
+
+    await engine.play();
+    expect(engine.getAnalyser()).not.toBeNull();
+
+    await engine.dispose();
+  });
+});
