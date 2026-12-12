@@ -1,4 +1,4 @@
-//! Daily Mixes — Spotify-style auto-playlists built locally by clustering the user's
+//! Daily Mixes — personalized auto-playlists built locally by clustering the user's
 //! favorite artists on the **co-occurrence graph** (artists they actually listen to
 //! together), then handing each cluster's representative tracks to the frontend to fill
 //! out via YouTube Music's related endpoint. No genre taxonomy, no backend, no models —

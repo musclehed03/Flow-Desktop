@@ -4,7 +4,7 @@ import type { Command } from "../lib/api/live";
 
 /**
  * While this device controls another one (spec/live.md, Playing on another device), every
- * playback action taken here goes there, as in Spotify Connect. The players check `remoteControl`
+ * playback action taken here goes there, like a remote handoff control. The players check `remoteControl`
  * first; "Play on" keeps it current and says how to send.
  */
 interface RemoteControlState {

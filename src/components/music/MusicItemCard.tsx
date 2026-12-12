@@ -545,7 +545,7 @@ function CircleCard({
   );
 }
 
-/** Variant C — dense list row for tracks (Spotify "Top Tracks" style). */
+/** Variant C — dense list row for tracks (compact "Top Tracks" style). */
 function ListRow({
   item,
   onPlay,
