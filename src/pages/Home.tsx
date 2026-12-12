@@ -44,6 +44,7 @@ import { HomeMixCard } from "../components/home/HomeMixCard";
 import { usePageRefresh } from "../lib/pageRefresh";
 import { useBackOnline } from "../lib/useBackOnline";
 import { HomeOfflineDownloads } from "../components/home/HomeOfflineDownloads";
+import { SkyOfSoundDiscoverShelf } from "../components/home/SkyOfSoundCard";
 import { screenErrorCopy, type LoadErrorCopy } from "../lib/loadErrorCopy";
 
 interface HomeProps {
@@ -176,6 +177,9 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
   const homeShortsEnabled = useAppSettingsStore(
     (state) => state.values[SETTINGS.HOME_SHORTS_SHELF_ENABLED] !== "false",
   );
+  const skyOfSoundEnabled = useAppSettingsStore(
+    (state) => state.values[SETTINGS.HOME_SKY_OF_SOUND_ENABLED] !== "false",
+  );
   const shortsShelvesEnabled = useAppSettingsStore((state) => state.values[SETTINGS.SHORTS_SHELF_ENABLED] !== "false");
   const shortsEnabled = useShortsEnabled();
   const homeShorts = useHomeShortsShelf(
@@ -188,7 +192,7 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
   );
   const homeShelves = useMemo(
     () =>
-      shelfVideos.length === 0 && homeShorts.length === 0 ? null : (
+      shelfVideos.length === 0 && homeShorts.length === 0 && !skyOfSoundEnabled ? null : (
       <>
         {shelfVideos.length > 0 && (
           <VideoShelf
@@ -202,9 +206,10 @@ export const Home: React.FC<HomeProps> = ({ onPlay, onAddToQueue }) => {
           />
         )}
         <ShortsShelf title={getString("search_section_shorts")} shorts={homeShorts} onPlay={onPlay} />
+        <SkyOfSoundDiscoverShelf />
       </>
     ),
-    [shelfVideos, homeShorts, onPlay, onAddToQueue, continueWatching.hide, navigate],
+    [shelfVideos, homeShorts, skyOfSoundEnabled, onPlay, onAddToQueue, continueWatching.hide, navigate],
   );
 
   const pageRef = useRef<HTMLDivElement>(null);
