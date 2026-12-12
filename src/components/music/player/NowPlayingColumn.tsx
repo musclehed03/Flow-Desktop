@@ -13,6 +13,7 @@ import { toggleSongLikeWithToast } from "../../../lib/songLikeToast";
 import type { SongItem } from "../../../types/music";
 import { HapticButton } from "../HapticButton";
 import { AudioSourceBadge } from "../AudioSourceBadge";
+import { MusicStreamQualitySeal } from "../StreamQualitySeal";
 import { ArtistLinks } from "../ArtistLinks";
 import { MusicArtwork } from "../MusicArtwork";
 import { VisualizerArtwork } from "../../visualizer/Visualizers";
@@ -117,7 +118,10 @@ export function NowPlayingColumn({ track, compact, artworkHidden, onOpenEqualize
               onNavigate={closeOverlay}
               className="mt-2 line-clamp-1 max-w-full text-start text-base text-chrome-neutral-300 lg:text-lg"
             />
-            <AudioSourceBadge />
+            <div className="flex flex-wrap items-center gap-2.5">
+              <MusicStreamQualitySeal variant="legible" className="mt-2" />
+              <AudioSourceBadge />
+            </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <MusicSleepTimerButton className={META_BTN} activeClassName={`${META_BTN} text-[var(--color-primary)]`} />

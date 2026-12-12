@@ -13,6 +13,10 @@ import { getString } from "../../lib/i18n/index";
 import { VisualizerToggle } from "../visualizer/Visualizers";
 import { PlayerTransportControls, PlayerVolumeControl } from "./SharedPlayerControls";
 import { usePlayerButton } from "../../lib/playerButtons";
+import { StreamQualitySeal } from "../music/StreamQualitySeal";
+import { isLocalMediaId } from "../../lib/localMediaId";
+import { isLosslessMimeType } from "../../lib/audio/streamQualitySeal";
+import type { AudioTrack } from "../../types/video";
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -32,6 +36,7 @@ export interface MiniPlayerControlsProps {
   showNextPrevControls: boolean;
   isFullscreen: boolean;
   toggleFullscreen: () => void;
+  audioTrack?: AudioTrack | null;
 }
 
 export const MiniPlayerControls: React.FC<MiniPlayerControlsProps> = ({
@@ -46,7 +51,9 @@ export const MiniPlayerControls: React.FC<MiniPlayerControlsProps> = ({
   showNextPrevControls,
   isFullscreen,
   toggleFullscreen,
+  audioTrack = null,
 }) => {
+  const currentVideoId = usePlayerStore((s) => s.currentVideo?.id ?? null);
   const playNext = usePlayerStore((s) => s.playNext);
   const playPrevious = usePlayerStore((s) => s.playPrevious);
   const showDeviantControls = usePlayerButton("deviantControls");
@@ -231,6 +238,18 @@ export const MiniPlayerControls: React.FC<MiniPlayerControlsProps> = ({
             <ListVideo size={17} />
           </button>
           <VisualizerToggle surface="video" />
+          {audioTrack && (audioTrack.bitrate || audioTrack.mimeType) ? (
+            <StreamQualitySeal
+              trackId={currentVideoId}
+              signal={{
+                mimeType: audioTrack.mimeType ?? null,
+                bitrate: audioTrack.bitrate ?? null,
+                lossySource: !isLocalMediaId(currentVideoId) || !isLosslessMimeType(audioTrack.mimeType),
+              }}
+              variant="tiny"
+              className="mx-0.5"
+            />
+          ) : null}
           {showDeviantControls && (
           <button
             type="button"

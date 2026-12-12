@@ -6,6 +6,7 @@ import { PlayOnButton } from "../../playon/PlayOnButton";
 import { RemoteProgress } from "../../playon/RemoteProgress";
 import { HapticButton } from "../HapticButton";
 import { MusicScrubber } from "../MusicScrubber";
+import { MusicStreamQualitySeal } from "../StreamQualitySeal";
 import { VisualizerToggle } from "../../visualizer/Visualizers";
 import { DockTrackInfo } from "./DockTrackInfo";
 import type { DockModel } from "./dockModel";
@@ -85,6 +86,7 @@ export function ClassicDockBody({ model }: { model: DockModel }) {
 
       {/* RIGHT — secondary actions; the device controlled has its own. */}
       <div className="flex w-1/3 items-center justify-end gap-4">
+        {!away && <MusicStreamQualitySeal variant="tiny" />}
         {!away && (
           <HapticButton
             ref={(el) => {

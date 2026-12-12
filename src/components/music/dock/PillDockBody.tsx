@@ -2,6 +2,7 @@ import { formatTime } from "../../../lib/musicFormat";
 import type { MiniBarButton } from "../../../lib/music/miniPlayerLook";
 import { useMusicPlayerStore } from "../../../store/useMusicPlayerStore";
 import { useSplitTransport } from "../player/PlayerTransport";
+import { MusicStreamQualitySeal } from "../StreamQualitySeal";
 import { BarProgress } from "./BarProgress";
 import { DockTrackInfo } from "./DockTrackInfo";
 import type { DockModel } from "./dockModel";
@@ -32,6 +33,7 @@ export function PillDockBody({ model }: { model: DockModel }) {
       <div className="flex min-w-0 flex-1 items-center">
         <DockTrackInfo model={model} round />
       </div>
+      {!away && <MusicStreamQualitySeal variant="tiny" />}
       {showTime && <PillTime remaining={look.time === "remaining"} />}
       {/* Left to right in every language, like the timeline. */}
       <div dir="ltr" className="flex shrink-0 items-center gap-1">

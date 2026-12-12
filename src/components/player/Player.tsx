@@ -3251,6 +3251,7 @@ export const Player: React.FC<PlayerProps> = ({
           showNextPrevControls={miniPlayerShowNextPrevControls}
           isFullscreen={isFullscreen}
           toggleFullscreen={toggleFullscreen}
+          audioTrack={selectedAudioTrack ?? null}
         />
       ) : (
       <FlowPlayerControls

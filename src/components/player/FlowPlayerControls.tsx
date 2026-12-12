@@ -56,6 +56,9 @@ import { sponsorBlockCategoryLabel } from "../../lib/sponsorBlockCategories";
 import { isPointSegment, seekBarSegments } from "../../lib/sponsorBlockPolicy";
 import { getString } from "../../lib/i18n/index";
 import { PlayerVolumeControl } from "./SharedPlayerControls";
+import { StreamQualitySeal } from "../music/StreamQualitySeal";
+import { isLocalMediaId } from "../../lib/localMediaId";
+import { isLosslessMimeType } from "../../lib/audio/streamQualitySeal";
 import { isAtLiveEdge, liveEdgePosition, liveWindow, readLiveTiming, secondsBehindLive } from "../../lib/liveEdge";
 import { useWheelVolume } from "../../lib/useWheelVolume";
 import { useWheelSeek } from "../../lib/useWheelSeek";
@@ -989,6 +992,28 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
                 </button>
               )}
               {showAutoplay && <AutoplaySwitch />}
+              {(() => {
+                const activeAudio =
+                  audioTracks.find((t) => t.id === selectedAudioTrackId)
+                  || audioTracks.find((t) => t.isDefault)
+                  || audioTracks[0]
+                  || null;
+                if (!activeAudio || (!activeAudio.bitrate && !activeAudio.mimeType)) return null;
+                const videoId = currentVideo?.id ?? null;
+                const isLocal = isLocalMediaId(videoId);
+                return (
+                  <StreamQualitySeal
+                    trackId={videoId}
+                    signal={{
+                      mimeType: activeAudio.mimeType ?? null,
+                      bitrate: activeAudio.bitrate ?? null,
+                      lossySource: !isLocal || !isLosslessMimeType(activeAudio.mimeType),
+                    }}
+                    variant="compact"
+                    className="px-1"
+                  />
+                );
+              })()}
               {showQuality && (
               <button
                 type="button"

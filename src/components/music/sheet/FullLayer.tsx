@@ -16,6 +16,7 @@ import { PlayerErrorState } from "../../ui/PlayerErrorState";
 import { getString } from "../../../lib/i18n/index";
 import { HapticButton } from "../HapticButton";
 import { MusicPresentationControls } from "../MusicPresentationControls";
+import { MusicStreamQualitySeal } from "../StreamQualitySeal";
 import { RelatedSongsToggle } from "../../radio/RelatedSongsSidebar";
 import { VisualizerToggle } from "../../visualizer/Visualizers";
 import { MusicScrubber } from "../MusicScrubber";
@@ -349,7 +350,10 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
               <div className="w-full max-w-2xl">
                 <MusicScrubber size="lg" showTimes countdown expressive />
               </div>
-              <PlayerTransport size="md" withModes={false} />
+              <div className="flex items-center gap-3">
+                <PlayerTransport size="md" withModes={false} />
+                <MusicStreamQualitySeal variant="compact" />
+              </div>
             </div>
           </>
         ) : (
