@@ -367,6 +367,8 @@ interface MusicPlayerState {
   videoMode: boolean;
   officialVideoId: string | null;
   officialVideoResolution: OfficialVideoResolution | null;
+  /** Session toggle: auto-enter official video per track when available (queue untouched). */
+  officialVideoAuto: boolean;
 
   // --- stream resolution ---
   loadingStreamId: string | null;
@@ -522,6 +524,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   videoMode: false,
   officialVideoId: null,
   officialVideoResolution: null,
+  officialVideoAuto: false,
 
   loadingStreamId: null,
   streamError: null,
@@ -1478,19 +1481,24 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     set({ viewState: "dock" });
   },
 
-  setOfficialVideoResolution: (resolution) => set({ officialVideoResolution: resolution }),
+  setOfficialVideoResolution: (resolution) => {
+    set({ officialVideoResolution: resolution });
+    const state = get();
+    if (state.officialVideoAuto && !state.videoMode && resolution?.status === "available" && resolution.videoId) {
+      state.enterOfficialVideo(resolution.videoId);
+    }
+  },
 
   enterOfficialVideo: (videoId) => {
     const state = get();
     if (isAudioOnlyMode() || !state.currentTrack || !videoId) return;
-    const engineTime = musicAudioEngine.getCurrentTime();
-    const position = Number.isFinite(engineTime) && engineTime > 0 ? engineTime : state.progress;
     const wasPlaying = state.isPlaying;
     musicAudioEngine.pause();
     set({
       videoMode: true,
+      officialVideoAuto: true,
       officialVideoId: videoId,
-      progress: Math.max(0, position),
+      progress: 0,
       isPlaying: wasPlaying,
       isBuffering: wasPlaying,
     });
@@ -1527,6 +1535,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   toggleOfficialVideo: () => {
     const state = get();
     if (state.videoMode) {
+      set({ officialVideoAuto: false });
       state.exitOfficialVideo();
       return true;
     }

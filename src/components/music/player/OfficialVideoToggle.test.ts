@@ -135,6 +135,7 @@ describe("OfficialVideoToggle & NowPlaying in-place switching", () => {
       isBuffering: false,
       loadingStreamId: null,
       videoMode: false,
+      officialVideoAuto: false,
       officialVideoId: null,
       officialVideoResolution: null,
       closeOverlay: vi.fn(),
@@ -245,7 +246,7 @@ describe("OfficialVideoToggle & NowPlaying in-place switching", () => {
     expect(afterEnter.queue).toEqual([trackOne, trackTwo]);
     expect(afterEnter.currentIndex).toBe(0);
     expect(afterEnter.queueSource).toBe("After Hours");
-    expect(afterEnter.progress).toBe(64);
+    expect(afterEnter.progress).toBe(0); // Sonja 2026-12-15: official video opens from beginning
     expect(pill.dataset.videoState).toBe("active");
     expect(pill.getAttribute("aria-pressed")).toBe("true");
     expect(pill.textContent).toContain("Official Video · On");
