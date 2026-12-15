@@ -91,6 +91,7 @@ import { TabSearchHost } from "./components/layout/TabSearchDialog";
 import { GlobalMusicAudio } from "./components/music/GlobalMusicAudio";
 import { MusicPlayerSheet } from "./components/music/sheet/MusicPlayerSheet";
 import { PlayingElsewhereBar } from "./components/playon/PlayingElsewhereBar";
+import { CastBar } from "./components/cast/CastBar";
 import { RemoteDock } from "./components/playon/RemoteDock";
 import { ConsentDialog } from "./components/playon/ConsentDialog";
 import { MusicOnly } from "./components/music/MusicOnly";
@@ -481,6 +482,7 @@ function App() {
             <MusicPlayerSheet />
             <RemoteDock />
             <PlayingElsewhereBar />
+            <CastBar />
             <ConsentDialog />
           </LayoutGroup>
           <DeepFlowController />

@@ -30,6 +30,7 @@ import { useLikesStore } from "../../../store/useLikesStore";
 import { useMusicPlayerStore } from "../../../store/useMusicPlayerStore";
 import type { SongItem } from "../../../types/music";
 import { PlayOnButton } from "../../playon/PlayOnButton";
+import { CastButton } from "../../cast/CastButton";
 import { HapticButton } from "../HapticButton";
 import { MusicSleepTimerButton } from "../MusicSleepTimerButton";
 import { GHOST, GHOST_IDLE } from "./dockStyles";
@@ -197,7 +198,12 @@ export function MiniBarButtonView({ button, ctx }: { button: MiniBarButton; ctx:
       );
     }
     case "play_on":
-      return <PlayOnButton className={GHOST_IDLE} />;
+      return (
+        <>
+          <PlayOnButton className={GHOST_IDLE} />
+          <CastButton className={GHOST_IDLE} preferredKind="audio" />
+        </>
+      );
     case "close":
       return plain(<X className={ICON} />, () => store().dismiss(), getString("music_dismiss"));
   }

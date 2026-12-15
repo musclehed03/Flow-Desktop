@@ -4,6 +4,7 @@ pub mod app_window;
 pub mod backup;
 pub mod backup_files;
 pub mod cache;
+pub mod cast;
 pub mod db;
 pub mod diagnostics;
 pub mod discord;

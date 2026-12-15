@@ -3,6 +3,7 @@ import { Loader2, ListMusic, Mic2, Pause, Play, Repeat, Repeat1, Shuffle, SkipBa
 import { getString } from "../../../lib/i18n/index";
 import { useMusicPlayerStore } from "../../../store/useMusicPlayerStore";
 import { PlayOnButton } from "../../playon/PlayOnButton";
+import { CastButton } from "../../cast/CastButton";
 import { RemoteProgress } from "../../playon/RemoteProgress";
 import { HapticButton } from "../HapticButton";
 import { MusicScrubber } from "../MusicScrubber";
@@ -105,6 +106,7 @@ export function ClassicDockBody({ model }: { model: DockModel }) {
         )}
 
         <PlayOnButton className={GHOST_IDLE} />
+        <CastButton className={GHOST_IDLE} preferredKind="audio" />
 
         {!away && (
           <>

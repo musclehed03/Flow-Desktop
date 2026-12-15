@@ -39,6 +39,7 @@ import { SpeedButton } from "./SpeedButton";
 import { NextButton } from "./NextButton";
 import { PlayerSettingsMenu, qualityLabel, type SettingsPane } from "./PlayerSettingsMenu";
 import { PlayOnButton } from "../playon/PlayOnButton";
+import { CastButton } from "../cast/CastButton";
 import { PLAYER_MENU_OWNER_ATTR, PLAYER_SETTINGS_TRIGGER_ATTR } from "../../lib/playerMenuDismiss";
 import { SponsorBlockSubmitDialog } from "./SponsorBlockSubmitDialog";
 import {
@@ -1093,6 +1094,11 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
               {showPlayOn && (
                 <PlayOnButton className="grid h-7 w-7 place-items-center rounded-full hover:bg-chrome-white/10" iconSize={19} />
               )}
+              <CastButton
+                className="grid h-7 w-7 place-items-center rounded-full hover:bg-chrome-white/10"
+                iconSize={19}
+                preferredKind="video"
+              />
               {showPipButton && (
                 <button
                   type="button"

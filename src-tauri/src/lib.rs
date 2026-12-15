@@ -10,6 +10,7 @@ mod appimage_links;
 pub mod backup;
 mod bridge;
 mod cache_usage;
+pub mod cast;
 #[cfg(target_os = "linux")]
 mod codec_probe;
 pub mod commands;
@@ -65,6 +66,10 @@ use commands::ai_list::{
 use commands::app_window::{AppWindowSession, AppWindowState, app_window_session, open_app_window};
 use commands::backup::{
     export_backup_data, import_backup_data, import_profile_backup, profiles_restore_master,
+};
+use commands::cast::{
+    cast_connect, cast_discover, cast_load, cast_pause, cast_play, cast_seek, cast_set_volume,
+    cast_status, cast_stop, cast_sync_state,
 };
 use commands::db::{
     add_watch_record, add_watch_records_bulk, clear_watch_history, delete_short_watch_records,
@@ -743,6 +748,7 @@ pub fn run() {
             ));
             tauri::async_runtime::spawn(streaming::proxy::keep_tidy(streaming_manager.clone()));
             app.manage(streaming_manager);
+            app.manage(cast::session::CastSessionManager::new());
             app.manage(update_support);
 
             services::notification_service::spawn_poll_loop(app.handle().clone(), pool.clone());
@@ -1369,7 +1375,18 @@ pub fn run() {
             scrobble_love,
             scrobble_flush,
             scrobble_retry_keychain,
-            commands::lastfm_embedded::lastfm_embedded_post
+            commands::lastfm_embedded::lastfm_embedded_post,
+            // --- Google Cast ---
+            cast_discover,
+            cast_connect,
+            cast_load,
+            cast_play,
+            cast_pause,
+            cast_seek,
+            cast_set_volume,
+            cast_sync_state,
+            cast_stop,
+            cast_status
         ])
         .build(context)
         .expect("error while building Flow Desktop")
@@ -1393,6 +1410,9 @@ pub fn run() {
                     app_handle.try_state::<std::sync::Arc<music_brain::store::MusicBrainStore>>()
                 {
                     let _ = tauri::async_runtime::block_on(store.flush());
+                }
+                if let Some(cast_mgr) = app_handle.try_state::<cast::session::CastSessionManager>() {
+                    let _ = tauri::async_runtime::block_on(cast_mgr.stop());
                 }
             }
         });

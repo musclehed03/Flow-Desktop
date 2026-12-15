@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Flow — Dollhouse Deviants Tuned (Cast Receiver)</title>
+    <link rel="stylesheet" href="./receiver.css" />
+    <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  </head>
+  <body data-media-kind="idle">
+    <!-- Native CAF video surface; visible full-bleed when video is playing -->
+    <cast-media-player id="cast-player"></cast-media-player>
+
+    <!-- Custom DDT audio & metadata stage -->
+    <main id="flow-stage" class="stage" aria-live="polite">
+      <header class="brand-bar">
+        <div class="brand-mark" aria-hidden="true">F</div>
+        <div class="brand-text">
+          <span class="brand-title">Flow</span>
+          <span class="brand-sub">Dollhouse Deviants Tuned</span>
+        </div>
+        <div class="state-badges">
+          <span id="badge-playback" class="pill pill-strong">READY</span>
+          <span id="badge-shuffle" class="pill" data-active="false">Shuffle: Off</span>
+          <span id="badge-repeat" class="pill" data-active="false">Repeat: Off</span>
+        </div>
+      </header>
+
+      <section class="now-playing">
+        <div id="artwork-frame" class="artwork-frame" data-has-art="false">
+          <img id="artwork-img" alt="" />
+          <div id="artwork-fallback" class="artwork-fallback" aria-hidden="true">
+            <span class="fallback-glyph">♪</span>
+            <span class="fallback-label">FLOW</span>
+          </div>
+        </div>
+
+        <div class="meta-column">
+          <p id="meta-kind" class="meta-kind">AUDIO</p>
+          <h1 id="meta-title" class="meta-title">Ready to Cast</h1>
+          <p id="meta-artist" class="meta-artist">Flow — Dollhouse Deviants Tuned</p>
+          <p id="meta-album" class="meta-album"></p>
+
+          <div class="progress-wrap">
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-track">
+              <div id="progress-fill" class="progress-fill"></div>
+            </div>
+            <div class="progress-times">
+              <span id="time-current">0:00</span>
+              <span id="time-duration">0:00</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="queue-panel" class="queue-panel" hidden>
+        <div class="queue-header">
+          <span class="queue-heading">Up Next</span>
+          <span id="queue-counter" class="queue-counter"></span>
+        </div>
+        <ol id="queue-list" class="queue-list"></ol>
+      </section>
+    </main>
+
+    <script src="./receiver.js"></script>
+  </body>
+</html>

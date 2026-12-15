@@ -116,6 +116,10 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 local-ip-address = "0.6"
 # FLOW-SYNC/2 LAN groups find each other over mDNS (`_flow._tcp`).
 mdns-sd = "0.22.0"
+# Google Cast (CastV2) TLS transport (already in the dependency tree via reqwest).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-pki-types = "1"
 # FLOW-SYNC/2 WebDAV stores: reading PROPFIND answers.
 quick-xml = "0.42"
 # Reading the segment index of fragmented MP4 audio, to serve it as HLS.

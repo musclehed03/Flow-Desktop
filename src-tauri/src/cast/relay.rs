@@ -1,0 +1,725 @@
+//! Short-lived, authenticated LAN media relay for Google Cast sessions.
+//!
+//! The main media proxy (`streaming/proxy.rs`) remains strictly bound to
+//! `127.0.0.1`. This relay starts only for an active Cast session, binds to a
+//! private LAN interface, requires a per-session 256-bit random path token,
+//! accepts only private/link-local peers, rewrites loopback manifest/segment
+//! URLs to the relay origin, and tears down on stop or expiry.
+//!
+//! Security invariant: NEVER log the session token or any URL containing it.
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use futures_util::StreamExt;
+use rand::Rng;
+use subtle::ConstantTimeEq;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+
+use crate::streaming::proxy::CORS_HEADERS;
+
+const MAX_HEADER_BYTES: usize = 32 * 1024;
+const MAX_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
+pub const DEFAULT_RELAY_TTL: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// Returns true iff `ip` is a private LAN, link-local, or loopback address.
+/// Public routable addresses are always rejected.
+#[must_use]
+pub fn is_private_lan_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local() || v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return mapped.is_private() || mapped.is_link_local() || mapped.is_loopback();
+            }
+            v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local()
+        }
+    }
+}
+
+/// Choose a private IPv4 LAN address to bind the relay to, preferring an
+/// interface on the same `/24` subnet as `target_host` when available.
+#[must_use]
+pub fn select_lan_bind_ip(target_host: Option<&str>) -> Option<IpAddr> {
+    let target_v4 = target_host
+        .and_then(|s| s.parse::<IpAddr>().ok())
+        .and_then(|ip| match ip {
+            IpAddr::V4(v4) => Some(v4),
+            IpAddr::V6(_) => None,
+        });
+
+    if let Some(v4) = target_v4
+        && v4.is_loopback()
+    {
+        return Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    }
+
+    if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
+        let mut fallback_private: Option<Ipv4Addr> = None;
+        for (_name, ip) in ifaces {
+            if let IpAddr::V4(v4) = ip
+                && (v4.is_private() || v4.is_link_local())
+                && !v4.is_loopback()
+            {
+                if let Some(target) = target_v4
+                    && v4.octets()[..3] == target.octets()[..3]
+                {
+                    return Some(IpAddr::V4(v4));
+                }
+                if fallback_private.is_none() {
+                    fallback_private = Some(v4);
+                }
+            }
+        }
+        if let Some(v4) = fallback_private {
+            return Some(IpAddr::V4(v4));
+        }
+    }
+
+    local_ip_address::local_ip()
+        .ok()
+        .filter(|ip| is_private_lan_ip(*ip) && !ip.is_loopback())
+}
+
+#[derive(Clone)]
+struct RelayState {
+    token: String,
+    origin: String,
+    media_port: u16,
+    image_port: u16,
+    expires_at: Instant,
+    revoked: Arc<AtomicBool>,
+    http_client: reqwest::Client,
+}
+
+impl RelayState {
+    fn is_expired_or_revoked(&self) -> bool {
+        self.revoked.load(Ordering::Acquire) || Instant::now() >= self.expires_at
+    }
+
+    fn verify_token(&self, candidate: &str) -> bool {
+        let expected = self.token.as_bytes();
+        let actual = candidate.as_bytes();
+        expected.len() == actual.len() && bool::from(expected.ct_eq(actual))
+    }
+
+    fn rewrite_url(&self, raw_url: &str) -> String {
+        rewrite_loopback_url(
+            raw_url,
+            self.media_port,
+            self.image_port,
+            &self.origin,
+            &self.token,
+        )
+    }
+
+    fn rewrite_manifest(&self, body: &str) -> String {
+        rewrite_manifest_urls(
+            body,
+            self.media_port,
+            self.image_port,
+            &self.origin,
+            &self.token,
+        )
+    }
+}
+
+/// Active LAN relay handle. Dropping or calling `stop()` revokes the session
+/// token and shuts down the TCP listener.
+pub struct CastLanRelay {
+    state: Arc<RelayState>,
+    shutdown_tx: watch::Sender<bool>,
+    bind_addr: SocketAddr,
+}
+
+impl CastLanRelay {
+    /// Start a new authenticated LAN relay forwarding to the loopback proxy's
+    /// `media_port` and `image_port`.
+    pub async fn start(
+        bind_ip: IpAddr,
+        media_port: u16,
+        image_port: u16,
+        ttl: Duration,
+    ) -> Result<Self, String> {
+        if !is_private_lan_ip(bind_ip) {
+            return Err("Refusing to bind Cast relay to non-private IP address".to_string());
+        }
+
+        let listener = TcpListener::bind(SocketAddr::new(bind_ip, 0))
+            .await
+            .map_err(|err| format!("Failed to bind Cast LAN relay: {err}"))?;
+        let bind_addr = listener
+            .local_addr()
+            .map_err(|err| format!("Failed to read Cast LAN relay address: {err}"))?;
+
+        let mut token_bytes = [0u8; 32];
+        rand::rng().fill_bytes(&mut token_bytes);
+        let token = hex::encode(token_bytes);
+
+        let host_fmt = match bind_addr.ip() {
+            IpAddr::V4(v4) => v4.to_string(),
+            IpAddr::V6(v6) => format!("[{v6}]"),
+        };
+        let origin = format!("http://{host_fmt}:{}", bind_addr.port());
+
+        let http_client = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .map_err(|err| format!("Failed to build relay HTTP client: {err}"))?;
+
+        let state = Arc::new(RelayState {
+            token,
+            origin,
+            media_port,
+            image_port,
+            expires_at: Instant::now() + ttl,
+            revoked: Arc::new(AtomicBool::new(false)),
+            http_client,
+        });
+
+        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+        let loop_state = Arc::clone(&state);
+
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                    accepted = listener.accept() => {
+                        match accepted {
+                            Ok((socket, peer)) => {
+                                let conn_state = Arc::clone(&loop_state);
+                                tokio::spawn(async move {
+                                    let _ = handle_relay_connection(socket, peer, conn_state).await;
+                                });
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+            }
+        });
+
+        Ok(Self {
+            state,
+            shutdown_tx,
+            bind_addr,
+        })
+    }
+
+    #[must_use]
+    pub fn bind_addr(&self) -> SocketAddr {
+        self.bind_addr
+    }
+
+    #[must_use]
+    pub fn origin(&self) -> &str {
+        &self.state.origin
+    }
+
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        !self.state.is_expired_or_revoked()
+    }
+
+    /// Rewrite a loopback proxy URL to the authenticated LAN relay URL.
+    /// Non-loopback URLs (such as public HTTPS artwork) are returned unchanged.
+    #[must_use]
+    pub fn rewrite_url(&self, raw_url: &str) -> String {
+        self.state.rewrite_url(raw_url)
+    }
+
+    /// Revoke the token immediately and stop accepting new relay connections.
+    pub fn stop(&self) {
+        self.state.revoked.store(true, Ordering::Release);
+        let _ = self.shutdown_tx.send(true);
+    }
+}
+
+impl Drop for CastLanRelay {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Rewrite a single loopback URL pointing at `media_port` or `image_port` to
+/// the relay origin with the session token path prefix.
+#[must_use]
+pub fn rewrite_loopback_url(
+    raw_url: &str,
+    media_port: u16,
+    image_port: u16,
+    relay_origin: &str,
+    token: &str,
+) -> String {
+    let media_prefixes = [
+        format!("http://127.0.0.1:{media_port}/"),
+        format!("http://localhost:{media_port}/"),
+    ];
+    for prefix in &media_prefixes {
+        if let Some(rest) = raw_url.strip_prefix(prefix) {
+            return format!("{relay_origin}/cast/{token}/m/{rest}");
+        }
+    }
+
+    let image_prefixes = [
+        format!("http://127.0.0.1:{image_port}/"),
+        format!("http://localhost:{image_port}/"),
+    ];
+    for prefix in &image_prefixes {
+        if let Some(rest) = raw_url.strip_prefix(prefix) {
+            return format!("{relay_origin}/cast/{token}/i/{rest}");
+        }
+    }
+
+    raw_url.to_string()
+}
+
+/// Rewrite every loopback proxy origin inside an HLS (`.m3u8`) or DASH (`.mpd`)
+/// manifest so nested segment and playlist URLs route through the LAN relay.
+#[must_use]
+pub fn rewrite_manifest_urls(
+    body: &str,
+    media_port: u16,
+    image_port: u16,
+    relay_origin: &str,
+    token: &str,
+) -> String {
+    let media_target = format!("{relay_origin}/cast/{token}/m/");
+    let image_target = format!("{relay_origin}/cast/{token}/i/");
+
+    body.replace(&format!("http://127.0.0.1:{media_port}/"), &media_target)
+        .replace(&format!("http://localhost:{media_port}/"), &media_target)
+        .replace(&format!("http://127.0.0.1:{image_port}/"), &image_target)
+        .replace(&format!("http://localhost:{image_port}/"), &image_target)
+}
+
+fn has_path_traversal(target: &str) -> bool {
+    let path_only = target.split('?').next().unwrap_or(target);
+    let lower = path_only.to_ascii_lowercase();
+    lower.contains("..")
+        || lower.contains("%2e%2e")
+        || lower.contains('\\')
+        || lower.contains("%5c")
+        || lower.contains('\0')
+        || lower.contains("%00")
+}
+
+fn is_manifest_response(content_type: &str, inner_path: &str) -> bool {
+    let ct = content_type.to_ascii_lowercase();
+    let path_no_query = inner_path
+        .split('?')
+        .next()
+        .unwrap_or(inner_path)
+        .to_ascii_lowercase();
+    ct.contains("mpegurl")
+        || ct.contains("dash+xml")
+        || path_no_query.ends_with(".m3u8")
+        || path_no_query.ends_with(".mpd")
+}
+
+async fn write_simple_response(
+    socket: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    body: &str,
+) -> std::io::Result<()> {
+    let resp = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n{CORS_HEADERS}Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    socket.write_all(resp.as_bytes()).await
+}
+
+async fn write_options(socket: &mut TcpStream) -> std::io::Result<()> {
+    let resp = format!(
+        "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n{CORS_HEADERS}Access-Control-Max-Age: 600\r\nConnection: close\r\n\r\n"
+    );
+    socket.write_all(resp.as_bytes()).await
+}
+
+struct RelayRequestHead {
+    method: String,
+    target: String,
+    range: Option<String>,
+}
+
+async fn read_request_head(socket: &mut TcpStream) -> std::io::Result<Option<RelayRequestHead>> {
+    let mut buf = Vec::with_capacity(2048);
+    let mut tmp = [0u8; 4096];
+    loop {
+        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            return Ok(parse_head(&buf[..end]));
+        }
+        if buf.len() > MAX_HEADER_BYTES {
+            return Ok(None);
+        }
+        let n = socket.read(&mut tmp).await?;
+        if n == 0 {
+            return Ok(parse_head(&buf));
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    }
+}
+
+fn parse_head(bytes: &[u8]) -> Option<RelayRequestHead> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut lines = text.split("\r\n");
+    let first = lines.next()?;
+    let mut parts = first.split_whitespace();
+    let method = parts.next()?.to_string();
+    let target = parts.next()?.to_string();
+
+    let mut range = None;
+    for line in lines {
+        if let Some((name, val)) = line.split_once(':')
+            && name.trim().eq_ignore_ascii_case("range")
+        {
+            range = Some(val.trim().to_string());
+        }
+    }
+    Some(RelayRequestHead {
+        method,
+        target,
+        range,
+    })
+}
+
+async fn handle_relay_connection(
+    mut socket: TcpStream,
+    peer: SocketAddr,
+    state: Arc<RelayState>,
+) -> std::io::Result<()> {
+    // 1. Private-LAN peers only.
+    if !is_private_lan_ip(peer.ip()) {
+        return write_simple_response(&mut socket, 403, "Forbidden", "LAN access only").await;
+    }
+
+    // 2. Parse HTTP request head (enforces header size cap).
+    let Some(head) = read_request_head(&mut socket).await? else {
+        return write_simple_response(&mut socket, 400, "Bad Request", "Malformed request").await;
+    };
+
+    let method = head.method.to_ascii_uppercase();
+    if method == "OPTIONS" {
+        return write_options(&mut socket).await;
+    }
+    if method != "GET" && method != "HEAD" {
+        return write_simple_response(&mut socket, 405, "Method Not Allowed", "Unsupported method")
+            .await;
+    }
+
+    // 3. Reject path traversal before inspecting routes.
+    if has_path_traversal(&head.target) {
+        return write_simple_response(&mut socket, 400, "Bad Request", "Invalid path").await;
+    }
+
+    // 4. Reject expired/revoked relay sessions.
+    if state.is_expired_or_revoked() {
+        return write_simple_response(&mut socket, 410, "Gone", "Cast relay session expired").await;
+    }
+
+    // 5. Authenticate per-session path token: `/cast/<token>/<m|i>/<inner>`
+    let Some(after_cast) = head.target.strip_prefix("/cast/") else {
+        return write_simple_response(&mut socket, 403, "Forbidden", "Missing cast token").await;
+    };
+    let Some((candidate_token, after_token)) = after_cast.split_once('/') else {
+        return write_simple_response(&mut socket, 403, "Forbidden", "Invalid cast route").await;
+    };
+    if !state.verify_token(candidate_token) {
+        return write_simple_response(&mut socket, 403, "Forbidden", "Invalid cast token").await;
+    }
+
+    let (upstream_port, inner_path) = if let Some(rest) = after_token.strip_prefix("m/") {
+        (state.media_port, rest)
+    } else if let Some(rest) = after_token.strip_prefix("i/") {
+        (state.image_port, rest)
+    } else {
+        return write_simple_response(&mut socket, 404, "Not Found", "Unknown relay target").await;
+    };
+
+    if inner_path.is_empty() {
+        return write_simple_response(&mut socket, 404, "Not Found", "Empty relay path").await;
+    }
+
+    let upstream_url = format!("http://127.0.0.1:{upstream_port}/{inner_path}");
+    let head_only = method == "HEAD";
+    let mut req = if head_only {
+        state.http_client.head(&upstream_url)
+    } else {
+        state.http_client.get(&upstream_url)
+    };
+    if let Some(range) = head.range.as_deref() {
+        req = req.header(reqwest::header::RANGE, range);
+    }
+
+    let Ok(upstream) = req.send().await else {
+        return write_simple_response(&mut socket, 502, "Bad Gateway", "Local proxy unavailable")
+            .await;
+    };
+
+    let status = upstream.status();
+    let content_type = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let content_range = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let accept_ranges = upstream
+        .headers()
+        .get(reqwest::header::ACCEPT_RANGES)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("bytes")
+        .to_string();
+    let content_length = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok());
+
+    // Rewrite manifest bodies (HLS / DASH / SABR) so nested URLs point to relay origin.
+    if status.is_success() && is_manifest_response(&content_type, inner_path) {
+        let Ok(raw_bytes) = upstream.bytes().await else {
+            return write_simple_response(&mut socket, 502, "Bad Gateway", "Manifest read failed")
+                .await;
+        };
+        if raw_bytes.len() > MAX_MANIFEST_BYTES {
+            return write_simple_response(&mut socket, 502, "Bad Gateway", "Manifest too large")
+                .await;
+        }
+        let rewritten = state.rewrite_manifest(&String::from_utf8_lossy(&raw_bytes));
+        let body_bytes = rewritten.as_bytes();
+        let headers = format!(
+            "HTTP/1.1 {} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccept-Ranges: {accept_ranges}\r\n{CORS_HEADERS}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+            status.as_u16(),
+            status.canonical_reason().unwrap_or("OK"),
+            body_bytes.len(),
+        );
+        socket.write_all(headers.as_bytes()).await?;
+        if !head_only {
+            socket.write_all(body_bytes).await?;
+        }
+        return Ok(());
+    }
+
+    // Stream binary media/artwork backpressured without whole-file buffering.
+    let mut header_block = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {content_type}\r\n",
+        status.as_u16(),
+        status.canonical_reason().unwrap_or("OK"),
+    );
+    if let Some(len) = content_length {
+        header_block.push_str(&format!("Content-Length: {len}\r\n"));
+    }
+    if let Some(cr) = content_range {
+        header_block.push_str(&format!("Content-Range: {cr}\r\n"));
+    }
+    header_block.push_str(&format!("Accept-Ranges: {accept_ranges}\r\n"));
+    header_block.push_str(CORS_HEADERS);
+    header_block.push_str("Cache-Control: no-store\r\nConnection: close\r\n\r\n");
+
+    socket.write_all(header_block.as_bytes()).await?;
+    if head_only {
+        return Ok(());
+    }
+
+    let mut stream = upstream.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        if state.is_expired_or_revoked() {
+            break;
+        }
+        match chunk {
+            Ok(bytes) => {
+                if socket.write_all(&bytes).await.is_err() {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv6Addr;
+
+    async fn start_mock_loopback_proxy(
+        body: &'static str,
+        content_type: &'static str,
+    ) -> (u16, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = sock.read(&mut buf).await;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn private_lan_ip_policy_blocks_public_ips() {
+        assert!(is_private_lan_ip(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5))));
+        assert!(is_private_lan_ip(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2))));
+        assert!(is_private_lan_ip(IpAddr::V4(Ipv4Addr::new(172, 16, 5, 1))));
+        assert!(is_private_lan_ip(IpAddr::V4(Ipv4Addr::new(169, 254, 1, 1))));
+        assert!(is_private_lan_ip(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+        assert!(is_private_lan_ip(IpAddr::V6(Ipv6Addr::LOCALHOST)));
+
+        // Public IPs MUST be rejected
+        assert!(!is_private_lan_ip(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))));
+        assert!(!is_private_lan_ip(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))));
+        assert!(!is_private_lan_ip(IpAddr::V4(Ipv4Addr::new(172, 32, 0, 1))));
+        assert!(!is_private_lan_ip(IpAddr::V6(
+            "2001:4860:4860::8888".parse().unwrap()
+        )));
+    }
+
+    #[test]
+    fn rewrites_hls_and_dash_manifest_urls_to_relay_origin() {
+        let m3u8 = "#EXTM3U\n#EXTINF:6.0,\nhttp://127.0.0.1:41001/stream/seg1.ts\nhttp://localhost:41001/sabr/seg2.m4s\n";
+        let rewritten = rewrite_manifest_urls(
+            m3u8,
+            41001,
+            41002,
+            "http://192.168.1.20:55555",
+            "deadbeef",
+        );
+        assert!(rewritten.contains("http://192.168.1.20:55555/cast/deadbeef/m/stream/seg1.ts"));
+        assert!(rewritten.contains("http://192.168.1.20:55555/cast/deadbeef/m/sabr/seg2.m4s"));
+        assert!(!rewritten.contains("127.0.0.1:41001"));
+        assert!(!rewritten.contains("localhost:41001"));
+    }
+
+    #[tokio::test]
+    async fn relay_enforces_token_traversal_expiry_and_manifest_rewrite() {
+        let manifest_body = "#EXTM3U\nhttp://127.0.0.1:40001/stream/chunk0.ts\n";
+        let (media_port, _m_handle) = start_mock_loopback_proxy(
+            Box::leak(
+                manifest_body
+                    .replace("40001", "PLACEHOLDER")
+                    .into_boxed_str(),
+            ),
+            "application/vnd.apple.mpegurl",
+        )
+        .await;
+        // Start a real proxy whose body contains its own port.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let real_media_port = listener.local_addr().unwrap().port();
+        let real_body = format!("#EXTM3U\nhttp://127.0.0.1:{real_media_port}/stream/chunk0.ts\n");
+        let _proxy_task = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let body = real_body.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = sock.read(&mut buf).await;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        let _ = media_port;
+
+        let relay = CastLanRelay::start(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            real_media_port,
+            real_media_port + 1,
+            Duration::from_secs(30),
+        )
+        .await
+        .expect("start relay");
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        // 1. Missing/wrong token -> 403
+        let bad = client
+            .get(format!("{}/cast/wrongtoken/m/manifest.m3u8", relay.origin()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), 403);
+
+        // 2. Traversal attempt -> 400
+        let valid_url =
+            relay.rewrite_url(&format!("http://127.0.0.1:{real_media_port}/manifest.m3u8"));
+        let traversal_url = valid_url.replace("manifest.m3u8", "../etc/passwd");
+        let trav = client.get(&traversal_url).send().await.unwrap();
+        assert_eq!(trav.status(), 400);
+
+        // 3. Valid token -> 200 + rewritten manifest body
+        let ok = client.get(&valid_url).send().await.unwrap();
+        assert_eq!(ok.status(), 200);
+        let text = ok.text().await.unwrap();
+        assert!(text.contains(&format!("{}/cast/", relay.origin())));
+        assert!(text.contains("/m/stream/chunk0.ts"));
+        assert!(!text.contains(&format!("127.0.0.1:{real_media_port}")));
+
+        // 4. Stop/revoke -> 410 or connection refused
+        relay.stop();
+        assert!(!relay.is_active());
+    }
+
+    #[tokio::test]
+    async fn relay_expires_after_ttl() {
+        let (media_port, _h) = start_mock_loopback_proxy("hello", "audio/mp4").await;
+        let relay = CastLanRelay::start(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            media_port,
+            media_port + 1,
+            Duration::from_millis(40),
+        )
+        .await
+        .expect("start short-ttl relay");
+
+        let url = relay.rewrite_url(&format!("http://127.0.0.1:{media_port}/stream/a"));
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let resp = client.get(&url).send().await.unwrap();
+        assert_eq!(resp.status(), 410);
+    }
+
+    #[tokio::test]
+    async fn relay_refuses_public_bind_ip() {
+        let res = CastLanRelay::start(
+            IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+            40001,
+            40002,
+            Duration::from_secs(30),
+        )
+        .await;
+        assert!(res.is_err());
+    }
+}

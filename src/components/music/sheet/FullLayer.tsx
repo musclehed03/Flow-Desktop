@@ -29,6 +29,7 @@ import { EqPanel } from "../EqPanel";
 import { useEqActive } from "../../../lib/audio/eq/useEqualizer";
 import { VolumePopover } from "../VolumePopover";
 import { PlayOnButton } from "../../playon/PlayOnButton";
+import { CastButton } from "../../cast/CastButton";
 import { LAYOUT_SPRING, NowPlayingColumn } from "../player/NowPlayingColumn";
 import { PlayerSidePane, type SidePaneTab } from "../player/PlayerSidePane";
 import { PlayerTransport } from "../player/PlayerTransport";
@@ -301,6 +302,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
 
             <GroupItem id="play-on">
               <PlayOnButton className={GROUP_BUTTON} iconSize={20} />
+              <CastButton className={GROUP_BUTTON} iconSize={20} preferredKind="audio" />
             </GroupItem>
 
             <GroupItem id="equalizer">
