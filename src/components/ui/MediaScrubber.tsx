@@ -15,6 +15,8 @@ interface MediaScrubberProps {
   size?: "sm" | "lg";
   variant?: "bar" | "edge";
   showTimes?: boolean;
+  /** Place elapsed/remaining labels on a compact row under the seek track on narrow layouts. */
+  stackedTimes?: boolean;
   countdown?: boolean;
   ariaLabel?: string;
   className?: string;
@@ -43,6 +45,7 @@ export function MediaScrubber({
   size = "sm",
   variant = "bar",
   showTimes = false,
+  stackedTimes = false,
   countdown = false,
   ariaLabel = getString("music_seek"),
   className = "",
@@ -298,9 +301,25 @@ export function MediaScrubber({
     ? `-${formatTime(Math.max(0, duration - ratio * duration))}`
     : formatTime(duration);
 
+  if (stackedTimes) {
+    return (
+      <div dir="ltr" data-scrubber-layout="stacked" className={`flex w-full min-w-0 flex-col gap-1 ${className}`}>
+        <div className="flex w-full min-w-0 items-center">{bar}</div>
+        <div className="flex w-full items-center justify-between gap-2">
+          <span className="font-mono text-xs tabular-nums text-chrome-neutral-400">
+            {formatTime(ratio * duration)}
+          </span>
+          <span className="font-mono text-xs tabular-nums text-chrome-neutral-400">
+            {rightLabel}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   // A timeline runs left to right in every language, with its times on the same sides.
   return (
-    <div dir="ltr" className={`flex w-full items-center gap-3 ${className}`}>
+    <div dir="ltr" data-scrubber-layout="inline" className={`flex w-full min-w-0 items-center gap-3 ${className}`}>
       <span className="w-10 shrink-0 text-end font-mono text-xs tabular-nums text-chrome-neutral-400">
         {formatTime(ratio * duration)}
       </span>

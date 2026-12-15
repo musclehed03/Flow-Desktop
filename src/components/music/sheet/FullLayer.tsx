@@ -6,6 +6,8 @@ import { useMusicPlayerStore } from "../../../store/useMusicPlayerStore";
 import { useMusicPlayerError } from "../../../lib/useMusicPlayerError";
 import { useCoverAppContent } from "../../../lib/useCoverAppContent";
 import { useMusicPlayerKeyboard } from "../../../lib/useMusicPlayerKeyboard";
+import { useElementSize } from "../../../lib/useElementSize";
+import { computePlayerViewportLayout } from "../../../lib/music/playerLayout";
 import { useMediaQuery } from "../../../lib/useMediaQuery";
 import { useBoolPref } from "../../../lib/usePreference";
 import { SETTINGS } from "../../../lib/settings/schema";
@@ -87,6 +89,8 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
   const playerColors = useFullPlayerColors(useArtworkSwatches(accentSrc));
 
   const dialogRef = useRef<HTMLDivElement>(null);
+  const { width: playerWidth, height: playerHeight } = useElementSize(dialogRef);
+  const viewport = computePlayerViewportLayout(playerWidth, playerHeight);
   const groundOpacity = useTransform(sheetProgress, sheetOpacity);
   const innerOpacity = useTransform(sheetProgress, contentOpacity);
   const innerRise = useTransform(sheetProgress, contentRise);
@@ -211,27 +215,51 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
             loopRunning={!fullBleedLyrics && entered}
             blurred={fullBleedLyrics && lyricsBackground === "player"}
           />
+          {fullBleedLyrics && lyricsBackground !== "player" && (
+            <LyricsCoverBackground cover={lyricsCover} moving={lyricsBackground === "moving"} />
+          )}
         </div>
 
-        {/* TOP BAR */}
-        <div className="absolute top-0 z-40 grid w-full grid-cols-[1fr_auto_1fr] items-center gap-4 p-6">
-          <PlayerButtonGroup className="justify-self-start">
+        {/* TOP BAR — in-flow so wrapped rows push content down with zero overlap. */}
+        <div
+          data-player-toolbar="true"
+          data-toolbar-density={viewport.toolbarDensity}
+          data-toolbar-wrap={viewport.toolbarWrap ? "true" : "false"}
+          className={`relative z-40 w-full shrink-0 ${viewport.toolbarPaddingClass} ${
+            viewport.toolbarWrap
+              ? "flex flex-wrap items-center justify-between gap-x-2 gap-y-2"
+              : "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3"
+          }`}
+        >
+          <PlayerButtonGroup density={viewport.toolbarDensity} className="shrink-0 justify-self-start">
             <GroupItem id="collapse">
               <HapticButton onClick={closeOverlay} aria-label={getString("music_collapse")} className={GROUP_BUTTON}>
-                <ChevronDown className="h-6 w-6" />
+                <ChevronDown className={viewport.toolbarDensity === "tight" ? "h-5 w-5" : "h-6 w-6"} />
               </HapticButton>
             </GroupItem>
           </PlayerButtonGroup>
 
-          {queueSource ? (
-            <p className="line-clamp-1 max-w-md rounded-full bg-[var(--player-tonal)] px-4 py-2 text-center text-sm text-[color-mix(in_srgb,var(--player-ink)_72%,transparent)]">
+          {queueSource && viewport.showQueueSource ? (
+            <p
+              className={`line-clamp-1 min-w-0 rounded-full bg-[var(--player-tonal)] px-3.5 py-1.5 text-center text-sm text-[color-mix(in_srgb,var(--player-ink)_72%,transparent)] ${
+                viewport.queueSourceOnOwnRow
+                  ? "order-3 w-full"
+                  : viewport.toolbarWrap
+                    ? "max-w-[16rem] truncate"
+                    : "max-w-md justify-self-center truncate"
+              }`}
+            >
               {getString("playing_from")} <span className="font-medium text-[var(--player-ink)]">{queueSource}</span>
             </p>
-          ) : (
+          ) : !viewport.toolbarWrap ? (
             <span />
-          )}
+          ) : null}
 
-          <PlayerButtonGroup className="relative justify-self-end">
+          <PlayerButtonGroup
+            density={viewport.toolbarDensity}
+            wrap={viewport.toolbarWrap}
+            className={`relative ${viewport.toolbarWrap ? "min-w-0 flex-1 justify-end" : "justify-self-end"}`}
+          >
             {isLyrics && (
               <GroupItem id="lyrics-actions">
                 <LyricsActionsMenu track={currentTrack} className={GROUP_BUTTON} />
@@ -289,12 +317,6 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
               >
                 {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
               </HapticButton>
-              <div className="absolute end-0 top-full mt-2">
-                {volumeFeedback && !volumeOpen && (
-                  <VolumeFeedbackPill feedback={volumeFeedback} tone="surface" className="absolute end-0 top-0 z-50" />
-                )}
-                <VolumePopover open={volumeOpen} onClose={() => setVolumeOpen(false)} triggerRef={volumeTriggerRef} />
-              </div>
             </GroupItem>
 
             <MusicPresentationControls />
@@ -319,17 +341,21 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
               </HapticButton>
             </GroupItem>
 
-            {/* EQ opens BELOW the top bar so it stays in frame */}
-            <div className="absolute end-0 top-full mt-2">
+            {/* Volume & EQ popovers anchor to the toolbar's end edge and clamp inside the viewport so wrapped buttons never clip off-screen. */}
+            <div className="absolute end-0 top-full z-50 mt-2 flex max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2">
+              {volumeFeedback && !volumeOpen && (
+                <VolumeFeedbackPill feedback={volumeFeedback} tone="surface" className="z-50" />
+              )}
+              <VolumePopover open={volumeOpen} onClose={() => setVolumeOpen(false)} triggerRef={volumeTriggerRef} />
               <EqPanel open={eqOpen} onClose={() => setEqOpen(false)} placement="bottom" triggerRef={eqTriggerRef} />
             </div>
           </PlayerButtonGroup>
         </div>
 
-        {/* Playback failure banner — floats below the top bar across all sub-views. */}
+        {/* Playback failure banner — in-flow below the top bar so it never overlaps toolbar or content. */}
         {musicError.errorInfo && (
-          <div className="pointer-events-none absolute left-1/2 top-20 z-30 w-full max-w-xl -translate-x-1/2 px-6">
-            <div data-sheet-drag-ignore className="pointer-events-auto">
+          <div className="relative z-30 mx-auto w-full max-w-xl shrink-0 px-4 pt-1">
+            <div data-sheet-drag-ignore>
               <PlayerErrorState
                 variant="compact"
                 error={musicError.errorInfo}
@@ -343,18 +369,23 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
 
         {/* MAIN */}
         {fullBleedLyrics ? (
-          <div className="relative min-h-0 flex-1 overflow-hidden">
-            {lyricsBackground !== "player" && <LyricsCoverBackground cover={lyricsCover} moving={lyricsBackground === "moving"} />}
-            {lyricsView("full", "absolute inset-0 z-10")}
+          <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="relative min-h-0 flex-1 overflow-hidden">
+              {lyricsView("full", "absolute inset-0 z-10")}
+            </div>
             <div
               // Over the cover's colours, the controls' scrim fades from the cover's own backdrop.
               style={lyricsOnCover ? ({ "--player-ground": rgbCss(lyricsOnCover.backdrop) } as CSSProperties) : undefined}
-              className="absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-4 bg-linear-to-t from-[color-mix(in_srgb,var(--player-ground)_90%,transparent)] via-[color-mix(in_srgb,var(--player-ground)_50%,transparent)] to-transparent px-6 pb-10 pt-24">
+              data-player-controls-reserved="true"
+              className={`relative z-20 flex shrink-0 flex-col items-center bg-linear-to-t from-[color-mix(in_srgb,var(--player-ground)_90%,transparent)] via-[color-mix(in_srgb,var(--player-ground)_50%,transparent)] to-transparent ${
+                viewport.compactLyricsControls ? "gap-2 px-3 pb-3 pt-4" : "gap-4 px-6 pb-8 pt-8"
+              }`}
+            >
               <div className="w-full max-w-2xl">
-                <MusicScrubber size="lg" showTimes countdown expressive />
+                <MusicScrubber size="lg" showTimes stackedTimes={viewport.compactLyricsControls} countdown expressive />
               </div>
-              <div className="flex items-center gap-3">
-                <PlayerTransport size="md" withModes={false} />
+              <div className="flex w-full max-w-2xl flex-wrap items-center justify-center gap-3">
+                <PlayerTransport size={viewport.compactLyricsControls ? "sm" : "md"} withModes={false} />
                 <MusicStreamQualitySeal variant="compact" />
               </div>
             </div>
@@ -363,12 +394,26 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
           <motion.div
             layout
             transition={LAYOUT_SPRING}
-            className="relative z-10 flex min-h-0 flex-1 items-stretch justify-center gap-8 px-8 pb-10 pt-24"
+            data-player-queue-layout={viewport.queueLayout}
+            className={`relative z-10 flex min-h-0 flex-1 items-stretch justify-center ${viewport.mainPaddingClass} ${
+              !wide && isQueue && viewport.queueLayout === "stacked" ? "flex-col-reverse" : ""
+            }`}
           >
-            <div className={`flex min-h-0 min-w-0 justify-center ${showPane ? "flex-1" : !wide && isQueue ? "w-1/2" : "w-full max-w-2xl"}`}>
+            <div
+              className={`flex min-h-0 min-w-0 justify-center ${
+                showPane
+                  ? "flex-1"
+                  : !wide && isQueue
+                    ? viewport.queueLayout === "stacked"
+                      ? "w-full shrink-0"
+                      : "w-1/2"
+                    : "w-full max-w-2xl"
+              }`}
+            >
               <NowPlayingColumn
                 track={currentTrack}
-                compact={!wide && isQueue}
+                compact={!wide && isQueue && viewport.queueLayout === "split"}
+                stackedWithQueue={!wide && isQueue && viewport.queueLayout === "stacked"}
                 artworkHidden={playerColors.style === "immersive"}
                 onOpenEqualizer={() => setEqOpen(true)}
               />
@@ -409,12 +454,14 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
                   <motion.div
                     key="queue-pane"
                     data-sheet-drag-ignore
-                    initial={{ opacity: 0, x: 48 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: 48 }}
+                    initial={{ opacity: 0, x: viewport.queueLayout === "stacked" ? 0 : 48, y: viewport.queueLayout === "stacked" ? 24 : 0 }}
+                    animate={{ opacity: 1, x: 0, y: 0 }}
+                    exit={{ opacity: 0, x: viewport.queueLayout === "stacked" ? 0 : 48, y: viewport.queueLayout === "stacked" ? 24 : 0 }}
                     transition={LAYOUT_SPRING}
                     style={paneSurface}
-                    className="flex min-h-0 w-1/2 flex-col rounded-2xl surface-panel p-4 transition-colors duration-500 ease-out"
+                    className={`flex min-h-0 flex-col rounded-2xl surface-panel transition-colors duration-500 ease-out ${
+                      viewport.queueLayout === "stacked" ? "w-full flex-1 p-3" : "w-1/2 p-4"
+                    }`}
                   >
                     <MusicQueuePane />
                   </motion.div>

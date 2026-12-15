@@ -14,8 +14,9 @@ vi.mock("react-router-dom", () => ({
   useNavigate: () => mockNavigate,
 }));
 
+const mockElementSize = vi.fn(() => ({ width: 600, height: 800 }));
 vi.mock("../../../lib/useElementSize", () => ({
-  useElementSize: () => ({ width: 600, height: 800 }),
+  useElementSize: () => mockElementSize(),
 }));
 
 vi.mock("../../../store/useDownloadsLibraryStore", () => ({
@@ -57,6 +58,7 @@ describe("NowPlayingColumn multi-artist navigation", () => {
     document.body.append(host);
     root = createRoot(host);
     mockNavigate.mockClear();
+    mockElementSize.mockReturnValue({ width: 600, height: 800 });
 
     useLikesStore.setState({ items: [], loaded: true, load: vi.fn() });
     useMusicPlayerStore.setState({
@@ -125,5 +127,35 @@ describe("NowPlayingColumn multi-artist navigation", () => {
 
     expect(closeOverlay).toHaveBeenCalledTimes(1);
     expect(mockNavigate).toHaveBeenCalledWith("/music/artist/UC-divine");
+  });
+
+  it("shrinks artwork on short height and keeps transport and seek controls rendered in reserved space", () => {
+    mockElementSize.mockReturnValue({ width: 640, height: 320 });
+
+    act(() => {
+      root.render(createElement(NowPlayingColumn, { track: sampleTrack, compact: false, artworkHidden: false, onOpenEqualizer: vi.fn() }));
+    });
+
+    const column = host.querySelector<HTMLElement>("[data-player-density]");
+    expect(column?.dataset.playerDensity).toBe("tight");
+    expect(column?.dataset.artVisible).toBe("true");
+    expect(Number(column?.dataset.artSize)).toBeLessThanOrEqual(320 - 196);
+    expect(host.querySelector("[data-player-controls-reserved='true']")).not.toBeNull();
+    expect(host.querySelector("[data-player-transport-size='sm']")).not.toBeNull();
+    expect(host.querySelector("button[aria-label='Play'], button[aria-label='Pause']")).not.toBeNull();
+  });
+
+  it("hides artwork on ultra-short height and stacks seek times on narrow width", () => {
+    mockElementSize.mockReturnValue({ width: 320, height: 220 });
+
+    act(() => {
+      root.render(createElement(NowPlayingColumn, { track: sampleTrack, compact: false, artworkHidden: false, onOpenEqualizer: vi.fn() }));
+    });
+
+    const column = host.querySelector<HTMLElement>("[data-player-density]");
+    expect(column?.dataset.artVisible).toBe("false");
+    expect(column?.dataset.artSize).toBe("0");
+    expect(host.querySelector("[data-scrubber-layout='stacked']")).not.toBeNull();
+    expect(host.querySelector("[data-player-transport-size='sm']")).not.toBeNull();
   });
 });

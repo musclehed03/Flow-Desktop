@@ -10,6 +10,7 @@ interface MusicScrubberProps {
   size?: "sm" | "lg";
   variant?: "bar" | "edge";
   showTimes?: boolean;
+  stackedTimes?: boolean;
   countdown?: boolean;
   className?: string;
   expressive?: boolean;
@@ -19,6 +20,7 @@ export function MusicScrubber({
   size = "sm",
   variant = "bar",
   showTimes = false,
+  stackedTimes = false,
   countdown = false,
   className = "",
   expressive = false,
@@ -39,6 +41,7 @@ export function MusicScrubber({
       size={size}
       variant={variant}
       showTimes={showTimes}
+      stackedTimes={stackedTimes}
       countdown={countdown}
       className={className}
       expressive={expressive}

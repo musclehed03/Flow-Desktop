@@ -111,7 +111,12 @@ export function SplitTransport({ size, playing, loading, onPrevious, onTogglePla
 
   // Media controls run left to right in every language, as the timeline above them does.
   return (
-    <div dir="ltr" className="flex max-w-full shrink-0 items-stretch" style={{ gap: SPLIT_GAP, height: sizes.height, width }}>
+    <div
+      dir="ltr"
+      data-split-transport-size={size}
+      className="flex min-w-0 max-w-full shrink items-stretch"
+      style={{ gap: SPLIT_GAP, height: sizes.height, width: `min(100%, ${width}px)` }}
+    >
       {parts.map(button)}
     </div>
   );

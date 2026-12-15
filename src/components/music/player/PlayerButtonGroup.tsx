@@ -1,5 +1,7 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type CSSProperties, type ReactNode } from "react";
 import { motion } from "framer-motion";
+
+import { getToolbarButtonMetrics, type ToolbarButtonMetrics, type ToolbarDensity } from "../../../lib/music/playerLayout";
 
 /**
  * The full player's top row as an M3 Expressive button group, after Android's player controls:
@@ -7,50 +9,70 @@ import { motion } from "framer-motion";
  * pressed one widens and squares its corners while its neighbours give way, on an elastic spring.
  */
 
-const SIZE = 44;
-const PRESSED = 56;
-const GIVING_WAY = 40;
-const ROUND = SIZE / 2;
-const PRESSED_CORNER = 14;
 // Android's elastic spec: damping ratio 0.62 at stiffness 720.
 const ELASTIC = { type: "spring", stiffness: 720, damping: 2 * 0.62 * Math.sqrt(720), mass: 1 } as const;
+const DEFAULT_METRICS = getToolbarButtonMetrics("regular");
 
 /** The button inside an item: it fills the item and takes the item's animated corners. */
 export const GROUP_BUTTON =
-  "grid h-11 w-full place-items-center rounded-[var(--group-corner)] bg-[var(--player-tonal)] text-[var(--player-ink)] transition-colors duration-200 ease-out hover:bg-[var(--player-tonal-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--player-primary)]";
+  "grid h-[var(--group-item-size,2.75rem)] w-full place-items-center rounded-[var(--group-corner)] bg-[var(--player-tonal)] text-[var(--player-ink)] transition-colors duration-200 ease-out hover:bg-[var(--player-tonal-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--player-primary)]";
 /** A switched-on toggle fills with the control colour, as the play button does, so it stands out from the row. */
 export const GROUP_BUTTON_ACTIVE =
-  "grid h-11 w-full place-items-center rounded-[var(--group-corner)] bg-[var(--player-primary)] text-[var(--player-on-primary)] transition-colors duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--player-primary)]";
+  "grid h-[var(--group-item-size,2.75rem)] w-full place-items-center rounded-[var(--group-corner)] bg-[var(--player-primary)] text-[var(--player-on-primary)] transition-colors duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--player-primary)]";
 /** HapticButton's own shrink is left out: here the press is the width and shape. */
 export const NO_TAP_SCALE = { scale: 1 };
 
-const Pressed = createContext<{ pressed: string | null; setPressed: (update: (id: string | null) => string | null) => void }>({
+const GroupContext = createContext<{
+  pressed: string | null;
+  setPressed: (update: (id: string | null) => string | null) => void;
+  metrics: ToolbarButtonMetrics;
+}>({
   pressed: null,
   setPressed: () => {},
+  metrics: DEFAULT_METRICS,
 });
 
-export function PlayerButtonGroup({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function PlayerButtonGroup({
+  children,
+  className = "",
+  density = "regular",
+  wrap = false,
+}: {
+  children: ReactNode;
+  className?: string;
+  density?: ToolbarDensity;
+  wrap?: boolean;
+}) {
   const [pressed, setPressed] = useState<string | null>(null);
+  const metrics = getToolbarButtonMetrics(density);
+  const style = { "--group-item-size": `${metrics.size}px` } as CSSProperties;
   return (
-    <Pressed.Provider value={{ pressed, setPressed }}>
-      <div role="group" className={`flex items-center gap-1.5 ${className}`}>
+    <GroupContext.Provider value={{ pressed, setPressed, metrics }}>
+      <div
+        role="group"
+        data-toolbar-density={density}
+        data-toolbar-wrap={wrap ? "true" : "false"}
+        style={style}
+        className={`flex items-center ${density === "tight" ? "gap-1" : "gap-1.5"} ${wrap ? "flex-wrap" : "flex-nowrap"} ${className}`}
+      >
         {children}
       </div>
-    </Pressed.Provider>
+    </GroupContext.Provider>
   );
 }
 
 /** One slot of the group. Anything can sit in it; an item whose button renders nothing takes no space. */
 export function GroupItem({ id, children, className = "" }: { id: string; children: ReactNode; className?: string }) {
-  const { pressed, setPressed } = useContext(Pressed);
+  const { pressed, setPressed, metrics } = useContext(GroupContext);
   const isPressed = pressed === id;
   const release = () => setPressed((current) => (current === id ? null : current));
   return (
     <motion.div
       initial={false}
       animate={{
-        width: isPressed ? PRESSED : pressed ? GIVING_WAY : SIZE,
-        "--group-corner": `${isPressed ? PRESSED_CORNER : ROUND}px`,
+        width: isPressed ? metrics.pressed : pressed ? metrics.givingWay : metrics.size,
+        height: metrics.size,
+        "--group-corner": `${isPressed ? metrics.pressedCorner : metrics.round}px`,
       }}
       transition={ELASTIC}
       // Only the slot's own button presses it: a menu or popover it opens is drawn inside the slot too.
@@ -62,7 +84,7 @@ export function GroupItem({ id, children, className = "" }: { id: string; childr
       onPointerLeave={release}
       onPointerCancel={release}
       data-pressed={isPressed || undefined}
-      className={`relative h-11 shrink-0 empty:hidden ${className}`}
+      className={`relative shrink-0 empty:hidden ${className}`}
     >
       {children}
     </motion.div>

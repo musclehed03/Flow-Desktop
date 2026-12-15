@@ -39,4 +39,29 @@ describe("player button group", () => {
     expect(slot.hasAttribute("data-pressed")).toBe(false);
     await act(async () => root.unmount());
   });
+
+  it("applies compact/tight density scaling and flex-wrap when requested", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () =>
+      root.render(
+        createElement(PlayerButtonGroup, {
+          density: "tight",
+          wrap: true,
+          children: createElement(GroupItem, {
+            id: "btn",
+            children: createElement("button", { type: "button" }, "Btn"),
+          }),
+        }),
+      ),
+    );
+    const group = host.querySelector<HTMLElement>("[role=group]")!;
+    expect(group.dataset.toolbarDensity).toBe("tight");
+    expect(group.dataset.toolbarWrap).toBe("true");
+    expect(group.className).toContain("flex-wrap");
+    expect(group.style.getPropertyValue("--group-item-size")).toBe("34px");
+    await act(async () => root.unmount());
+    host.remove();
+  });
 });

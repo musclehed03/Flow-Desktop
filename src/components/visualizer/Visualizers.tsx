@@ -55,12 +55,12 @@ export function VisualizerToggle({ surface }: { surface: 'music' | 'video' }) {
     <AudioLines size={18} />
   </button>;
 }
-export function VisualizerArtwork({ children }: { children: ReactNode }) {
+export function VisualizerArtwork({ children, size }: { children: ReactNode; size?: number }) {
   const [config] = useVisualizerConfig();
   const [simple] = useBoolPref(SETTINGS.SIMPLIFIED_VIEW_ENABLED);
   const [focus] = useBoolPref(SETTINGS.SENSORY_FOCUS_ENABLED);
   return config.enabled && config.mode === 'inline' && !simple && !focus
-    ? <div className="aspect-square w-[min(480px,50vh,40vw)]"><VisualizerCanvas config={config} surface="music" /></div> : children;
+    ? <div className={size ? "aspect-square shrink-0" : "aspect-square w-[min(480px,50vh,40vw)]"} style={size ? { width: size, height: size } : undefined}><VisualizerCanvas config={config} surface="music" /></div> : children;
 }
 
 export function Visualizers() {
