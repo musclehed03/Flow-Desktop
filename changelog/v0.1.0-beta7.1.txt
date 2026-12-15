@@ -1,0 +1,13 @@
+FLOW DESKTOP CHANGE LOG
+VERSION: 0.1.0-beta7.1
+DATE: 2026-12-15
+STATUS: PRE-RELEASE
+
+ABOUT
+Flow — Dollhouse Deviants Tuned. Privacy-first YouTube and YouTube Music client, no account, no ads, no analytics, no telemetry.
+
+FIXED
+- Google Cast no longer crashes on connect: Cast TLS now uses an explicit ring crypto provider instead of panicking when both ring and aws-lc-rs are present.
+- Cast prefers progressive MP4 streams first, so Chromecast playback starts instead of stalling on formats it cannot play.
+- Cast receiver never shows the bare generic app-name screen: artwork, title and artist stay on the TV until video is actually playing, and render from cast state even before load metadata arrives.
+- Cast failures now log by stage (discovery, connect, load, playback) with detailed receiver error codes, so a failed cast says where it failed.
