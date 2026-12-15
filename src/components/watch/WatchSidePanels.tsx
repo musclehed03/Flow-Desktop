@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { Suspense, lazy, useEffect, type ReactNode } from "react";
-import { MessageSquareText } from "lucide-react";
+import { ListVideo, MessageSquareText } from "lucide-react";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useFullscreenPanelHost } from "../../lib/fullscreenPanelHost";
 import { useLingeringValue } from "../../lib/useLingeringValue";
@@ -45,6 +45,9 @@ export function WatchSidePanels({ videoId, chat, commentsAvailable, chapters, au
   const isChaptersPanelOpen = usePlayerStore((s) => s.isChaptersPanelOpen);
   const setIsChaptersPanelOpen = usePlayerStore((s) => s.setIsChaptersPanelOpen);
   const isQueuePanelOpen = usePlayerStore((s) => s.isQueuePanelOpen);
+  const setIsQueuePanelOpen = usePlayerStore((s) => s.setIsQueuePanelOpen);
+  const upcomingCount = usePlayerStore((s) => (s.currentIndex >= 0 ? Math.max(0, s.queue.length - s.currentIndex - 1) : s.queue.length));
+  const nextQueuedVideo = usePlayerStore((s) => (s.currentIndex >= 0 ? s.queue[s.currentIndex + 1] ?? null : s.queue[0] ?? null));
   const queueAvailable = usePlayerStore((s) => s.queue.length > 1 || s.playlistContext !== null);
   const setIsLiveChatAvailable = usePlayerStore((s) => s.setIsLiveChatAvailable);
   const setIsCommentsAvailable = usePlayerStore((s) => s.setIsCommentsAvailable);
@@ -136,11 +139,28 @@ export function WatchSidePanels({ videoId, chat, commentsAvailable, chapters, au
             {getString(chat.isReplay ? "live_chat_replay_show" : "live_chat_show")}
           </button>
         ))}
-      {isQueuePanelOpen && (
+      {isQueuePanelOpen ? (
         <div className={SIDEBAR_PANEL}>
           <QueuePanel />
         </div>
-      )}
+      ) : nextQueuedVideo ? (
+        <button
+          type="button"
+          data-watch-up-next="true"
+          onClick={() => setIsQueuePanelOpen(true)}
+          className="flex w-full shrink-0 items-center justify-between gap-3 rounded-2xl border border-chrome-neutral-800 bg-surface-container-low px-4 py-3 text-start transition-colors duration-200 ease-out hover:bg-surface-container-high focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block text-[11px] font-semibold uppercase tracking-widest text-chrome-neutral-400">
+              {getString("player_up_next")} · {getString("queue_upcoming_count", upcomingCount)}
+            </span>
+            <span dir="auto" className="mt-0.5 block truncate text-sm font-medium text-chrome-neutral-100">
+              {nextQueuedVideo.title || getString("player_up_next")}
+            </span>
+          </span>
+          <ListVideo size={18} className="shrink-0 text-chrome-neutral-400" aria-hidden="true" />
+        </button>
+      ) : null}
       {isChaptersPanelOpen && <div className={SIDEBAR_PANEL}>{chaptersPanel}</div>}
     </>
   );

@@ -1,7 +1,7 @@
 import { videoTrackReason } from "../../lib/musicVideoProvenance";
 import { TrackReason } from "../radio/TrackReason";
 import { GeniusControls } from "../radio/GeniusControls";
-import { useMemo, useRef } from "react";
+import { Fragment, useMemo, useRef } from "react";
 import {
   GripHorizontal,
   ListVideo,
@@ -31,6 +31,7 @@ import { resolveDragMove, sortableRowStyle, useListDragSensors } from "../../lib
 import { usePlayerStore, type RepeatMode } from "../../store/usePlayerStore";
 import { clearPlayer } from "../../lib/player/clearPlayer";
 import { useDismissOnOutsideInteraction } from "../../lib/useDismissOnOutsideInteraction";
+import { useUpcomingAutoplay } from "../../lib/useUpcomingAutoplay";
 import type { VideoSummary } from "../../types/video";
 import { useOriginalTitle } from "../../lib/useOriginalTitle";
 
@@ -171,6 +172,7 @@ export function QueuePanel() {
   const isShuffle = usePlayerStore((state) => state.isShuffle);
   const setIsQueuePanelOpen = usePlayerStore((state) => state.setIsQueuePanelOpen);
   const playQueueItem = usePlayerStore((state) => state.playQueueItem);
+  const playNext = usePlayerStore((state) => state.playNext);
   const removeFromQueue = usePlayerStore((state) => state.removeFromQueue);
   const detachFromPlaylist = usePlayerStore((state) => state.detachFromPlaylist);
   const leavingQueueId = usePlayerStore((state) => state.leavingQueueId);
@@ -184,6 +186,8 @@ export function QueuePanel() {
   });
 
   const upcomingCount = Math.max(0, queue.length - currentIndex - 1);
+  const firstUpcomingIndex = currentIndex + 1;
+  const upcomingAutoplay = useUpcomingAutoplay();
 
   // Hand-added items sit in the queue but aren't part of the playlist, nor is a playing one taken out of it.
   const isPlaylistItem = (item: VideoSummary) => !manualQueueIds.has(item.id) && item.id !== leavingQueueId;
@@ -336,18 +340,52 @@ export function QueuePanel() {
             <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
               <div className="divide-y divide-outline-soft">
                 {queue.map((video, index) => (
-                  <QueueRow
-                    key={video.id}
-                    video={video}
-                    index={index}
-                    isCurrent={index === currentIndex}
-                    isManual={manualQueueIds.has(video.id)}
-                    canRemove={index !== currentIndex || leavesPlaylist(video)}
-                    onPlay={playQueueItem}
-                    onRemove={handleRemove}
-                  />
+                  <Fragment key={video.id}>
+                    {index === firstUpcomingIndex && upcomingCount > 0 && (
+                      <div
+                        data-queue-up-next-header="true"
+                        className="flex items-center justify-between bg-surface-container-low/80 px-4 py-2 text-[11px] font-semibold uppercase tracking-widest text-chrome-neutral-400"
+                      >
+                        <span>{getString("player_up_next")}</span>
+                        <span className="font-mono text-chrome-neutral-500">{upcomingCount}</span>
+                      </div>
+                    )}
+                    <QueueRow
+                      video={video}
+                      index={index}
+                      isCurrent={index === currentIndex}
+                      isManual={manualQueueIds.has(video.id)}
+                      canRemove={index !== currentIndex || leavesPlaylist(video)}
+                      onPlay={playQueueItem}
+                      onRemove={handleRemove}
+                    />
+                  </Fragment>
                 ))}
               </div>
+              {upcomingCount === 0 && upcomingAutoplay && (
+                <div data-queue-up-next-autoplay="true" className="border-t border-outline-soft">
+                  <div className="px-4 py-2 text-[11px] font-semibold uppercase tracking-widest text-chrome-neutral-400">
+                    {getString("player_up_next")}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => playNext(true)}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-start transition-colors hover:bg-surface-container-high"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span dir="auto" className="block line-clamp-2 text-sm font-medium leading-snug text-chrome-neutral-100">
+                        {upcomingAutoplay.title || getString("player_up_next")}
+                      </span>
+                      {upcomingAutoplay.channelName && (
+                        <span dir="auto" className="mt-0.5 block truncate text-xs text-chrome-neutral-500">
+                          {upcomingAutoplay.channelName}
+                        </span>
+                      )}
+                    </span>
+                    <Play className="h-4 w-4 shrink-0 text-chrome-neutral-400" />
+                  </button>
+                </div>
+              )}
             </SortableContext>
           </DndContext>
         )}

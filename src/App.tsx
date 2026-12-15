@@ -196,7 +196,7 @@ function App() {
     about four times a second for the whole of playback.
   */
   const addToQueue = usePlayerStore((s) => s.addToQueue);
-  const setQueue = usePlayerStore((s) => s.setQueue);
+  const openVideo = usePlayerStore((s) => s.openVideo);
   const navigate = useNavigate();
   const location = useLocation();
   const musicPlayerOpen = useMusicPlayerStore((s) => s.currentTrack !== null && s.viewState !== "dock");
@@ -294,9 +294,9 @@ function App() {
   */
   const handlePlayVideo = useCallback((video: VideoSummary) => {
     armStartPausedFor(video.id);
-    setQueue([video], 0);
+    openVideo(video);
     navigate(`/watch/${video.id}`);
-  }, [setQueue, navigate]);
+  }, [openVideo, navigate]);
 
   const handleAddToQueue = useCallback((video: VideoSummary) => {
     addToQueue(video);

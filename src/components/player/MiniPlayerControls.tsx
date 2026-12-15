@@ -10,6 +10,7 @@ import {
   watchBarSteps,
 } from "../../lib/playerProgress";
 import { getString } from "../../lib/i18n/index";
+import { useNextOnSkip } from "../../lib/useNextOnSkip";
 import { VisualizerToggle } from "../visualizer/Visualizers";
 import { PlayerTransportControls, PlayerVolumeControl } from "./SharedPlayerControls";
 import { usePlayerButton } from "../../lib/playerButtons";
@@ -62,6 +63,8 @@ export const MiniPlayerControls: React.FC<MiniPlayerControlsProps> = ({
   const setVolume = usePlayerStore((s) => s.setVolume);
   const setMuted = usePlayerStore((s) => s.setMuted);
   const isQueuePanelOpen = usePlayerStore((s) => s.isQueuePanelOpen);
+  const upcomingCount = usePlayerStore((s) => (s.currentIndex >= 0 ? Math.max(0, s.queue.length - s.currentIndex - 1) : s.queue.length));
+  const nextVideo = useNextOnSkip();
 
   const trackRef = useRef<HTMLDivElement>(null);
   const fillRef = useRef<HTMLDivElement>(null);
@@ -120,8 +123,9 @@ export const MiniPlayerControls: React.FC<MiniPlayerControlsProps> = ({
     "grid h-8 w-8 place-items-center rounded-full text-chrome-white/90 transition-colors hover:bg-chrome-white/15";
   const openQueue = () => {
     const player = usePlayerStore.getState();
-    player.setIsQueuePanelOpen(!player.isQueuePanelOpen);
-    if (!player.isQueuePanelOpen) {
+    const nextOpen = !player.isQueuePanelOpen;
+    player.setIsQueuePanelOpen(nextOpen);
+    if (nextOpen) {
       player.expandVideoPlayer();
       window.dispatchEvent(new CustomEvent("flow-video-expand-request"));
     }
@@ -138,6 +142,27 @@ export const MiniPlayerControls: React.FC<MiniPlayerControlsProps> = ({
       )}
     >
       <div className="pointer-events-auto" data-drag-ignore="true" onClick={(event) => event.stopPropagation()}>
+        {nextVideo && (
+          <button
+            type="button"
+            data-mini-up-next="true"
+            onClick={openQueue}
+            title={`${getString("player_up_next")}: ${nextVideo.title || getString("player_up_next")}`}
+            className="mb-1 flex w-full items-center gap-1.5 rounded-lg bg-chrome-black/50 px-2 py-1 text-start text-[11px] text-chrome-white/90 transition-colors hover:bg-chrome-black/75"
+          >
+            <span className="shrink-0 font-semibold uppercase tracking-wide text-primary">
+              {getString("player_up_next")}
+            </span>
+            <span dir="auto" className="min-w-0 flex-1 truncate text-chrome-white/90">
+              {nextVideo.title || getString("player_up_next")}
+            </span>
+            {upcomingCount > 0 && (
+              <span className="shrink-0 rounded-full bg-chrome-white/15 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                {upcomingCount}
+              </span>
+            )}
+          </button>
+        )}
         {/* Progress bar */}
         <div
           ref={trackRef} role="slider" tabIndex={0} aria-label={getString('sensory_player_seek')}

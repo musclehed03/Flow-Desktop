@@ -9,7 +9,7 @@ export function useOpenTrailer() {
   const navigate = useNavigate();
   return useCallback(
     (trailer: { key: string; name: string }, titleName: string) => {
-      usePlayerStore.getState().setQueue([trailerQueueItem(trailer.key, trailer.name || titleName)], 0);
+      usePlayerStore.getState().openVideo(trailerQueueItem(trailer.key, trailer.name || titleName));
       navigate(`/watch/${trailer.key}`);
     },
     [navigate],

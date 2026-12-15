@@ -28,6 +28,6 @@ export function useWatchQueue(
     }
     // Cold opens resolve immediately from an ID; optional metadata arrives later.
     resetError();
-    store.setQueue([offlineVideo ?? { id: videoId, title: "", channelName: "" }], 0);
+    store.openVideo(offlineVideo ?? { id: videoId, title: "", channelName: "" });
   }, [videoId, currentVideo, retryNonce, offlineVideo, resetError]);
 }

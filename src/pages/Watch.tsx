@@ -43,6 +43,7 @@ export function Watch() {
 
   const currentVideo = usePlayerStore((s) => s.currentVideo);
   const setQueue = usePlayerStore((s) => s.setQueue);
+  const openVideo = usePlayerStore((s) => s.openVideo);
   const playQueueItem = usePlayerStore((s) => s.playQueueItem);
   const enrichCurrentVideo = usePlayerStore((s) => s.enrichCurrentVideo);
   const dearrowData = usePlayerStore((s) => s.dearrowData);
@@ -93,7 +94,7 @@ export function Watch() {
       playQueueItem(action.index);
     } else if (action.kind === "play-offline" && offlineRecord) {
       setPageError(null);
-      setQueue([downloadRecordToVideo(offlineRecord)], 0);
+      openVideo(downloadRecordToVideo(offlineRecord));
     } else if (action.kind === "play-stub" && videoId) {
       // A cold open — a deep link, a reload, a notification — knows the id and
       // nothing else. Playback needs only the id, so the player is handed a stub
@@ -101,9 +102,9 @@ export function Watch() {
       // the details request below once it answers. The old order made every cold
       // open pay for metadata before the first byte.
       setPageError(null);
-      setQueue([{ id: videoId, title: "", channelName: "" }], 0);
+      openVideo({ id: videoId, title: "", channelName: "" });
     }
-  }, [videoId, currentVideo, playQueueItem, setQueue, retryNonce, offlineRecord]);
+  }, [videoId, currentVideo, playQueueItem, openVideo, retryNonce, offlineRecord]);
 
   // Fills in the stub a cold open started with. Details are fetched once, by the
   // effect below, so this never costs a request of its own.
@@ -215,7 +216,7 @@ export function Watch() {
           }
         }
         if (item.videoId) {
-          setQueue([relatedItemToVideoSummary(item)], 0);
+          openVideo(relatedItemToVideoSummary(item));
           navigate(`/watch/${item.videoId}`);
         }
         return;
@@ -223,10 +224,10 @@ export function Watch() {
 
       const targetVideoId = item.videoId || item.id;
       armStartPausedFor(targetVideoId);
-      setQueue([relatedItemToVideoSummary(item)], 0);
+      openVideo(relatedItemToVideoSummary(item));
       navigate(`/watch/${targetVideoId}`);
     },
-    [navigate, setQueue],
+    [navigate, openVideo, setQueue],
   );
 
   const canRetryWithProxy = useAppSettingsStore(

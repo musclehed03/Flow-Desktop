@@ -27,11 +27,11 @@ export function ContinueWatchingMini() {
 
   const playInMiniPlayer = () => {
     const player = usePlayerStore.getState();
-    player.setQueue([video], 0);
+    player.openVideo(video);
     player.enterVideoPip("manual");
   };
   const openWatchPage = () => {
-    usePlayerStore.getState().setQueue([video], 0);
+    usePlayerStore.getState().openVideo(video);
     navigate(`/watch/${video.id}`);
   };
 

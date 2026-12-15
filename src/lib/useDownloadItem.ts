@@ -26,7 +26,7 @@ export function useDownloadItemArtwork(progress: DownloadProgress): string | nul
 /** What a finished download's card can do: play the saved file, or show it on disk. */
 export function useDownloadItemActions() {
   const navigate = useNavigate();
-  const setQueue = usePlayerStore((state) => state.setQueue);
+  const openVideo = usePlayerStore((state) => state.openVideo);
   const playQueue = useMusicPlayerStore((state) => state.playQueue);
 
   const play = (progress: DownloadProgress) => {
@@ -34,7 +34,7 @@ export function useDownloadItemActions() {
     if (!record) return;
     if (record.mediaKind === "video") {
       const video = downloadRecordToVideo(record);
-      setQueue([video], 0);
+      openVideo(video);
       navigate(`/watch/${video.id}`);
     } else {
       void playQueue([downloadRecordToSong(record)], 0);

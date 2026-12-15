@@ -32,8 +32,8 @@ export function usePipController() {
   // once Flow itself is off screen.
   const popoutOnMinimize = useAppSettingsStore(
     (s) =>
-      s.values[SETTINGS.PIP_SEPARATE_WINDOW] !== "false" &&
-      s.values[SETTINGS.PIP_ON_MINIMIZE] !== "false",
+      s.values[SETTINGS.PIP_SEPARATE_WINDOW] === "true" &&
+      s.values[SETTINGS.PIP_ON_MINIMIZE] === "true",
   );
   // Read through refs: the listeners are registered once, and re-registering
   // them on every route change would drop events mid-swap.

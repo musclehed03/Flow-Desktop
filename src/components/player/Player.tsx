@@ -515,7 +515,7 @@ export const Player: React.FC<PlayerProps> = ({
   // still playing out loud; user mute and volume stay untouched.
   const isHandoffSilent = usePlayerStore((state) => state.isHandoffSilent);
   const manualPipButtonEnabled = useAppSettingsStore((state) => state.values[SETTINGS.MANUAL_PIP_BUTTON_ENABLED] !== "false");
-  const popoutPipEnabled = useAppSettingsStore((state) => state.values[SETTINGS.PIP_SEPARATE_WINDOW] !== "false");
+  const popoutPipEnabled = useAppSettingsStore((state) => state.values[SETTINGS.PIP_SEPARATE_WINDOW] === "true");
   const miniPlayerShowSkipControls = useAppSettingsStore((state) => state.values[SETTINGS.MINI_PLAYER_SHOW_SKIP_CONTROLS] !== "false");
   const miniPlayerShowNextPrevControls = useAppSettingsStore((state) => state.values[SETTINGS.MINI_PLAYER_SHOW_NEXT_PREV_CONTROLS] !== "false");
   const showFullscreenTitle = useAppSettingsStore((state) => state.values[SETTINGS.SHOW_FULLSCREEN_TITLE] === "true");

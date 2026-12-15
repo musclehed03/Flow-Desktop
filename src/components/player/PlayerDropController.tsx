@@ -56,7 +56,7 @@ export function PlayerDropController() {
         await importDroppedVideo(video, getString('playerDrop_playlistName'), getString('playerDrop_playlistDescription'));
         showToast({ message: getString('playerDrop_imported') });
       } else {
-        usePlayerStore.getState().setQueue([video], 0);
+        usePlayerStore.getState().openVideo(video);
         navigate(`/watch/${video.id}`);
       }
       setPending(null);

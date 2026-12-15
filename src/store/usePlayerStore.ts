@@ -141,6 +141,8 @@ export interface PlayerState {
   queueAdvanceVideoId: string | null;
   /** Videos added with Add to queue during a playlist: they play next and are never saved to it. */
   manualQueueIds: Set<string>;
+  /** Videos explicitly queued by the user (plain or playlist), preserved across watch-nav and dismiss. */
+  userQueuedIds: Set<string>;
   /** The playing video, taken out of its playlist: it leaves the queue once playback moves on. */
   leavingQueueId: string | null;
   playMode: PlayMode;
@@ -200,6 +202,8 @@ export interface PlayerState {
     playlistContext?: PlaylistContext | null,
     unshuffledQueue?: VideoSummary[] | null,
   ) => void;
+  /** Opens a single video for watch navigation while preserving upcoming manually queued videos. */
+  openVideo: (video: VideoSummary) => void;
   restoreSession: (queue: VideoSummary[], currentIndex: number, position: number, autoplay: boolean) => void;
   /** Replaces the queue around the video playing, which carries on; it goes first when `videos` leaves it out. */
   replaceQueue: (videos: VideoSummary[]) => void;
@@ -339,6 +343,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   unshuffledQueue: null,
   queueAdvanceVideoId: null,
   manualQueueIds: new Set<string>(),
+  userQueuedIds: new Set<string>(),
   leavingQueueId: null,
   playMode: "video",
   currentTime: 0,
@@ -452,6 +457,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentIndex: Math.max(0, at),
       playlistContext: null,
       manualQueueIds: new Set<string>(),
+      userQueuedIds: new Set<string>(),
       leavingQueueId: null,
       unshuffledQueue: isShuffle ? queue : null,
     });
@@ -488,6 +494,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       isShuffle: unshuffledQueue !== null,
       unshuffledQueue: unshuffledQueue && appendUniqueVideos([], unshuffledQueue),
       manualQueueIds: new Set<string>(),
+      userQueuedIds: new Set<string>(),
       leavingQueueId: null,
       currentVideo: nextVideo,
       ...openPlayingUnlessArmed(get(), nextVideo?.id ?? null),
@@ -507,6 +514,28 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // and the watch page's own mount instead of following them.
     if (nextVideo && shouldAllowVideoPreload(getSettingValue(SETTINGS.AUDIO_ONLY_MODE) === "true")) {
       prefetchStreamInfo(nextVideo.id);
+    }
+  },
+
+  openVideo: (video) => {
+    if (remoteControl()) {
+      get().setQueue([video], 0);
+      return;
+    }
+    const { queue, currentIndex, manualQueueIds, userQueuedIds } = get();
+    const preserved = queue
+      .slice(currentIndex + 1)
+      .filter((item) => (userQueuedIds.has(item.id) || manualQueueIds.has(item.id)) && item.id !== video.id);
+    get().setQueue([video, ...preserved], 0);
+    if (preserved.length > 0) {
+      const preservedIds = new Set(preserved.map((item) => item.id));
+      const preservedManual = new Set(
+        preserved.filter((item) => manualQueueIds.has(item.id)).map((item) => item.id),
+      );
+      set({
+        userQueuedIds: preservedIds,
+        manualQueueIds: preservedManual,
+      });
     }
   },
 
@@ -542,10 +571,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const replay = geniusEnabled() && sessionPlayed().includes(video.id);
     allowReplay(video.id);
     set({ playedIds: get().playedIds.filter((id) => id !== video.id) });
-    const { queue, currentVideo, currentIndex, playlistContext, manualQueueIds } = get();
+    const { queue, currentVideo, currentIndex, playlistContext, manualQueueIds, userQueuedIds } = get();
     const idle = !currentVideo || currentIndex < 0;
     if (!replay && (queue.some((item) => item.id === video.id) || currentVideo?.id === video.id)) {
-      if (idle && queue.length > 0) get().playQueueItem(0);
+      if (idle && queue.length > 0) {
+        get().playQueueItem(0);
+        get().enterVideoPip("auto");
+      }
       return showQueueFeedback("duplicate");
     }
 
@@ -558,10 +590,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     // The queue and chapters panels share one slot.
     const openQueuePanel = { isQueuePanelOpen: true, isChaptersPanelOpen: false };
+    const nextUserQueued = new Set(userQueuedIds).add(video.id);
 
     if (queue.length === 0 && currentVideo) {
-      set({ queue: [currentVideo, video], currentIndex: 0, ...openQueuePanel });
-      if (idle) get().playQueueItem(0);
+      set({ queue: [currentVideo, video], currentIndex: 0, userQueuedIds: nextUserQueued, ...openQueuePanel });
+      if (idle) {
+        get().playQueueItem(0);
+        get().enterVideoPip("auto");
+      }
       return showQueueFeedback("added");
     }
 
@@ -575,6 +611,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       set({
         queue: nextQueue,
         manualQueueIds: new Set(manualQueueIds).add(video.id),
+        userQueuedIds: nextUserQueued,
         ...openQueuePanel,
       });
       return showQueueFeedback("added");
@@ -584,16 +621,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({
       queue: nextQueue,
       currentIndex: currentVideo && currentIndex < 0 ? 0 : currentIndex,
+      userQueuedIds: nextUserQueued,
       ...openQueuePanel,
     });
-    if (idle) get().playQueueItem(0);
+    if (idle) {
+      get().playQueueItem(0);
+      get().enterVideoPip("auto");
+    }
     return showQueueFeedback("added");
   },
 
   playNextInQueue: (video) => {
     allowReplay(video.id);
     set({ playedIds: get().playedIds.filter((id) => id !== video.id) });
-    const { currentVideo, queue, currentIndex } = get();
+    const { currentVideo, queue, currentIndex, userQueuedIds } = get();
     if (!currentVideo || currentIndex < 0) return get().addToQueue(video);
     if (currentVideo.id === video.id) return showQueueFeedback("duplicate");
 
@@ -604,7 +645,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       nextCurrentIndex = 0;
     }
     nextQueue.splice(nextCurrentIndex + 1, 0, video);
-    set({ queue: nextQueue, currentIndex: nextCurrentIndex });
+    set({
+      queue: nextQueue,
+      currentIndex: nextCurrentIndex,
+      userQueuedIds: new Set(userQueuedIds).add(video.id),
+    });
     return showQueueFeedback("added");
   },
 
@@ -614,10 +659,26 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       remote.command("queue", { queue: queueWith(remote, [video.id], true) });
       return "added";
     }
-    const { queue, currentVideo, currentIndex, manualQueueIds } = get();
+    const { queue, currentVideo, currentIndex, manualQueueIds, userQueuedIds } = get();
     if (currentVideo?.id === video.id) return "duplicate";
     if (queue.length === 0 && !currentVideo) {
       get().setQueue([video], 0);
+      get().enterVideoPip("auto");
+      return "added";
+    }
+    if (!currentVideo && queue.length > 0) {
+      const rest = queue.filter((item) => item.id !== video.id);
+      const nextUserQueued = new Set(userQueuedIds).add(video.id);
+      const nextManual = new Set(manualQueueIds).add(video.id);
+      set({
+        queue: [video, ...rest],
+        currentIndex: 0,
+        manualQueueIds: nextManual,
+        userQueuedIds: nextUserQueued,
+        isQueuePanelOpen: true,
+        isChaptersPanelOpen: false,
+      });
+      get().playQueueItem(0);
       get().enterVideoPip("auto");
       return "added";
     }
@@ -630,6 +691,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       queue: nextQueue,
       currentIndex: nextIndex,
       manualQueueIds: new Set(manualQueueIds).add(video.id),
+      userQueuedIds: new Set(userQueuedIds).add(video.id),
       isQueuePanelOpen: true,
       isChaptersPanelOpen: false,
     });
@@ -637,7 +699,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   removeFromQueue: (index) => {
-    const { queue, currentIndex, manualQueueIds } = get();
+    const { queue, currentIndex, manualQueueIds, userQueuedIds } = get();
     const removedId = queue[index]?.id;
     const newQueue = queue.filter((_, i) => i !== index);
     let newIndex = currentIndex;
@@ -647,12 +709,17 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       newIndex = Math.min(currentIndex, newQueue.length - 1);
     }
     const nextManual = new Set(manualQueueIds);
-    if (removedId) nextManual.delete(removedId);
+    const nextUserQueued = new Set(userQueuedIds);
+    if (removedId) {
+      nextManual.delete(removedId);
+      nextUserQueued.delete(removedId);
+    }
     set({
       queue: newQueue,
       currentIndex: newIndex,
       currentVideo: newQueue[newIndex] || null,
       manualQueueIds: nextManual,
+      userQueuedIds: nextUserQueued,
     });
   },
 
@@ -951,11 +1018,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({ autoplayCandidates: candidates });
   },
   clearUpcoming: () => {
-    const { queue, currentVideo, currentIndex } = get();
+    const { queue, currentVideo, currentIndex, manualQueueIds, userQueuedIds } = get();
     const retained = currentIndex >= 0 ? queue.slice(0, currentIndex + 1) : [];
+    const retainedIds = new Set(retained.map((item) => item.id));
     set({
       queue: retained,
       currentIndex: currentVideo ? retained.length - 1 : -1,
+      manualQueueIds: new Set([...manualQueueIds].filter((id) => retainedIds.has(id))),
+      userQueuedIds: new Set([...userQueuedIds].filter((id) => retainedIds.has(id))),
     });
   },
 
@@ -978,6 +1048,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       isShuffle: false,
       unshuffledQueue: null,
       manualQueueIds: new Set<string>(),
+      userQueuedIds: new Set<string>(),
       leavingQueueId: null,
       currentVideo: null,
       isPlaying: false,
@@ -1075,7 +1146,25 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     set(patch);
   },
-  dismissVideoPlayer: () => get().clearQueue(),
+  dismissVideoPlayer: () => {
+    const { queue, currentIndex, manualQueueIds, userQueuedIds } = get();
+    const preserved = queue
+      .slice(currentIndex + 1)
+      .filter((item) => userQueuedIds.has(item.id) || manualQueueIds.has(item.id));
+    const preservedIds = new Set(preserved.map((item) => item.id));
+    const preservedManual = new Set(
+      preserved.filter((item) => manualQueueIds.has(item.id)).map((item) => item.id),
+    );
+    get().clearQueue();
+    if (preserved.length > 0) {
+      set({
+        queue: preserved,
+        currentIndex: -1,
+        userQueuedIds: preservedIds,
+        manualQueueIds: preservedManual,
+      });
+    }
+  },
   setIsVideoFullscreen: (isVideoFullscreen) => set({ isVideoFullscreen }),
   setWatchPageCache: (videoId, cache) => {
     const previous = get().watchPageCache;
