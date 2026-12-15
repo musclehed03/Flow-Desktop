@@ -18,6 +18,12 @@ describe("global tooltip", () => {
     expect(tooltipTextFor(button)).toBe("one two three four five six seven eight…");
   });
 
+  it("drops a trailing separator token when truncating a track tooltip", () => {
+    const row = document.createElement("div");
+    row.dataset.tooltip = "1. Very Long Song Title Name Here · Explicit · Artist";
+    expect(tooltipTextFor(row)).toBe("1. Very Long Song Title Name Here…");
+  });
+
   it("opens after the delay, connects aria-describedby, and dismisses on Escape", async () => {
     vi.useFakeTimers();
     useAppSettingsStore.setState({ values: { ...original, [SETTINGS.TOOLTIPS_ENABLED]: "true" } });

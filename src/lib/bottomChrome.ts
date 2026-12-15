@@ -39,8 +39,28 @@ export function restingSpace(element: HTMLElement): number {
   return Math.max(0, Math.round(element.offsetHeight + (Number.isFinite(bottom) ? bottom : 0)));
 }
 
+/**
+ * Bottom clearance for a floating surface positioned from the top of the viewport (e.g. video PiP).
+ * Only reserves space when the surface sits in the lower half of the viewport, capped to the
+ * surface height plus its dock keep-out so dragging it near the top does not pad out the page.
+ */
+export function floatingBottomSpace(
+  layout: { y: number; height: number },
+  viewportHeight: number,
+  maxReserve?: number,
+): number {
+  if (!Number.isFinite(viewportHeight) || viewportHeight <= 0) return 0;
+  if (layout.y + layout.height <= viewportHeight * 0.5) return 0;
+  const fromBottom = Math.max(0, Math.round(viewportHeight - layout.y));
+  return maxReserve !== undefined ? Math.min(fromBottom, Math.max(0, Math.round(maxReserve))) : fromBottom;
+}
+
 /** Keeps room at the bottom of every page for `ref`'s bar while `active`. */
-export function useReserveBottomSpace(ref: RefObject<HTMLElement | null>, active: boolean): void {
+export function useReserveBottomSpace(
+  ref: RefObject<HTMLElement | null>,
+  active: boolean,
+  recalcKey?: number | string,
+): void {
   useLayoutEffect(() => {
     const element = ref.current;
     if (!active || !element) return;
@@ -55,5 +75,15 @@ export function useReserveBottomSpace(ref: RefObject<HTMLElement | null>, active
       window.removeEventListener("resize", measure);
       releaseBottomSpace(key);
     };
-  }, [ref, active]);
+  }, [ref, active, recalcKey]);
+}
+
+/** Reserves an explicit pixel amount at the bottom of every page while `active`. */
+export function useReserveBottomPixels(px: number, active: boolean): void {
+  useLayoutEffect(() => {
+    if (!active || px <= 0) return;
+    const key = Symbol("bottom-floating");
+    reserveBottomSpace(key, Math.round(px));
+    return () => releaseBottomSpace(key);
+  }, [px, active]);
 }

@@ -2147,6 +2147,14 @@
   outline: 4px solid var(--color-interactive-accent) !important;
   outline-offset: 3px !important;
 }
+/* Artist page: flatten decorative nested outlines while keeping focus rings and button highlights. */
+[data-artist-page="true"] :where([role="button"], [role="checkbox"]):has(:where(button, a[href]):hover):hover:not(:focus-visible) {
+  outline-color: transparent;
+}
+[data-artist-page="true"] :where([role="button"], [role="checkbox"]) :is(img, div)[class*="ring-"] {
+  --tw-ring-shadow: 0 0 #0000;
+  box-shadow: none;
+}
 .sensory-motion *, .sensory-motion *::before, .sensory-motion *::after {
   animation: none !important;
   transition: none !important;

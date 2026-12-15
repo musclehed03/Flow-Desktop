@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GlobalVideoPlayer } from "./GlobalVideoPlayer";
+import { BOTTOM_INSET_VAR } from "../../lib/bottomChrome";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useAppSettingsStore } from "../../store/useAppSettingsStore";
 import { SETTINGS } from "../../lib/settings/schema";
@@ -84,6 +85,16 @@ describe("GlobalVideoPlayer mini player buttons", () => {
 
     act(() => buttons().dispatchEvent(new PointerEvent("pointerout", { bubbles: true })));
     expect(buttons().className).toContain("opacity-0");
+  });
+
+  it("reserves bottom space while floating and releases it on unmount", () => {
+    act(() => root.render(createElement(MemoryRouter, { initialEntries: ["/"] }, createElement(GlobalVideoPlayer))));
+    const reserved = Number.parseFloat(document.documentElement.style.getPropertyValue(BOTTOM_INSET_VAR));
+    expect(reserved).toBeGreaterThan(0);
+
+    act(() => root.unmount());
+    expect(document.documentElement.style.getPropertyValue(BOTTOM_INSET_VAR)).toBe("0px");
+    root = createRoot(host);
   });
 });
 

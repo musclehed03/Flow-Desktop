@@ -64,7 +64,7 @@ export function MusicPlayerSheet() {
   const visible = mini.visible || full.shown;
   useMusicDockKeyboard(mini.visible && !full.open);
   const anchorRef = useRef<HTMLDivElement | null>(null);
-  useReserveBottomSpace(anchorRef, mini.visible);
+  useReserveBottomSpace(anchorRef, mini.visible, dockReservedHeight);
   const restRadius = mini.visible ? mini.restRadius : 0;
 
   // The card's box each frame, from the resting box measured at the start of a move.

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Download, Heart, Library, MoreVertical, Music2, Play, Share2 } from 'lucide-react';
 import type { AlbumItem, ArtistItem, EpisodeItem, PlaylistItem, PodcastItem, SongItem } from '../../types/music';
 import { getString } from '../../lib/i18n/index';
+import { formatTrackTooltip } from '../../lib/musicFormat';
 import { useActiveDownloadForVideo, useIsDownloaded } from '../../lib/useDownloads';
 import {
   albumCollectionMeta,
@@ -572,6 +573,13 @@ function ListRow({
   const subtitle = artistsText(item.artists);
   const duration = formatDuration(item.duration);
   const explicit = item.explicit;
+  const trackTooltip = formatTrackTooltip({
+    number: position,
+    title,
+    explicit,
+    explicitLabel: getString('music_explicit'),
+    artist: subtitle,
+  });
   const [isHovered, setIsHovered] = useState(false);
   const songLike = useSongLike(item);
   const [dominantColor, setDominantColor] = useState<{ r: number; g: number; b: number } | null>(null);
@@ -608,6 +616,8 @@ function ListRow({
     <div
       ref={menu.cardRef}
       role="button"
+      aria-label={trackTooltip || undefined}
+      data-tooltip={trackTooltip || undefined}
       tabIndex={0}
       {...{ [CARD_FOCUS_ATTR]: "" }}
       onClick={onPlay}

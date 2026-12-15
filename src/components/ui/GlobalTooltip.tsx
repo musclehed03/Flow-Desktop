@@ -12,7 +12,12 @@ const INTERACTIVE = 'button, a[href], input:not([type="hidden"]), select, textar
 
 function eightWords(value: string): string {
   const words = value.trim().replace(/\s+/g, " ").split(" ").filter(Boolean);
-  return words.length <= 8 ? words.join(" ") : `${words.slice(0, 8).join(" ")}…`;
+  if (words.length <= 8) return words.join(" ");
+  const clipped = words.slice(0, 8);
+  while (clipped.length > 1 && /^[·•\-—/|,:;]$/.test(clipped[clipped.length - 1]!)) {
+    clipped.pop();
+  }
+  return `${clipped.join(" ")}…`;
 }
 
 function labelledText(target: HTMLElement): string {

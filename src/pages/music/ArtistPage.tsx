@@ -151,7 +151,7 @@ function ArtistHeroScaffold({
       />
 
       <div className="relative z-10 mx-auto flex w-full max-w-[1600px] flex-col items-start gap-6 md:flex-row md:items-end">
-        <div className="h-40 w-40 shrink-0 overflow-hidden rounded-full bg-surface-container-high shadow-2xl ring-4 ring-[var(--color-surface)] md:h-56 md:w-56">
+        <div className="h-40 w-40 shrink-0 overflow-hidden rounded-full bg-surface-container-high shadow-2xl md:h-56 md:w-56">
           {imageUrl ? (
             <img
               src={imageUrl}
@@ -338,7 +338,7 @@ export default function ArtistPage() {
   };
 
   return (
-    <div className="min-h-full bg-[var(--color-background)]">
+    <div data-artist-page="true" className="min-h-full bg-[var(--color-background)]">
       <ArtistHeroScaffold
         title={header.title}
         thumbnail={header.thumbnail}
@@ -358,7 +358,7 @@ export default function ArtistPage() {
         onShare={share}
       />
 
-      <main className="mx-auto flex max-w-[1600px] flex-col gap-12 px-8 pt-8">
+      <main className="mx-auto flex max-w-[1600px] flex-col gap-12 px-8 pt-8 pb-app-chrome">
         <ArtistAiNotice artistId={followId} name={header.title} />
         {topSongs.length > 0 ? (
           <section data-artist-section="popular">
@@ -488,43 +488,42 @@ export default function ArtistPage() {
         {about ? (
           <section data-artist-section="about">
             <SectionTitle title={getString('music_artist_about')} />
-            <button
-              type="button"
-              onClick={() => {
-                if (aboutExpandable) setAboutExpanded((value) => !value);
-              }}
-              aria-expanded={aboutExpanded}
-              className={cx(
-                'group relative mt-12 mb-24 w-full overflow-hidden rounded-2xl bg-surface-container-low p-6 text-start outline-none transition-colors duration-200 ease-out md:p-8 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]',
-                aboutExpandable
-                  ? 'cursor-pointer pb-16 hover:bg-surface-container md:pb-16'
-                  : 'cursor-default',
-              )}
-            >
-              <p
-                className={cx(
-                  'whitespace-pre-line text-base leading-relaxed text-chrome-neutral-300 transition-[max-height] duration-300 ease-out',
-                  aboutExpanded || !aboutExpandable ? 'max-h-[1200px]' : 'line-clamp-4 max-h-28',
-                )}
+            {aboutExpandable ? (
+              <button
+                type="button"
+                onClick={() => setAboutExpanded((value) => !value)}
+                aria-expanded={aboutExpanded}
+                className="group relative mt-4 w-full cursor-pointer overflow-hidden rounded-2xl bg-surface-container-low p-6 pb-16 text-start outline-none transition-colors duration-200 ease-out hover:bg-surface-container md:p-8 md:pb-16 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
               >
-                {about}
-              </p>
-              {!aboutExpanded && aboutExpandable ? (
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[var(--color-surface-container-low)] via-[var(--color-surface-container-low)]/95 to-transparent transition-colors duration-200 ease-out group-hover:from-[var(--color-surface-container)] group-hover:via-[var(--color-surface-container)]/95"
-                />
-              ) : null}
-              {aboutExpandable ? (
+                <p
+                  className={cx(
+                    'whitespace-pre-line text-base leading-relaxed text-chrome-neutral-300 transition-[max-height] duration-300 ease-out',
+                    aboutExpanded ? 'max-h-[1200px]' : 'line-clamp-4 max-h-28',
+                  )}
+                >
+                  {about}
+                </p>
+                {!aboutExpanded ? (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[var(--color-surface-container-low)] via-[var(--color-surface-container-low)]/95 to-transparent transition-colors duration-200 ease-out group-hover:from-[var(--color-surface-container)] group-hover:via-[var(--color-surface-container)]/95"
+                  />
+                ) : null}
                 <span className="absolute bottom-5 start-6 z-10 text-sm font-bold text-chrome-neutral-100 md:start-8">
                   {aboutExpanded
                     ? getString('music_artist_read_less')
                     : getString('music_artist_read_more')}
                 </span>
-              ) : null}
-            </button>
+              </button>
+            ) : (
+              <div className="relative mt-4 w-full overflow-hidden rounded-2xl bg-surface-container-low p-6 text-start md:p-8">
+                <p className="whitespace-pre-line text-base leading-relaxed text-chrome-neutral-300">
+                  {about}
+                </p>
+              </div>
+            )}
             {aboutLinks.length > 0 ? (
-              <div className="-mt-20 mb-24 flex flex-wrap gap-2">
+              <div className="mt-4 flex flex-wrap gap-2">
                 {aboutLinks.map((link) => (
                   <Button key={link.url} variant="tonal" size="sm" onClick={() => void openExternal(link.url)}>
                     <ExternalLink className="h-4 w-4" />

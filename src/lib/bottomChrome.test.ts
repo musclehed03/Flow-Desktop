@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { BOTTOM_INSET_VAR, releaseBottomSpace, reserveBottomSpace, restingSpace } from "./bottomChrome";
+import { BOTTOM_INSET_VAR, floatingBottomSpace, releaseBottomSpace, reserveBottomSpace, restingSpace } from "./bottomChrome";
 
 const inset = () => document.documentElement.style.getPropertyValue(BOTTOM_INSET_VAR);
 
@@ -34,5 +34,12 @@ describe("bottomChrome", () => {
     document.body.append(bar);
     expect(restingSpace(bar)).toBe(88);
     bar.remove();
+  });
+
+  it("computes bottom reserve for floating mini players in the lower viewport half", () => {
+    expect(floatingBottomSpace({ y: 612, height: 180 }, 900, 288)).toBe(288);
+    expect(floatingBottomSpace({ y: 400, height: 180 }, 900, 288)).toBe(288);
+    expect(floatingBottomSpace({ y: 12, height: 180 }, 900, 288)).toBe(0);
+    expect(floatingBottomSpace({ y: 612, height: 180 }, 0, 288)).toBe(0);
   });
 });

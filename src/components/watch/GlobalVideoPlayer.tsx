@@ -9,6 +9,7 @@ import { useAppSettingsStore } from "../../store/useAppSettingsStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useSurfaceLayout } from "../../lib/useSurfaceLayout";
 import { SURFACE_DOCK_KEEP_OUT } from "../../lib/surfaceLayout";
+import { floatingBottomSpace, useReserveBottomPixels } from "../../lib/bottomChrome";
 import { dispatchMixedMediaEnded } from "../../lib/mixedMediaEvents";
 import { SETTINGS } from "../../lib/settings/schema";
 import { FlowPlayerCore } from "./FlowPlayerCore";
@@ -97,6 +98,11 @@ export function GlobalVideoPlayer() {
   // The pop-out window owns playback in this mode, so this window renders no
   // media element — two decoding the same video would double audio and CPU.
   const isPoppedOut = videoPlayerMode === "window";
+  const floatingReserve =
+    isFloating && !isVideoFullscreen && !isPoppedOut && Boolean(currentVideo) && typeof window !== "undefined"
+      ? floatingBottomSpace(pipSurface.layout, window.innerHeight, pipSurface.layout.height + SURFACE_DOCK_KEEP_OUT)
+      : 0;
+  useReserveBottomPixels(floatingReserve, floatingReserve > 0);
   const cachedDetails =
     currentVideo && watchPageCache?.videoId === currentVideo.id
       ? watchPageCache.videoDetails

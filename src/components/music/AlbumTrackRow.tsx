@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Disc3, Heart, ListPlus, MoreVertical, Music2, Play, Share2, Trash2, Volume2 } from 'lucide-react';
 
 import { getString } from '../../lib/i18n/index';
-import { artistsText, formatTime } from '../../lib/musicFormat';
+import { artistsText, formatTime, formatTrackTooltip } from '../../lib/musicFormat';
 import { upgradeMusicImageUrl } from '../../lib/thumbnails';
 import { extractDominantColorFromImage, useDominantColor } from '../../lib/useDominantColor';
 import { ColorWash, COLOR_WASH_HOST } from '../ui/ColorWash';
@@ -123,6 +123,13 @@ export function AlbumTrackRow({
   selection,
 }: AlbumTrackRowProps) {
   const artistLabel = artistsText(track.artists);
+  const trackTooltip = formatTrackTooltip({
+    number: index + 1,
+    title: track.title,
+    explicit: track.explicit,
+    explicitLabel: getString('music_explicit'),
+    artist: showArtist ? artistLabel : null,
+  });
   const suspectedAi = useAiMusicVerdict(track.artists.map((artist) => artist.id)) === 'warn';
   const duration = track.duration == null ? '' : formatTime(track.duration);
   const showEq = isCurrent && isPlaying;
@@ -223,6 +230,8 @@ export function AlbumTrackRow({
       ref={menu.cardRef}
       role={selection ? 'checkbox' : 'button'}
       aria-checked={selection ? selection.selected : undefined}
+      aria-label={trackTooltip || undefined}
+      data-tooltip={trackTooltip || undefined}
       tabIndex={0}
       onClick={(event) => (selection ? selection.onToggle(track, event.shiftKey) : onPlay(track))}
       onContextMenu={selection ? undefined : menu.openMenuFromContext}
