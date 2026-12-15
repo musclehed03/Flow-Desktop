@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getString } from "../../lib/i18n/index";
 import { fetchLibraryArtists, searchCatalogArtists } from "../../lib/multiArtistSearch";
 import { useDebounce } from "../../lib/useDebounce";
@@ -22,6 +22,7 @@ export function MultiArtistStationBuilder() {
   const [error, setError] = useState(false);
   const [libraryAttempt, setLibraryAttempt] = useState(0);
   const [starting, setStarting] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -87,7 +88,7 @@ export function MultiArtistStationBuilder() {
             className="rounded-lg px-1">×</button>
         </span>)}
       </div>
-      <input aria-label={getString('settings_radio_multiArtistSearch')} placeholder={getString('settings_radio_multiArtistSearch')}
+      <input ref={searchRef} aria-label={getString('settings_radio_multiArtistSearch')} placeholder={getString('settings_radio_multiArtistSearch')}
         value={query} onChange={(event) => setQuery(event.target.value)}
         data-tooltip={getString('settings_radio_multiArtistSearch')}
         className="mt-3 w-full rounded-lg border border-outline-variant bg-surface px-2 py-1 text-on-surface" />
@@ -95,7 +96,7 @@ export function MultiArtistStationBuilder() {
       <ul className="mt-2 flex flex-col gap-1">
         {candidates.map((artist) => <li key={artist.id}>
           <button type="button" data-tooltip={getString('settings_radio_multiArtistAdd', artist.title)}
-            onClick={() => setSelected((roots) => [...roots, artist])}
+            onClick={() => { setSelected((roots) => [...roots, artist]); setQuery(""); searchRef.current?.focus(); }}
             className="w-full rounded-lg border border-outline-variant px-3 py-2 text-start">
             {artist.title}
           </button>

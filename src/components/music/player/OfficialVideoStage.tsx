@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import * as dashjs from "dashjs";
-import { Loader2 } from "lucide-react";
+import { Loader2, Maximize2, PictureInPicture2 } from "lucide-react";
 
 import { createProxiedDashPlayer } from "../../../lib/dashSetup";
 import { manifestVideoTracks, pickDashStart, readMeasuredSpeedKbps, recordVideoSegmentSpeed } from "../../../lib/dashStartQuality";
 import { getString } from "../../../lib/i18n/index";
 import { inlinePreviewSource, type InlinePreviewSource } from "../../../lib/inlinePreview";
 import { registerOfficialVideoController } from "../../../lib/officialVideoPlayback";
+import { toggleMusicFullscreen } from "../../../lib/musicPresentation";
 import { SETTINGS } from "../../../lib/settings/schema";
 import { resolveStreamInfo } from "../../../lib/streamResolution";
 import { useAppSettingsStore } from "../../../store/useAppSettingsStore";
@@ -183,7 +184,7 @@ export function OfficialVideoStage({ videoId, poster, title }: OfficialVideoStag
   return (
     <div
       data-official-video-stage="true"
-      className="relative h-full w-full overflow-hidden rounded-2xl bg-black"
+      className="relative h-full w-full overflow-hidden rounded-2xl bg-black transition-opacity duration-500"
     >
       <video
         ref={videoRef}
@@ -207,6 +208,14 @@ export function OfficialVideoStage({ videoId, poster, title }: OfficialVideoStag
         onEnded={() => store().handleEnded()}
         className="h-full w-full cursor-pointer object-contain"
       />
+      <div className="absolute right-3 top-3 flex gap-2">
+        <button type="button" aria-label="Pop out player" data-tooltip="Pop out player"
+          onClick={() => { const v = videoRef.current as (HTMLVideoElement & { requestPictureInPicture?: () => Promise<unknown> }) | null; void v?.requestPictureInPicture?.().catch(() => undefined); }}
+          className="rounded-full bg-black/60 p-2.5 text-white"><PictureInPicture2 size={20} /></button>
+        <button type="button" aria-label="Fullscreen" data-tooltip="Fullscreen"
+          onClick={() => void toggleMusicFullscreen()}
+          className="rounded-full bg-black/60 p-2.5 text-white"><Maximize2 size={20} /></button>
+      </div>
       {loading && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/40">
           <Loader2 className="h-8 w-8 animate-spin text-white" aria-hidden="true" />
