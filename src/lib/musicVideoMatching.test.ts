@@ -35,6 +35,8 @@ describe("musicVideoMatching", () => {
     expect(isOfficialVideoOf(song, item("Blinding Lights", "Someone Else", 202))).toBe(false);
     expect(isOfficialVideoOf(song, item("Blinding Lights", "The Weeknd", 202, "MUSIC_VIDEO_TYPE_UGC"))).toBe(false);
     expect(isOfficialVideoOf(song, item("Blinding Lights (Official Audio)", "The Weeknd", 202))).toBe(false);
+    expect(isOfficialVideoOf(song, item("Blinding Lights (Official Lyric Video)", "The Weeknd", 202))).toBe(false);
+    expect(isOfficialVideoOf(song, item("Blinding Lights", "The Weeknd - Topic", 202))).toBe(false);
     expect(isOfficialVideoOf(song, item("Blinding Lights", "The Weeknd", 600))).toBe(false);
   });
 

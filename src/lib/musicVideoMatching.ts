@@ -16,8 +16,14 @@ const MAX_EXTRA_SECONDS = 60;
 // An official upload of the same title in one of these forms is a different recording or no video.
 const OTHER_VERSIONS = [
   "live", "remix", "cover", "karaoke", "instrumental", "sped up", "slowed", "reverb", "acoustic",
-  "teaser", "trailer", "nightcore", "extended", "audio", "visualizer", "visualiser", "behind the scenes",
+  "teaser", "trailer", "nightcore", "extended", "audio", "audio only", "visualizer", "visualiser",
+  "behind the scenes", "lyric", "lyrics", "art track", "pseudo video", "static video",
 ];
+
+/** Auto-generated "- Topic" channels publish static art-track audio, never an official music video. */
+export function isTopicArtist(song: Pick<SongItem, "artists">): boolean {
+  return song.artists.length > 0 && song.artists.every((artist) => foldForSearch(artist.name).trim().endsWith(TOPIC_SUFFIX));
+}
 
 /** Lower case without accents, as Android's `foldForSearch`. */
 export function foldForSearch(text: string): string {
@@ -58,6 +64,7 @@ export function isOfficialVideoOf(song: SongItem, candidate: SongItem): boolean 
   const names = song.artists.map((a) => a.name);
   return (
     candidate.musicVideoType === OFFICIAL_VIDEO &&
+    !isTopicArtist(candidate) &&
     sameArtist(song, candidate) &&
     musicTitleKey(candidate.title, names) === musicTitleKey(song.title, names) &&
     OTHER_VERSIONS.every((word) => !isWordIn(word, candidate.title) || isWordIn(word, song.title)) &&

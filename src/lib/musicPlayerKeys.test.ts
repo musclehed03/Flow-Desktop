@@ -17,9 +17,10 @@ describe("musicPlayerKeyAction", () => {
     expect(press("7")).toEqual({ kind: "seek-to-fraction", fraction: 0.7 });
   });
 
-  it("likes with Shift+L and shows lyrics with Y", () => {
+  it("likes with Shift+L, shows lyrics with Y, and toggles official video with V", () => {
     expect(press("L", { shiftKey: true })).toEqual({ kind: "toggle-like" });
     expect(press("y")).toEqual({ kind: "toggle-lyrics" });
+    expect(press("v")).toEqual({ kind: "toggle-official-video" });
   });
 
   it("leaves shortcuts with modifiers to the system", () => {

@@ -1,4 +1,5 @@
 import { musicAudioEngine } from "../../lib/audio/musicAudioEngine";
+import { getOfficialVideoCurrentTime } from "../../lib/officialVideoPlayback";
 import { SETTINGS } from "../../lib/settings/schema";
 import { useNumberPref, usePreference } from "../../lib/usePreference";
 import { useTrackpadGesturesEnabled } from "../../lib/gestures/trackpadGestures";
@@ -51,4 +52,7 @@ export function MusicScrubber({
   );
 }
 
-const readAudioClock = () => musicAudioEngine.getCurrentTime();
+const readAudioClock = () =>
+  useMusicPlayerStore.getState().videoMode
+    ? getOfficialVideoCurrentTime()
+    : musicAudioEngine.getCurrentTime();

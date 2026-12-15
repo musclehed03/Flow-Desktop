@@ -34,7 +34,9 @@ import { useMediaControlLyrics } from "../../lib/lyrics/useMediaControlLyrics";
 const fromActive =
   (handler: (el: HTMLAudioElement) => void) =>
   (event: SyntheticEvent<HTMLAudioElement>) => {
-    if (event.currentTarget === musicAudioEngine.getActiveElement()) handler(event.currentTarget);
+    if (!useMusicPlayerStore.getState().videoMode && event.currentTarget === musicAudioEngine.getActiveElement()) {
+      handler(event.currentTarget);
+    }
   };
 
 export function GlobalMusicAudio() {

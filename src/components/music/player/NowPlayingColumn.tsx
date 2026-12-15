@@ -23,13 +23,15 @@ import { MusicSleepTimerButton } from "../MusicSleepTimerButton";
 import { useNowPlayingMenuActions } from "../useNowPlayingMenuActions";
 import { AnimatedArtworkLoop } from "./AnimatedArtworkLoop";
 import { HiddenArtworkPlate } from "./HiddenArtworkPlate";
+import { OfficialVideoStage } from "./OfficialVideoStage";
+import { OfficialVideoToggle } from "./OfficialVideoToggle";
 import { PlayerTransport } from "./PlayerTransport";
 
 const META_BTN =
   "grid h-11 w-11 place-items-center rounded-full text-chrome-neutral-300 transition-colors duration-200 ease-out hover:bg-surface-container-high hover:text-chrome-neutral-100";
 
-/** Room the title, seek bar and transport need under the artwork, in px. */
-const DETAILS_HEIGHT = 300;
+/** Room the official-video slot, title, seek bar and transport need under the artwork, in px. */
+const DETAILS_HEIGHT = 344;
 const MAX_ART = 520;
 const MIN_ART = 160;
 
@@ -56,6 +58,8 @@ export function NowPlayingColumn({ track, compact, artworkHidden, onOpenEqualize
 
   const [hideArtwork] = useBoolPref(SETTINGS.MUSIC_HIDE_ARTWORK);
   const loading = useMusicPlayerStore((s) => s.isBuffering || s.loadingStreamId !== null);
+  const videoMode = useMusicPlayerStore((s) => s.videoMode);
+  const officialVideoId = useMusicPlayerStore((s) => s.officialVideoId);
   const closeOverlay = useMusicPlayerStore((s) => s.closeOverlay);
   const likedItems = useLikesStore((s) => s.items);
   const likesLoaded = useLikesStore((s) => s.loaded);
@@ -83,10 +87,12 @@ export function NowPlayingColumn({ track, compact, artworkHidden, onOpenEqualize
         <motion.div
           layout
           transition={LAYOUT_SPRING}
-          className={`relative aspect-square shrink-0 overflow-hidden rounded-2xl ${artworkHidden ? "invisible" : ""}`}
+          className={`relative aspect-square shrink-0 overflow-hidden rounded-2xl ${artworkHidden && !videoMode ? "invisible" : ""}`}
           style={{ width: artSize }}
         >
-          {hideArtwork ? (
+          {videoMode && officialVideoId ? (
+            <OfficialVideoStage videoId={officialVideoId} poster={track.thumbnail} title={track.title} />
+          ) : hideArtwork ? (
             <HiddenArtworkPlate track={track} />
           ) : (
             <>
@@ -103,8 +109,16 @@ export function NowPlayingColumn({ track, compact, artworkHidden, onOpenEqualize
         </motion.div>
       </VisualizerArtwork>
 
+      {/* Reserved slot below the artwork so the Official Video pill never covers album art or shifts layout. */}
+      <div
+        data-official-video-slot="true"
+        className="mt-4 flex min-h-9 w-full max-w-2xl shrink-0 items-center justify-center"
+      >
+        <OfficialVideoToggle track={track} />
+      </div>
+
       {/* Its own layout lets framer undo the column's resize scale. Position only, so a change in its own width can't squash the text either. */}
-      <motion.div layout="position" transition={LAYOUT_SPRING} className="mt-8 flex w-full max-w-2xl flex-col gap-5">
+      <motion.div layout="position" transition={LAYOUT_SPRING} className="mt-4 flex w-full max-w-2xl flex-col gap-5">
         <div ref={menu.cardRef} onContextMenu={menu.openMenuFromContext} className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <h1 dir="auto"

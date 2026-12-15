@@ -20,6 +20,7 @@ export type MusicPlayerKeyAction =
   | { kind: "toggle-queue" }
   | { kind: "toggle-lyrics" }
   | { kind: "toggle-like" }
+  | { kind: "toggle-official-video" }
   | { kind: "open-equalizer" };
 
 export const VOLUME_STEP = 0.05;
@@ -49,6 +50,7 @@ export const MUSIC_COMMANDS: readonly MusicCommand[] = [
   music("queue", "keyboard_shortcut_queue", ["Q"], () => () => ({ kind: "toggle-queue" })),
   music("like", "keyboard_shortcut_like", ["Shift+L"], () => () => ({ kind: "toggle-like" })),
   music("lyrics", "keyboard_shortcut_lyrics", ["Y"], () => () => ({ kind: "toggle-lyrics" })),
+  music("official-video", "keyboard_shortcut_official_video", ["V"], () => () => ({ kind: "toggle-official-video" })),
   music("equalizer", "keyboard_shortcut_equalizer", [], () => () => ({ kind: "open-equalizer" })),
   music(
     "seek-percent",

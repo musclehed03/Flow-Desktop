@@ -48,6 +48,9 @@ export function applyMusicKeyAction(action: MusicPlayerKeyAction): void {
         void toggleSongLikeWithToast(store.currentTrack, useLikesStore.getState().isLikedSong(store.currentTrack));
       }
       break;
+    case "toggle-official-video":
+      store.toggleOfficialVideo();
+      break;
     case "open-equalizer":
       useEqStore.getState().setEditorOpen(true);
       break;

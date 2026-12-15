@@ -2185,6 +2185,65 @@
   filter: grayscale(1) contrast(1.1);
 }
 
+/* Official Music Video toggle pill on Now Playing:
+   - Lit Deviant Pink pinstripe ONLY when a genuine official MV is detected
+   - Solid filled Deviant Pink when Official Video is active in place
+   - Gray outline when unavailable or checking
+   - Pure grayscale / achromatopsia: solid filled vs solid outline vs dashed outline + text */
+.official-video-pill {
+  transition: background-color 180ms ease-out, border-color 180ms ease-out, color 180ms ease-out, box-shadow 180ms ease-out;
+}
+.official-video-pill[data-video-state="available"] {
+  border: 1.5px solid var(--dd-pink, #FF1E89);
+  background: color-mix(in srgb, var(--dd-pink, #FF1E89) 12%, transparent);
+  color: var(--color-on-surface, #fafafa);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--dd-pink, #FF1E89) 30%, transparent),
+    0 0 12px color-mix(in srgb, var(--dd-pink, #FF1E89) 24%, transparent);
+  cursor: pointer;
+}
+.official-video-pill[data-video-state="available"]:hover {
+  background: color-mix(in srgb, var(--dd-pink, #FF1E89) 22%, transparent);
+}
+.official-video-pill[data-video-state="active"] {
+  border: 1.5px solid var(--dd-pink, #FF1E89);
+  background: var(--dd-pink, #FF1E89);
+  color: #ffffff;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--dd-pink, #FF1E89) 38%, transparent);
+  cursor: pointer;
+}
+.official-video-pill[data-video-state="unavailable"],
+.official-video-pill[data-video-state="checking"] {
+  border: 1px solid color-mix(in srgb, var(--color-outline-variant, #71717a) 80%, transparent);
+  background: transparent;
+  color: color-mix(in srgb, var(--color-on-surface-variant, #a1a1aa) 82%, transparent);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+[data-color-blind-palette="achromatopsia"] .official-video-pill[data-video-state="available"],
+.sensory-colorBlind .official-video-pill[data-video-state="available"] {
+  border: 2px solid var(--color-on-surface, #fafafa);
+  background: transparent;
+  color: var(--color-on-surface, #fafafa);
+  box-shadow: none;
+}
+[data-color-blind-palette="achromatopsia"] .official-video-pill[data-video-state="active"],
+.sensory-colorBlind .official-video-pill[data-video-state="active"] {
+  border: 2px solid var(--color-on-surface, #fafafa);
+  background: var(--color-on-surface, #fafafa);
+  color: var(--color-surface, #0b0b10);
+  box-shadow: none;
+}
+[data-color-blind-palette="achromatopsia"] .official-video-pill[data-video-state="unavailable"],
+[data-color-blind-palette="achromatopsia"] .official-video-pill[data-video-state="checking"],
+.sensory-colorBlind .official-video-pill[data-video-state="unavailable"],
+.sensory-colorBlind .official-video-pill[data-video-state="checking"] {
+  border: 2px dashed var(--color-on-surface-variant, #a1a1aa);
+  background: transparent;
+  color: var(--color-on-surface-variant, #a1a1aa);
+  box-shadow: none;
+}
+
 /* One fixed overlay keeps tracer cost bounded: one geometry read, no layout writes. */
 .deviant-tracer {
   position: fixed;

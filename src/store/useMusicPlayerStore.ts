@@ -41,6 +41,8 @@ import { recordPlayerEvent } from "../lib/playerDiagnostics";
 import { logToBackend } from "../lib/diagnostics";
 import { listedSeconds } from "../lib/audio/listedLength";
 import { musicAudioEngine } from "../lib/audio/musicAudioEngine";
+import { getOfficialVideoController } from "../lib/officialVideoPlayback";
+import type { OfficialVideoResolution } from "../lib/officialVideo";
 import { migrateSavedMusicVolume } from "../lib/audio/volumeCurve";
 import { preloadTrack } from "../lib/musicPreload";
 import { upcomingIndex, type QueueRepeatMode } from "../lib/musicQueueOrder";
@@ -360,6 +362,10 @@ interface MusicPlayerState {
   // --- overlay / surface ---
   viewState: MusicViewState;
   musicFullscreen: boolean;
+  /** In-place official music video playback on Now Playing (same queue & position). */
+  videoMode: boolean;
+  officialVideoId: string | null;
+  officialVideoResolution: OfficialVideoResolution | null;
 
   // --- stream resolution ---
   loadingStreamId: string | null;
@@ -418,6 +424,10 @@ interface MusicPlayerState {
   setViewState: (view: MusicViewState) => void;
   openOverlay: (view?: Exclude<MusicViewState, "dock">) => void;
   closeOverlay: () => void;
+  setOfficialVideoResolution: (resolution: OfficialVideoResolution | null) => void;
+  enterOfficialVideo: (videoId: string) => void;
+  exitOfficialVideo: (options?: { resumeAudio?: boolean }) => void;
+  toggleOfficialVideo: () => boolean;
 
   setEqEnabled: (enabled: boolean) => void;
   setEqBand: (index: number, gainDb: number) => void;
@@ -508,6 +518,9 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
 
   viewState: "dock",
   musicFullscreen: false,
+  videoMode: false,
+  officialVideoId: null,
+  officialVideoResolution: null,
 
   loadingStreamId: null,
   streamError: null,
@@ -583,6 +596,9 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
       streamError: null,
       streamErrorKind: null,
       viewState: "dock",
+      videoMode: false,
+      officialVideoId: null,
+      officialVideoResolution: null,
     });
     if (autoplay) void get()._loadIndex(index, { resumeAt: Math.max(0, position) });
   },
@@ -760,6 +776,9 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
       streamError: null,
       streamErrorKind: null,
       loadingStreamId: videoId,
+      videoMode: false,
+      officialVideoId: null,
+      officialVideoResolution: null,
     });
     loadStartedAt = { videoId, at: performance.now(), hidden: document.hidden };
     recordPlayerEvent(`music resolve start: ${videoId}`);
@@ -946,6 +965,12 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     const remote = remoteControl();
     if (remote) return remote.command("play");
     if (!get().currentTrack) return;
+    if (get().videoMode) {
+      userPaused = false;
+      void getOfficialVideoController()?.play();
+      set({ isPlaying: true });
+      return;
+    }
     if (get().restoredPaused) {
       void get()._loadIndex(get().currentIndex, { resumeAt: get().progress });
       return;
@@ -965,6 +990,11 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     if (remote) return remote.command("pause");
     userPaused = true;
     stopStallWatch();
+    if (get().videoMode) {
+      getOfficialVideoController()?.pause();
+      set({ isPlaying: false, isBuffering: false });
+      return;
+    }
     musicAudioEngine.pause();
     set({ isPlaying: false, ...(get().loadingStreamId && get().currentTrack && get().loadingStreamId !== videoIdOf(get().currentTrack!) ? { loadingStreamId: null, isBuffering: false } : {}) });
   },
@@ -1000,6 +1030,9 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
       streamError: null,
       streamErrorKind: null,
       viewState: "dock",
+      videoMode: false,
+      officialVideoId: null,
+      officialVideoResolution: null,
     });
   },
 
@@ -1143,8 +1176,14 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     if (get().loadingStreamId && get().currentTrack && get().loadingStreamId !== videoIdOf(get().currentTrack!)) set({ loadingStreamId: null, isBuffering: false });
     const remote = remoteControl();
     if (remote) return remote.command("seek", { pos: Math.round(seconds * 1000) });
-    musicAudioEngine.seek(seconds);
-    set({ progress: Math.max(0, seconds) });
+    const target = Math.max(0, seconds);
+    if (get().videoMode) {
+      getOfficialVideoController()?.seek(target);
+      set({ progress: target });
+      return;
+    }
+    musicAudioEngine.seek(target);
+    set({ progress: target });
   },
 
   setVolume: (volume) => {
@@ -1152,8 +1191,12 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     if (remote) return remote.command("volume", { vol: Math.round(clamp01(volume) * 100) });
     const vol = clamp01(volume);
     musicAudioEngine.setVolume(vol);
+    getOfficialVideoController()?.setVolume(vol);
     const isMuted = vol === 0 ? get().isMuted : false;
-    if (get().isMuted && !isMuted) musicAudioEngine.setMuted(false);
+    if (get().isMuted && !isMuted) {
+      musicAudioEngine.setMuted(false);
+      getOfficialVideoController()?.setMuted(false);
+    }
     set({ volume: vol, isMuted });
     saveConfig(get);
   },
@@ -1161,12 +1204,14 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   toggleMute: () => {
     const isMuted = !get().isMuted;
     musicAudioEngine.setMuted(isMuted);
+    getOfficialVideoController()?.setMuted(isMuted);
     set({ isMuted });
     saveConfig(get);
   },
 
   setMuted: (muted) => {
     musicAudioEngine.setMuted(muted);
+    getOfficialVideoController()?.setMuted(muted);
     set({ isMuted: muted });
     saveConfig(get);
   },
@@ -1426,7 +1471,70 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
 
   setViewState: (viewState) => set({ viewState }),
   openOverlay: (view = "full") => set({ viewState: view }),
-  closeOverlay: () => set({ viewState: "dock" }),
+  closeOverlay: () => {
+    if (get().videoMode) get().exitOfficialVideo();
+    set({ viewState: "dock" });
+  },
+
+  setOfficialVideoResolution: (resolution) => set({ officialVideoResolution: resolution }),
+
+  enterOfficialVideo: (videoId) => {
+    const state = get();
+    if (!state.currentTrack || !videoId) return;
+    const engineTime = musicAudioEngine.getCurrentTime();
+    const position = Number.isFinite(engineTime) && engineTime > 0 ? engineTime : state.progress;
+    const wasPlaying = state.isPlaying;
+    musicAudioEngine.pause();
+    set({
+      videoMode: true,
+      officialVideoId: videoId,
+      progress: Math.max(0, position),
+      isPlaying: wasPlaying,
+      isBuffering: wasPlaying,
+    });
+  },
+
+  exitOfficialVideo: (options) => {
+    const state = get();
+    if (!state.videoMode) return;
+    const controller = getOfficialVideoController();
+    const controllerTime = controller?.getCurrentTime();
+    const rawPosition =
+      typeof controllerTime === "number" && Number.isFinite(controllerTime) && controllerTime > 0
+        ? controllerTime
+        : state.progress;
+    controller?.pause();
+    const audioDuration = musicAudioEngine.getDuration() || state.currentTrack?.duration || 0;
+    const position = audioDuration > 0 ? Math.min(Math.max(0, rawPosition), Math.max(0, audioDuration - 0.5)) : Math.max(0, rawPosition);
+    const shouldResume = options?.resumeAudio ?? state.isPlaying;
+    set({
+      videoMode: false,
+      officialVideoId: null,
+      progress: position,
+      duration: audioDuration > 0 ? audioDuration : state.duration,
+      isPlaying: shouldResume,
+      isBuffering: false,
+    });
+    musicAudioEngine.seek(position);
+    if (shouldResume) {
+      userPaused = false;
+      void musicAudioEngine.play();
+    }
+  },
+
+  toggleOfficialVideo: () => {
+    const state = get();
+    if (state.videoMode) {
+      state.exitOfficialVideo();
+      return true;
+    }
+    const resolution = state.officialVideoResolution;
+    if (resolution?.status === "available" && resolution.videoId) {
+      state.enterOfficialVideo(resolution.videoId);
+      return true;
+    }
+    return false;
+  },
 
   setEqEnabled: (enabled) => {
     const audioProcessing = { ...get().audioProcessing, enabled };
@@ -1573,11 +1681,17 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   },
 
   handleEnded: () => {
-    const { repeatMode, queue } = get();
+    const { repeatMode, queue, videoMode } = get();
     // Repeat-all over one song is a replay; reloading it would fetch it again.
     if (repeatMode === "one" || (repeatMode === "all" && queue.length === 1)) {
-      musicAudioEngine.replay();
-      void musicAudioEngine.play();
+      if (videoMode) {
+        const controller = getOfficialVideoController();
+        controller?.seek(0);
+        void controller?.play();
+      } else {
+        musicAudioEngine.replay();
+        void musicAudioEngine.play();
+      }
       set({ progress: 0, isPlaying: true });
       return;
     }
