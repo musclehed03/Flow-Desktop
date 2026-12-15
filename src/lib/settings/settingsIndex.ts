@@ -92,6 +92,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     { title: "profiles_ask_whos_watching", summary: "profiles_ask_whos_watching_summary", keywords: ["launch", "startup", "picker"] },
   ]),
   ...rows("player", [
+    { title: "audio_only_mode", summary: "audio_only_mode_desc", keywords: ["audio only", "unmount video", "no preload", "music"] },
     { title: "settings_autoplay", summary: "settings_autoplay_desc" },
     { title: "settings_queue_autoplay", summary: "settings_queue_autoplay_desc", keywords: ["playlist", "watch later", "up next"] },
     { title: "settings_autoplay_delay", summary: "settings_autoplay_delay_desc", keywords: ["countdown", "up next"] },

@@ -7,6 +7,7 @@ import { SoftBackdrop } from "../ui/SoftBackdrop";
 import { AnimatedArtworkLoop } from "./player/AnimatedArtworkLoop";
 import type { SongItem } from "../../types/music";
 import { isRtl } from "../../lib/direction";
+import { useAudioOnlyMode } from "../../lib/player/audioOnlyMode";
 
 /** `var(--player-*)` at an alpha, for gradient stops. */
 const at = (role: "ground" | "base" | "accent", alpha: number) =>
@@ -83,6 +84,7 @@ interface AmbientBackdropProps {
 }
 
 export function AmbientBackdrop({ imageSrc, style = "blur_gradient", artworkPlacement = "top", track = null, loopRunning = true, blurred = false }: AmbientBackdropProps) {
+  const [audioOnly] = useAudioOnlyMode();
   const shown: PlayerBackgroundStyle = blurred && style === "immersive" ? "blur" : style;
   const artworkOpacity = ARTWORK_OPACITY[shown];
   const wash = washFor(shown);
@@ -120,7 +122,7 @@ export function AmbientBackdrop({ imageSrc, style = "blur_gradient", artworkPlac
               draggable={false}
               className={`absolute inset-0 h-full w-full object-cover ${IMMERSIVE_COVER[artworkPlacement].objectPosition}`}
             />
-            {track && <AnimatedArtworkLoop track={track} objectPosition={IMMERSIVE_COVER[artworkPlacement].objectPosition} running={loopRunning} />}
+            {track && !audioOnly && <AnimatedArtworkLoop track={track} objectPosition={IMMERSIVE_COVER[artworkPlacement].objectPosition} running={loopRunning} />}
           </motion.div>
         )}
       </AnimatePresence>

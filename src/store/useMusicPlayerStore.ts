@@ -41,6 +41,7 @@ import { recordPlayerEvent } from "../lib/playerDiagnostics";
 import { logToBackend } from "../lib/diagnostics";
 import { listedSeconds } from "../lib/audio/listedLength";
 import { musicAudioEngine } from "../lib/audio/musicAudioEngine";
+import { isAudioOnlyMode } from "../lib/player/audioOnlyMode";
 import { getOfficialVideoController } from "../lib/officialVideoPlayback";
 import type { OfficialVideoResolution } from "../lib/officialVideo";
 import { migrateSavedMusicVolume } from "../lib/audio/volumeCurve";
@@ -1004,6 +1005,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     awaitingFirstPlay = false;
     stopStallWatch();
     cancelNetworkWait();
+    if (get().videoMode) getOfficialVideoController()?.pause();
     musicAudioEngine.stop();
     resetRadioSession();
     set({
@@ -1480,7 +1482,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
 
   enterOfficialVideo: (videoId) => {
     const state = get();
-    if (!state.currentTrack || !videoId) return;
+    if (isAudioOnlyMode() || !state.currentTrack || !videoId) return;
     const engineTime = musicAudioEngine.getCurrentTime();
     const position = Number.isFinite(engineTime) && engineTime > 0 ? engineTime : state.progress;
     const wasPlaying = state.isPlaying;
@@ -1528,6 +1530,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
       state.exitOfficialVideo();
       return true;
     }
+    if (isAudioOnlyMode()) return false;
     const resolution = state.officialVideoResolution;
     if (resolution?.status === "available" && resolution.videoId) {
       state.enterOfficialVideo(resolution.videoId);

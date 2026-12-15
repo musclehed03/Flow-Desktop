@@ -4,6 +4,7 @@ import { Heart, MoreHorizontal } from "lucide-react";
 
 import { getString } from "../../../lib/i18n/index";
 import { SETTINGS } from "../../../lib/settings/schema";
+import { useAudioOnlyMode } from "../../../lib/player/audioOnlyMode";
 import { useBoolPref } from "../../../lib/usePreference";
 import { useElementSize } from "../../../lib/useElementSize";
 import { useLikesStore } from "../../../store/useLikesStore";
@@ -89,6 +90,7 @@ export function NowPlayingColumn({
           : "mt-4 flex w-full max-w-2xl shrink-0 flex-col gap-5";
 
   const [hideArtwork] = useBoolPref(SETTINGS.MUSIC_HIDE_ARTWORK);
+  const [audioOnly] = useAudioOnlyMode();
   const loading = useMusicPlayerStore((s) => s.isBuffering || s.loadingStreamId !== null);
   const videoMode = useMusicPlayerStore((s) => s.videoMode);
   const officialVideoId = useMusicPlayerStore((s) => s.officialVideoId);
@@ -126,7 +128,7 @@ export function NowPlayingColumn({
             className={`relative aspect-square shrink-0 overflow-hidden rounded-2xl ${artworkHidden && !videoMode ? "invisible" : ""}`}
             style={{ width: artSize, height: artSize }}
           >
-            {videoMode && officialVideoId ? (
+            {!audioOnly && videoMode && officialVideoId ? (
               <OfficialVideoStage videoId={officialVideoId} poster={track.thumbnail} title={track.title} />
             ) : hideArtwork ? (
               <HiddenArtworkPlate track={track} />
@@ -139,7 +141,7 @@ export function NowPlayingColumn({
                   iconClassName={artSize < 120 ? "h-8 w-8" : "h-16 w-16"}
                   className="h-full w-full rounded-2xl"
                 />
-                {!artworkHidden && <AnimatedArtworkLoop track={track} />}
+                {!audioOnly && !artworkHidden && <AnimatedArtworkLoop track={track} />}
               </>
             )}
           </motion.div>
@@ -147,7 +149,7 @@ export function NowPlayingColumn({
       )}
 
       {/* Reserved slot below the artwork so the Official Video pill never covers album art or shifts layout. */}
-      {showOfficialVideoSlot && (
+      {showOfficialVideoSlot && !audioOnly && (
         <div
           data-official-video-slot="true"
           className={videoSlotClass}

@@ -8,6 +8,7 @@ import { TextInput } from '../../ui/TextInput';
 import { Slider } from '../../ui/Slider';
 import { AmbientModeIcon } from '../../ui/AmbientModeIcon';
 import { useWheelValue } from '../../../lib/useWheelValue';
+import { useAudioOnlyMode } from '../../../lib/player/audioOnlyMode';
 import { useBoolPref, usePreference, useNumberPref } from '../../../lib/usePreference';
 import { getPlural, getString } from '../../../lib/i18n/index';
 import { SETTINGS } from '../../../lib/settings/schema';
@@ -40,6 +41,7 @@ function PlayerButtonSwitch({ row }: { row: PlayerButtonRow }) {
 
 export function PlayerTab() {
   const [videoFirst, setVideoFirst] = useBoolPref(SETTINGS.MUSIC_VIDEO_FIRST_ENABLED, true);
+  const [audioOnly, setAudioOnly] = useAudioOnlyMode();
   const [keepWatching, setKeepWatching] = useBoolPref(SETTINGS.KEEP_WATCHING_VIEW_ENABLED, true);
   const [resumeOnOpen, setResumeOnOpen] = useBoolPref(SETTINGS.RESUME_PLAYBACK_ON_OPEN, false);
   const [restorePaused, setRestorePaused] = useBoolPref(SETTINGS.RESTORE_QUEUE_ON_OPEN, true);
@@ -112,6 +114,9 @@ export function PlayerTab() {
       <SettingsGroup title={getString('settings_group_playback')}>
         <SettingItem title={getString('videoFirst_title')} description={getString('videoFirst_description')}>
           <ToggleSwitch checked={videoFirst} onChange={setVideoFirst} />
+        </SettingItem>
+        <SettingItem title={getString('audio_only_mode')} description={getString('audio_only_mode_desc')}>
+          <ToggleSwitch checked={audioOnly} onChange={setAudioOnly} />
         </SettingItem>
         <SettingItem title={getString('keepWatching_title')} description={getString('keepWatching_description')}>
           <ToggleSwitch checked={keepWatching} onChange={setKeepWatching} />

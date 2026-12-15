@@ -10,6 +10,7 @@ import { getSettingValue } from "./useAppSettingsStore";
 import { SETTINGS } from "../lib/settings/schema";
 import type { CaptionTrack, RelatedContentItem, VideoDetails, VideoSummary } from "../types/video";
 import { prefetchStreamInfo } from "../lib/streamResolution";
+import { shouldAllowVideoPreload } from "../lib/player/audioOnlyMode";
 import { showQueueFeedback } from "../lib/queueFeedback";
 import { dispatchMixedMediaEnded, dispatchMixedMediaPrevious } from "../lib/mixedMediaEvents";
 import { moveAfterId, orderByIds } from "../lib/listOrder";
@@ -394,7 +395,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (video && isNew) {
       const isSong = video.viewCountText === "Song" || video.viewCountText === "Album Track" || video.channelName.toLowerCase().includes("topic") || video.durationSeconds && video.durationSeconds < 360;
       set({ playMode: isSong ? "music" : "video" });
-      prefetchStreamInfo(video.id);
+      if (shouldAllowVideoPreload(getSettingValue(SETTINGS.AUDIO_ONLY_MODE) === "true")) {
+        prefetchStreamInfo(video.id);
+      }
     }
   },
 
@@ -502,7 +505,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // Every surface that opens a video funnels through here, so warming the
     // stream from this one place lets resolution overlap with the route change
     // and the watch page's own mount instead of following them.
-    if (nextVideo) prefetchStreamInfo(nextVideo.id);
+    if (nextVideo && shouldAllowVideoPreload(getSettingValue(SETTINGS.AUDIO_ONLY_MODE) === "true")) {
+      prefetchStreamInfo(nextVideo.id);
+    }
   },
 
   restoreSession: (queue, currentIndex, position, autoplay) => {
@@ -722,7 +727,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       autoplayCandidates: [],
       playbackStartedVideoId: null,
     });
-    prefetchStreamInfo(item.id);
+    if (shouldAllowVideoPreload(getSettingValue(SETTINGS.AUDIO_ONLY_MODE) === "true")) {
+      prefetchStreamInfo(item.id);
+    }
   },
 
   playNext: (allowAutoplayFallback = false) => {
@@ -854,7 +861,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           duration: prevItem.durationSeconds ?? 0,
           playbackStartedVideoId: null,
         });
-        prefetchStreamInfo(prevItem.id);
+        if (shouldAllowVideoPreload(getSettingValue(SETTINGS.AUDIO_ONLY_MODE) === "true")) {
+          prefetchStreamInfo(prevItem.id);
+        }
       }
     } else if (repeatMode === "all") {
       const lastIndex = queue.length - 1;
@@ -871,7 +880,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           duration: lastItem.durationSeconds ?? 0,
           playbackStartedVideoId: null,
         });
-        prefetchStreamInfo(lastItem.id);
+        if (shouldAllowVideoPreload(getSettingValue(SETTINGS.AUDIO_ONLY_MODE) === "true")) {
+          prefetchStreamInfo(lastItem.id);
+        }
       }
     } else {
       set({ currentTime: 0 });

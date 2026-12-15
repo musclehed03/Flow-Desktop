@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AnimatePresence, motion, useMotionValueEvent, useTransform, type MotionValue } from "framer-motion";
-import { ChevronDown, ListMusic, Mic2, Minimize2, SlidersHorizontal, Volume2, VolumeX } from "lucide-react";
+import { ChevronDown, Headphones, ListMusic, Mic2, Minimize2, SlidersHorizontal, Volume2, VolumeX, X } from "lucide-react";
 
 import { useMusicPlayerStore } from "../../../store/useMusicPlayerStore";
+import { useAudioOnlyMode } from "../../../lib/player/audioOnlyMode";
+import { clearPlayer } from "../../../lib/player/clearPlayer";
 import { useMusicPlayerError } from "../../../lib/useMusicPlayerError";
 import { useCoverAppContent } from "../../../lib/useCoverAppContent";
 import { useMusicPlayerKeyboard } from "../../../lib/useMusicPlayerKeyboard";
@@ -67,6 +69,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
   const volumeWheelRef = useMusicWheelVolume<HTMLButtonElement>({ onFeedback: showVolumeFeedback });
   const setViewState = useMusicPlayerStore((s) => s.setViewState);
   const closeOverlay = useMusicPlayerStore((s) => s.closeOverlay);
+  const [audioOnly, , toggleAudioOnly] = useAudioOnlyMode();
 
   const musicError = useMusicPlayerError();
   const [eqOpen, setEqOpen] = useState(false);
@@ -343,6 +346,31 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
                 className={eqOpen || eqEnabled ? GROUP_BUTTON_ACTIVE : GROUP_BUTTON}
               >
                 <SlidersHorizontal className="h-5 w-5" />
+              </HapticButton>
+            </GroupItem>
+
+            <GroupItem id="audio-only">
+              <HapticButton
+                data-audio-only-toggle="true"
+                onClick={toggleAudioOnly}
+                aria-label={getString("audio_only_mode")}
+                aria-pressed={audioOnly}
+                title={getString("audio_only_mode_desc")}
+                className={audioOnly ? GROUP_BUTTON_ACTIVE : GROUP_BUTTON}
+              >
+                <Headphones className="h-5 w-5" />
+              </HapticButton>
+            </GroupItem>
+
+            <GroupItem id="clear-player">
+              <HapticButton
+                data-clear-player="true"
+                onClick={clearPlayer}
+                aria-label={getString("player_clear")}
+                title={getString("player_clear_desc")}
+                className={GROUP_BUTTON}
+              >
+                <X className="h-5 w-5" />
               </HapticButton>
             </GroupItem>
 

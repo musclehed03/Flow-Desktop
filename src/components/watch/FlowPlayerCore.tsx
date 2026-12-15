@@ -32,6 +32,7 @@ import { useSponsorBlockSegments } from "../../lib/useSponsorBlockSegments";
 import { useOriginalCurrentVideo } from "../../lib/useOriginalCurrentVideo";
 import { nextAutoAdvanceVideo } from "../../lib/autoAdvance";
 import { selectNextVideoToPreload } from "../../lib/player/videoCrossDissolve";
+import { shouldAllowVideoPreload } from "../../lib/player/audioOnlyMode";
 import { useCaptionsWithLocal } from "../../lib/localSubtitles";
 import { useSkipUnplayable } from "../../lib/useSkipUnplayable";
 import { usePaidPromotion } from "../../lib/usePaidPromotion";
@@ -63,6 +64,7 @@ export function FlowPlayerCore({ videoId, videoDetails, onEnded }: FlowPlayerCor
   const autoplayEnabled = useAppSettingsStore((s) => s.values[SETTINGS.AUTOPLAY_ENABLED] !== "false");
   const queueAutoplayEnabled = useAppSettingsStore((s) => s.values[SETTINGS.QUEUE_AUTOPLAY_ENABLED] !== "false");
   const autoplayDelaySeconds = useAppSettingsStore((s) => Number(s.values[SETTINGS.AUTOPLAY_COUNTDOWN_SECONDS] ?? 0));
+  const audioOnlyMode = useAppSettingsStore((s) => s.values[SETTINGS.AUDIO_ONLY_MODE] === "true");
   const showToast = useUiStore((s) => s.showToast);
 
   const stream = useVideoStream(videoId);
@@ -88,7 +90,7 @@ export function FlowPlayerCore({ videoId, videoDetails, onEnded }: FlowPlayerCor
   /** Warm whatever plays after this video so track-change dissolves start from a resolved stream. */
   const prefetchNextVideo = useCallback(
     (time?: number, mediaDuration?: number) => {
-      if (!currentVideo || repeatMode === "one" || stream.isLive) return;
+      if (!shouldAllowVideoPreload(audioOnlyMode) || !currentVideo || repeatMode === "one" || stream.isLive) return;
       const state = usePlayerStore.getState();
       const upcoming = selectNextVideoToPreload({
         currentVideoId: currentVideo.id,
@@ -109,7 +111,7 @@ export function FlowPlayerCore({ videoId, videoDetails, onEnded }: FlowPlayerCor
       prefetchedNextKeyRef.current = key;
       prefetchStreamInfo(upcoming.id);
     },
-    [autoplayEnabled, currentVideo, playbackSettled, queueAutoplayEnabled, repeatMode, stream.isLive],
+    [audioOnlyMode, autoplayEnabled, currentVideo, playbackSettled, queueAutoplayEnabled, repeatMode, stream.isLive],
   );
 
   useEffect(() => {

@@ -1,5 +1,6 @@
 import { getString } from "../../lib/i18n/index";
 import { SETTINGS } from "../../lib/settings/schema";
+import { useAudioOnlyMode } from "../../lib/player/audioOnlyMode";
 import { useBoolPref, useNumberPref } from "../../lib/usePreference";
 import { Chip } from "../ui/Chip";
 import { TypedSlider } from "../ui/TypedSlider";
@@ -16,6 +17,7 @@ export function MusicAudioOptions() {
   const [speed, setSpeed] = useNumberPref(SETTINGS.MUSIC_PLAYBACK_SPEED);
   const [crossfade, setCrossfade] = useBoolPref(SETTINGS.MUSIC_CROSSFADE_ENABLED);
   const [crossfadeSeconds, setCrossfadeSeconds] = useNumberPref(SETTINGS.MUSIC_CROSSFADE_SECONDS);
+  const [audioOnly, setAudioOnly] = useAudioOnlyMode();
 
   return (
     <div className="flex flex-col gap-3">
@@ -33,6 +35,14 @@ export function MusicAudioOptions() {
           <span className="text-xs text-chrome-neutral-500">{getString("music_direct_mode_desc")}</span>
         </span>
         <ToggleSwitch checked={directMode} onChange={setDirectMode} />
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex min-w-0 flex-col">
+          <span className="text-sm text-chrome-neutral-200">{getString("audio_only_mode")}</span>
+          <span className="text-xs text-chrome-neutral-500">{getString("audio_only_mode_desc")}</span>
+        </span>
+        <ToggleSwitch checked={audioOnly} onChange={setAudioOnly} />
       </div>
 
       <div className="flex flex-col gap-2">

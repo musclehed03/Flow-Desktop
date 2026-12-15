@@ -16,12 +16,13 @@ export const ATTEMPT_WAITS_MS = [0, 20_000, 40_000];
  */
 export function useAnimatedArtwork(song: SongItem) {
   const [enabled] = useBoolPref(SETTINGS.MUSIC_ANIMATED_ARTWORK);
+  const [audioOnly] = useBoolPref(SETTINGS.AUDIO_ONLY_MODE);
   const [loopUrl, setLoopUrl] = useState<string | null>(null);
   const songId = song.videoId ?? song.id;
 
   useEffect(() => {
     setLoopUrl(null);
-    if (!enabled) return;
+    if (!enabled || audioOnly) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const attempt = (index: number) => {
@@ -44,7 +45,7 @@ export function useAnimatedArtwork(song: SongItem) {
       if (timer) clearTimeout(timer);
     };
     // A queue update gives the same song a new object, which must not restart its loop.
-  }, [enabled, songId]);
+  }, [enabled, audioOnly, songId]);
 
   const onFailed = useCallback(() => {
     forgetArtworkLoop(song);

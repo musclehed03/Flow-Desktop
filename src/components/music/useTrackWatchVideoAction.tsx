@@ -5,6 +5,7 @@ import { musicAudioEngine } from '../../lib/audio/musicAudioEngine';
 import { getString } from '../../lib/i18n/index';
 import { findOfficialVideo } from '../../lib/musicVideo';
 import { seekWhenVideoReady } from '../../lib/playerSeek';
+import { isAudioOnlyMode } from '../../lib/player/audioOnlyMode';
 import { prefetchStreamInfo } from '../../lib/streamResolution';
 import { useMusicPlayerStore } from '../../store/useMusicPlayerStore';
 import { useUiStore } from '../../store/useUiStore';
@@ -36,7 +37,7 @@ export function useTrackWatchVideoAction(
     const at = musicAudioEngine.getCurrentTime();
     useMusicPlayerStore.getState().pause();
     options?.onNavigate?.();
-    prefetchStreamInfo(videoId);
+    if (!isAudioOnlyMode()) prefetchStreamInfo(videoId);
     navigate(`/watch/${videoId}`);
     if (at > 1) seekWhenVideoReady(at);
   };

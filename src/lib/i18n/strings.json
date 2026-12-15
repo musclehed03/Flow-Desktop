@@ -5744,5 +5744,10 @@
   "official_video_reason_unofficial_only": "Only unofficial uploads were found, not an official music video.",
   "official_video_reason_not_found": "No official music video was found in track metadata.",
   "official_video_reason_lookup_failed": "Could not verify an official music video right now.",
-  "official_video_stream_failed": "Official video could not play; returned to audio."
+  "official_video_stream_failed": "Official video could not play; returned to audio.",
+  "player_clear": "Clear player",
+  "player_clear_desc": "Stop playback and clear both video and music queues",
+  "audio_only_mode": "Audio-only mode",
+  "audio_only_mode_desc": "Unmount video elements while music plays and disable video preloading",
+  "audio_only_mode_on": "Audio only"
 }

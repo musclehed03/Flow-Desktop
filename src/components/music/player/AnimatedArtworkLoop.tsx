@@ -3,6 +3,7 @@ import Hls from "hls.js";
 
 import { hlsProxyLoader } from "../../../lib/hlsProxyLoader";
 import { useAnimatedArtwork } from "../../../lib/useAnimatedArtwork";
+import { useAudioOnlyMode } from "../../../lib/player/audioOnlyMode";
 import { usePageVisible } from "../../../lib/usePageVisible";
 import type { SongItem } from "../../../types/music";
 
@@ -23,6 +24,7 @@ export function AnimatedArtworkLoop({
   objectPosition?: string;
   running?: boolean;
 }) {
+  const [audioOnly] = useAudioOnlyMode();
   const { loopUrl, onFailed } = useAnimatedArtwork(track);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [hasFrame, setHasFrame] = useState(false);
@@ -61,7 +63,7 @@ export function AnimatedArtworkLoop({
     else video.pause();
   }, [loopUrl, visible, running]);
 
-  if (!loopUrl) return null;
+  if (audioOnly || !loopUrl) return null;
 
   return (
     <video

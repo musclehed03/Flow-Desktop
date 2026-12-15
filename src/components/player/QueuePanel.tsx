@@ -29,6 +29,7 @@ import { WATCH_LATER_PLAYLIST_ID, moveStoredPlaylistTrack } from "../../lib/play
 import { removeVideoFromQueuePlaylist } from "../../lib/queuePlaylistEdits";
 import { resolveDragMove, sortableRowStyle, useListDragSensors } from "../../lib/sortableList";
 import { usePlayerStore, type RepeatMode } from "../../store/usePlayerStore";
+import { clearPlayer } from "../../lib/player/clearPlayer";
 import { useDismissOnOutsideInteraction } from "../../lib/useDismissOnOutsideInteraction";
 import type { VideoSummary } from "../../types/video";
 import { useOriginalTitle } from "../../lib/useOriginalTitle";
@@ -162,6 +163,7 @@ function QueueRow({ video, index, isCurrent, isManual, canRemove, onPlay, onRemo
 export function QueuePanel() {
   const navigate = useNavigate();
   const queue = usePlayerStore((state) => state.queue);
+  const currentVideo = usePlayerStore((state) => state.currentVideo);
   const currentIndex = usePlayerStore((state) => state.currentIndex);
   const playlistContext = usePlayerStore((state) => state.playlistContext);
   const manualQueueIds = usePlayerStore((state) => state.manualQueueIds);
@@ -303,6 +305,17 @@ export function QueuePanel() {
           className="ms-auto rounded-full px-3 py-2 text-xs font-medium text-chrome-neutral-400 transition-colors duration-200 ease-out hover:bg-surface-container-high hover:text-chrome-neutral-200 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {getString("queue_clear_upcoming")}
+        </button>
+        <button
+          type="button"
+          data-clear-player="true"
+          onClick={clearPlayer}
+          disabled={!currentVideo && queue.length === 0}
+          title={getString("player_clear_desc")}
+          aria-label={getString("player_clear")}
+          className="rounded-full px-3 py-2 text-xs font-medium text-chrome-red-400 transition-colors duration-200 ease-out hover:bg-chrome-red-950/30 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {getString("player_clear")}
         </button>
       </div>
 

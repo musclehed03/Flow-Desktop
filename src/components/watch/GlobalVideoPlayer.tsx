@@ -6,7 +6,10 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { getString } from "../../lib/i18n/index";
 import { useAppSettingsStore } from "../../store/useAppSettingsStore";
+import { useMusicPlayerStore } from "../../store/useMusicPlayerStore";
 import { usePlayerStore } from "../../store/usePlayerStore";
+import { shouldUnmountVideoElement } from "../../lib/player/audioOnlyMode";
+import { PLAYER_CLEARED_EVENT } from "../../lib/player/clearPlayer";
 import { useSurfaceLayout } from "../../lib/useSurfaceLayout";
 import { SURFACE_DOCK_KEEP_OUT } from "../../lib/surfaceLayout";
 import { floatingBottomSpace, useReserveBottomPixels } from "../../lib/bottomChrome";
@@ -64,6 +67,9 @@ export function GlobalVideoPlayer() {
   const dismissVideoPlayer = usePlayerStore((s) => s.dismissVideoPlayer);
   const keepWatching = useAppSettingsStore((s) => s.values[SETTINGS.KEEP_WATCHING_VIEW_ENABLED] !== "false");
   const autoPipEnabled = useAppSettingsStore((s) => s.values[SETTINGS.AUTO_PIP_ENABLED] !== "false");
+  const audioOnlyMode = useAppSettingsStore((s) => s.values[SETTINGS.AUDIO_ONLY_MODE] === "true");
+  const hasActiveMusic = useMusicPlayerStore((s) => s.currentTrack !== null);
+  const unmountedForAudioOnly = shouldUnmountVideoElement(audioOnlyMode, hasActiveMusic);
 
   const [slotBounds, setSlotBounds] = useState<PlayerBounds | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -270,6 +276,18 @@ export function GlobalVideoPlayer() {
     return () => window.removeEventListener("flow-video-expand-request", expandFromFloating);
   }, [expandFromFloating]);
 
+  // When the user explicitly clears playback+queue while on a Watch page,
+  // move off /watch/:id so Watch's route-sync does not immediately reload it.
+  useEffect(() => {
+    const onCleared = () => {
+      if (watchVideoIdFromPath(location.pathname)) {
+        navigate("/player", { replace: true });
+      }
+    };
+    window.addEventListener(PLAYER_CLEARED_EVENT, onCleared);
+    return () => window.removeEventListener(PLAYER_CLEARED_EVENT, onCleared);
+  }, [location.pathname, navigate]);
+
   const frameStyle = useMemo(() => {
     if (isVideoFullscreen) {
       return {
@@ -304,7 +322,7 @@ export function GlobalVideoPlayer() {
     };
   }, [isFloating, isVideoFullscreen, slotBounds, pipSurface.layout]);
 
-  const videoIdForPlayer = currentVideo?.id ?? null;
+  const videoIdForPlayer = unmountedForAudioOnly ? null : (currentVideo?.id ?? null);
   const playerNode = useMemo(
     () =>
       videoIdForPlayer ? (
@@ -354,7 +372,7 @@ export function GlobalVideoPlayer() {
     });
   }, [isVideoFullscreen]);
 
-  if (!currentVideo || isPoppedOut) return null;
+  if (!currentVideo || isPoppedOut || unmountedForAudioOnly) return null;
 
   return (
     <>

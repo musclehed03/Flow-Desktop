@@ -1,6 +1,8 @@
-import { Loader2, ListMusic, Mic2, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Volume2, VolumeX } from "lucide-react";
+import { Headphones, Loader2, ListMusic, Mic2, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Volume2, VolumeX, X } from "lucide-react";
 
 import { getString } from "../../../lib/i18n/index";
+import { useAudioOnlyMode } from "../../../lib/player/audioOnlyMode";
+import { clearPlayer } from "../../../lib/player/clearPlayer";
 import { useMusicPlayerStore } from "../../../store/useMusicPlayerStore";
 import { PlayOnButton } from "../../playon/PlayOnButton";
 import { CastButton } from "../../cast/CastButton";
@@ -19,6 +21,7 @@ export function ClassicDockBody({ model }: { model: DockModel }) {
   const { away, playing, busy, muted, eqActive, popover, setPopover, accentActive, volumeRef, volumeTriggerRef, eqTriggerRef } = model;
   const isShuffle = useMusicPlayerStore((s) => s.isShuffle);
   const repeatMode = useMusicPlayerStore((s) => s.repeatMode);
+  const [audioOnly, , toggleAudioOnly] = useAudioOnlyMode();
   const { togglePlay, next, previous, toggleShuffle, cycleRepeat, openOverlay } = useMusicPlayerStore.getState();
 
   return (
@@ -133,6 +136,28 @@ export function ClassicDockBody({ model }: { model: DockModel }) {
               style={popover === "eq" || eqActive ? accentActive : undefined}
             >
               <SlidersHorizontal className="h-[18px] w-[18px]" />
+            </HapticButton>
+
+            <HapticButton
+              data-audio-only-toggle="true"
+              onClick={toggleAudioOnly}
+              aria-label={getString("audio_only_mode")}
+              aria-pressed={audioOnly}
+              title={getString("audio_only_mode_desc")}
+              className={audioOnly ? GHOST : GHOST_IDLE}
+              style={audioOnly ? accentActive : undefined}
+            >
+              <Headphones className="h-[18px] w-[18px]" />
+            </HapticButton>
+
+            <HapticButton
+              data-clear-player="true"
+              onClick={clearPlayer}
+              aria-label={getString("player_clear")}
+              title={getString("player_clear_desc")}
+              className={GHOST_IDLE}
+            >
+              <X className="h-[18px] w-[18px]" />
             </HapticButton>
           </>
         )}

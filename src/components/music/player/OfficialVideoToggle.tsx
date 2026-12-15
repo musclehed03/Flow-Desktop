@@ -8,6 +8,7 @@ import {
   resolveOfficialVideo,
   type OfficialVideoResolution,
 } from "../../../lib/officialVideo";
+import { useAudioOnlyMode } from "../../../lib/player/audioOnlyMode";
 import { useMusicPlayerStore } from "../../../store/useMusicPlayerStore";
 import type { SongItem } from "../../../types/music";
 
@@ -32,16 +33,18 @@ const CHECKING_STATE: OfficialVideoResolution = {
  * - Grayscale / achromatopsia: filled vs solid outline vs dashed outline + explicit text labels.
  */
 export function OfficialVideoToggle({ track, className = "" }: OfficialVideoToggleProps) {
+  const [audioOnly] = useAudioOnlyMode();
   const videoMode = useMusicPlayerStore((s) => s.videoMode);
   const setOfficialVideoResolution = useMusicPlayerStore((s) => s.setOfficialVideoResolution);
   const toggleOfficialVideo = useMusicPlayerStore((s) => s.toggleOfficialVideo);
 
   const trackId = track.videoId ?? track.id;
   const [resolution, setResolution] = useState<OfficialVideoResolution>(
-    () => readCachedOfficialVideo(track) ?? CHECKING_STATE,
+    () => (audioOnly ? CHECKING_STATE : (readCachedOfficialVideo(track) ?? CHECKING_STATE)),
   );
 
   useEffect(() => {
+    if (audioOnly) return;
     const sync = readCachedOfficialVideo(track);
     if (sync) {
       setResolution(sync);
@@ -62,7 +65,9 @@ export function OfficialVideoToggle({ track, className = "" }: OfficialVideoTogg
     return () => {
       cancelled = true;
     };
-  }, [track, trackId, setOfficialVideoResolution]);
+  }, [audioOnly, track, trackId, setOfficialVideoResolution]);
+
+  if (audioOnly) return null;
 
   const isAvailable = resolution.status === "available";
   const isChecking = resolution.status === "checking";
