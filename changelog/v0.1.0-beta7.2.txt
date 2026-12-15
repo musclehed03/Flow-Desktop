@@ -1,0 +1,11 @@
+FLOW DESKTOP CHANGE LOG
+VERSION: 0.1.0-beta7.2
+DATE: 2026-12-15
+STATUS: PRE-RELEASE
+
+ABOUT
+Flow — Dollhouse Deviants Tuned. Privacy-first YouTube and YouTube Music client, no account, no ads, no analytics, no telemetry.
+
+FIXED
+- Google Cast video now selects a muxed H.264 + AAC (avc1 + mp4a) source the Chromecast can actually decode, instead of AV1/VP9/Opus progressive MP4 that loaded then failed with Playback error 905 at 0:00. HLS is the fallback; if no compatible source exists, Cast fails with a staged error naming the codecs found.
+- Cast receiver Up Next no longer lists the track that is currently playing; it shows the actual next items, and hides when nothing is queued after the current track.
