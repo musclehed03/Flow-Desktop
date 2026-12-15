@@ -102,7 +102,7 @@ function EqualizerEditor({ onClose }: { onClose: () => void }) {
       role="dialog"
       aria-modal="true"
       aria-label={getString("music_equalizer")}
-      className="flex max-h-[90vh] w-full max-w-3xl flex-col gap-5 overflow-y-auto rounded-2xl border border-outline-soft bg-surface-container p-5"
+      className="flex max-h-[90vh] w-full max-w-5xl flex-col gap-5 overflow-y-auto rounded-2xl border border-outline-soft bg-surface-container p-5"
     >
       <header className="flex items-center justify-between gap-3">
         <h2 className="text-lg font-bold text-chrome-neutral-100">{getString("music_equalizer")}</h2>
@@ -128,10 +128,20 @@ function EqualizerEditor({ onClose }: { onClose: () => void }) {
 
       <div className={`flex flex-col gap-5 ${state.enabled ? "" : "opacity-50"}`}>
         <div className="flex items-center gap-1.5">
-          <Chip active={graphic} onClick={() => setMode("GRAPHIC")} className="h-8 px-3 text-sm">
+          <Chip
+            active={graphic}
+            onClick={() => setMode("GRAPHIC")}
+            data-tooltip-detail={getString("eq_mode_graphic_desc")}
+            className="h-8 px-3 text-sm"
+          >
             {getString("eq_mode_graphic")}
           </Chip>
-          <Chip active={!graphic} onClick={() => setMode("PARAMETRIC")} className="h-8 px-3 text-sm">
+          <Chip
+            active={!graphic}
+            onClick={() => setMode("PARAMETRIC")}
+            data-tooltip-detail={getString("eq_mode_parametric_desc")}
+            className="h-8 px-3 text-sm"
+          >
             {getString("eq_mode_parametric")}
           </Chip>
           <EqCompareButton className="ms-auto" />
@@ -161,6 +171,8 @@ function EqualizerEditor({ onClose }: { onClose: () => void }) {
         {graphic ? (
           <EqGraphicSliders
             bands={active.curve.bands}
+            selected={selected}
+            onSelect={setSelected}
             onChange={(index, gain) => {
               const current = active.curve.bands[index];
               if (current) update((s) => withBand(s, index, { ...current, gain }));

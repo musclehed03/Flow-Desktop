@@ -1,13 +1,15 @@
-import { useMemo, useRef, useState, type PointerEvent, type WheelEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from "react";
 
 import { fractionOf, frequencyAt, magnitudeDb } from "../../../lib/audio/eq/filterMath";
 import { useElementWidth } from "../../../lib/useElementWidth";
-import { GraphicEq } from "../../../lib/audio/eq/limits";
+import { GraphicEq, roundTo } from "../../../lib/audio/eq/limits";
 import { EqLimits, hasGain, type EqBand } from "../../../lib/audio/eq/models";
+import { getString } from "../../../lib/i18n/index";
+import { formatDb, formatFrequency } from "./eqFormat";
 
 const POINTS = 160;
 const LABELS: [number, string][] = [
-  [31, "31"],
+  [31.5, "31.5"],
   [125, "125"],
   [500, "500"],
   [2_000, "2k"],
@@ -53,6 +55,7 @@ export function EqResponseGraph({
   ariaLabel,
 }: EqResponseGraphProps) {
   const svgRef = useRef<SVGSVGElement>(null);
+  const handleRefs = useRef<(SVGCircleElement | null)[]>([]);
   const [dragging, setDragging] = useState<number | null>(null);
   // Drawn at its real pixel size, so points stay round and labels unstretched.
   const width = useElementWidth(svgRef, 600);
@@ -105,13 +108,68 @@ export function EqResponseGraph({
     onDragEnd?.();
   };
 
+  const onHandleKeyDown = (index: number, event: KeyboardEvent<SVGCircleElement>) => {
+    const handle = handles[index];
+    if (!handle || !onDrag) return;
+    const { band, verticalOnly } = handle;
+    const maxGain = verticalOnly ? GraphicEq.MAX_GAIN : EqLimits.MAX_GAIN;
+    const minGain = verticalOnly ? -GraphicEq.MAX_GAIN : EqLimits.MIN_GAIN;
+    const step = event.shiftKey ? 2 : GraphicEq.STEP;
+
+    const commitBand = (next: EqBand) => {
+      onDrag(index, next);
+      onDragEnd?.();
+    };
+
+    if (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "PageUp" || event.key === "PageDown") {
+      event.preventDefault();
+      if (!hasGain(band.type)) return;
+      const magnitude = event.key === "PageUp" || event.key === "PageDown" ? 3 : step;
+      const sign = event.key === "ArrowUp" || event.key === "PageUp" ? 1 : -1;
+      const nextGain = roundTo(clamp(band.gain + sign * magnitude, minGain, maxGain), GraphicEq.STEP);
+      commitBand({ ...band, gain: nextGain });
+      return;
+    }
+
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      if (verticalOnly) {
+        const nextIndex = clamp(index + (event.key === "ArrowRight" ? 1 : -1), 0, handles.length - 1);
+        handleRefs.current[nextIndex]?.focus();
+        onSelect?.(nextIndex);
+        return;
+      }
+      const factor = event.key === "ArrowRight" ? 1.05 : 1 / 1.05;
+      const nextFreq = Math.round(clamp(band.frequency * factor, EqLimits.MIN_FREQUENCY, EqLimits.MAX_FREQUENCY));
+      commitBand({ ...band, frequency: nextFreq });
+      return;
+    }
+
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      if (verticalOnly) {
+        const nextIndex = event.key === "Home" ? 0 : handles.length - 1;
+        handleRefs.current[nextIndex]?.focus();
+        onSelect?.(nextIndex);
+        return;
+      }
+      if (hasGain(band.type)) commitBand({ ...band, gain: event.key === "Home" ? minGain : maxGain });
+      return;
+    }
+
+    if (event.key === "0" || event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      if (hasGain(band.type)) commitBand({ ...band, gain: 0 });
+    }
+  };
+
   return (
     <svg
       ref={svgRef}
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={ariaLabel}
-      className="block w-full touch-none select-none"
+      className="eq-response-graph block w-full touch-none select-none"
       style={{ height }}
       onDoubleClick={(event) => {
         const values = onAddAt ? pointerToValues(event) : null;
@@ -127,9 +185,24 @@ export function EqResponseGraph({
             x2={width}
             y1={yOf(db)}
             y2={yOf(db)}
-            style={{ stroke: "var(--color-chrome-neutral-800)", strokeWidth: db === 0 ? 1.5 : 1 }}
+            className={db === 0 ? "eq-response-graph__zero" : "eq-response-graph__grid"}
+            strokeDasharray={db === 0 ? undefined : "4 3"}
+            style={{
+              stroke: db === 0 ? "var(--color-chrome-neutral-600)" : "var(--color-chrome-neutral-800)",
+              strokeWidth: db === 0 ? 1.5 : 1,
+            }}
           />
         ))}
+      {height >= 120 && (
+        <text
+          x={4}
+          y={yOf(0) - 4}
+          className="eq-response-graph__label"
+          style={{ fill: "var(--color-chrome-neutral-500)", fontSize: 10 }}
+        >
+          0 dB
+        </text>
+      )}
       {LABELS.map(([f, label]) => (
         <g key={f}>
           <line
@@ -137,12 +210,15 @@ export function EqResponseGraph({
             x2={xOf(f)}
             y1={0}
             y2={height}
+            className="eq-response-graph__grid"
+            strokeDasharray="4 3"
             style={{ stroke: "var(--color-chrome-neutral-800)", strokeWidth: 1 }}
           />
           {height >= 120 && (
             <text
               x={xOf(f) + 4}
               y={height - 6}
+              className="eq-response-graph__label"
               style={{ fill: "var(--color-chrome-neutral-500)", fontSize: 11 }}
             >
               {label}
@@ -153,23 +229,49 @@ export function EqResponseGraph({
       <path
         d={path}
         fill="none"
-        style={{ stroke: "var(--color-primary)", strokeWidth: 2 }}
+        className="eq-response-graph__curve"
+        style={{ stroke: "var(--color-primary)", strokeWidth: 2.5 }}
       />
       {handles.map((handle, index) => {
-        const { band } = handle;
+        const { band, verticalOnly } = handle;
         const active = index === selected || index === dragging;
+        const freqLabel = formatFrequency(band.frequency);
+        const gainVal = hasGain(band.type) ? band.gain : 0;
+        const minGain = verticalOnly ? -GraphicEq.MAX_GAIN : EqLimits.MIN_GAIN;
+        const maxGain = verticalOnly ? GraphicEq.MAX_GAIN : EqLimits.MAX_GAIN;
         return (
           <circle
             key={index}
-            cx={xOf(band.frequency)}
-            cy={yOf(hasGain(band.type) ? band.gain : 0)}
-            r={active ? 7 : 5}
-            className="cursor-grab"
-            style={{
-              fill: band.enabled ? "var(--color-primary)" : "var(--color-chrome-neutral-600)",
-              stroke: "var(--color-surface-container)",
-              strokeWidth: 2,
+            ref={(el) => {
+              handleRefs.current[index] = el;
             }}
+            cx={xOf(band.frequency)}
+            cy={yOf(gainVal)}
+            r={active ? 6.5 : 4.5}
+            tabIndex={0}
+            role="slider"
+            aria-label={getString("eq_band_label", freqLabel)}
+            aria-valuemin={minGain}
+            aria-valuemax={maxGain}
+            aria-valuenow={gainVal}
+            aria-valuetext={`${formatDb(gainVal)} ${getString("eq_unit_db")}`}
+            data-tooltip={getString("eq_graphic_band_tooltip", freqLabel, formatDb(gainVal))}
+            data-tooltip-detail={getString("eq_graph_handle_detail")}
+            data-eq-enabled={band.enabled ? "true" : "false"}
+            data-eq-active={active ? "true" : "false"}
+            className="eq-response-graph__handle cursor-grab focus:outline-none"
+            strokeDasharray={band.enabled ? undefined : "2 2"}
+            style={{
+              fill: band.enabled ? "var(--color-primary)" : "var(--color-surface-container)",
+              stroke: active
+                ? "var(--color-on-surface)"
+                : band.enabled
+                  ? "var(--color-surface-container)"
+                  : "var(--color-chrome-neutral-400)",
+              strokeWidth: active ? 2.5 : 1.75,
+            }}
+            onFocus={() => onSelect?.(index)}
+            onKeyDown={(event) => onHandleKeyDown(index, event)}
             onPointerDown={(event) => {
               event.stopPropagation();
               (event.target as Element).setPointerCapture(event.pointerId);

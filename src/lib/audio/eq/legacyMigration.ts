@@ -13,18 +13,29 @@ export interface LegacyEqConfig {
 
 /**
  * The first desktop equalizer as an `EqState`, or null when it was never used. Its ten bands sat
- * on the same octaves as Android's graphic mode (32 and 64 Hz are now 31 and 63), so the gains
- * carry over as a graphic curve; its end bands were shelves and are now peaks, a small change at
- * both ends of the range.
+ * on standard octaves (32..16k Hz), so the gains carry over onto the 31-band graphic curve by
+ * log-frequency interpolation; a 31-band array carries over directly.
  */
 export function migrateLegacyEq(config: LegacyEqConfig | null): EqState | null {
   if (!config) return null;
   const raw = Array.isArray(config.eqGains) ? config.eqGains : [];
-  const gains = GraphicEq.FREQUENCIES.map((_, i) => {
-    const value = Number(raw[i]);
-    const gain = Number.isFinite(value) ? Math.max(-GraphicEq.MAX_GAIN, Math.min(GraphicEq.MAX_GAIN, value)) : 0;
+  const clampGain = (value: unknown) => {
+    const numeric = Number(value);
+    const gain = Number.isFinite(numeric) ? Math.max(-GraphicEq.MAX_GAIN, Math.min(GraphicEq.MAX_GAIN, numeric)) : 0;
     return roundTo(gain, GraphicEq.STEP);
-  });
+  };
+  const gains =
+    raw.length === GraphicEq.FREQUENCIES.length
+      ? GraphicEq.FREQUENCIES.map((_, i) => clampGain(raw[i]))
+      : raw.length === GraphicEq.LEGACY_15_FREQUENCIES.length
+        ? GraphicEq.resampleGains(
+            GraphicEq.LEGACY_15_FREQUENCIES,
+            GraphicEq.LEGACY_15_FREQUENCIES.map((_, i) => clampGain(raw[i])),
+          )
+        : GraphicEq.resampleGains(
+            GraphicEq.LEGACY_10_FREQUENCIES,
+            GraphicEq.LEGACY_10_FREQUENCIES.map((_, i) => clampGain(raw[i])),
+          );
   const enabled = config.eqEnabled === true;
   if (!enabled && gains.every((g) => g === 0)) return null;
   return sanitizeState({

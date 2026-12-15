@@ -36,7 +36,7 @@ export const EqLimits = {
   MAX_Q: 20,
   MIN_PREAMP: -24,
   MAX_PREAMP: 24,
-  MAX_BANDS: 20,
+  MAX_BANDS: 31,
   MAX_BASS_BOOST: 15,
   DEFAULT_PEAK_Q: 1.41,
   /** Butterworth Q: the slope WebAudio's shelves always have, whatever Q they are given. */

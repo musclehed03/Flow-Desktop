@@ -11,6 +11,7 @@ export function EqCompareButton({ className = "" }: { className?: string }) {
     <button
       type="button"
       aria-pressed={bypass}
+      data-tooltip-detail={getString("eq_compare_desc")}
       onPointerDown={(event) => {
         (event.target as Element).setPointerCapture(event.pointerId);
         setBypass(true);

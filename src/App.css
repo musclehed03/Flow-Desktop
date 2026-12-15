@@ -2296,6 +2296,74 @@
   color: var(--color-surface, #0b0b10);
 }
 
+/* 31-band EQ: pure grayscale / achromatopsia & high-contrast safety.
+   Flat vs active vs selected bands carry distinct border styles (dashed vs solid vs thick double/outline)
+   and high luminance contrast without relying on color alone, glow, or blur. */
+.eq-response-graph__handle:focus-visible {
+  outline: 2px solid var(--color-on-surface, #fafafa);
+  outline-offset: 2px;
+}
+
+[data-color-blind-palette="achromatopsia"] .eq-graphic-band[data-eq-active="false"],
+.sensory-contrast .eq-graphic-band[data-eq-active="false"] {
+  border-style: dashed;
+  border-width: 1px;
+  border-color: var(--color-outline-variant, #71717a);
+  background: transparent;
+}
+
+[data-color-blind-palette="achromatopsia"] .eq-graphic-band[data-eq-active="true"],
+.sensory-contrast .eq-graphic-band[data-eq-active="true"] {
+  border-style: solid;
+  border-width: 2px;
+  border-color: var(--color-on-surface, #fafafa);
+  background: var(--color-surface-container-low, #18181b);
+}
+
+[data-color-blind-palette="achromatopsia"] .eq-graphic-band[data-eq-selected="true"],
+.sensory-contrast .eq-graphic-band[data-eq-selected="true"] {
+  border-style: solid;
+  border-width: 2px;
+  border-color: var(--color-on-surface, #fafafa);
+  outline: 2px solid var(--color-on-surface, #fafafa);
+  outline-offset: 1px;
+}
+
+[data-color-blind-palette="achromatopsia"] .eq-response-graph__grid,
+.sensory-contrast .eq-response-graph__grid {
+  stroke: var(--color-outline-variant, #71717a) !important;
+}
+
+[data-color-blind-palette="achromatopsia"] .eq-response-graph__zero,
+.sensory-contrast .eq-response-graph__zero {
+  stroke: var(--color-on-surface, #fafafa) !important;
+  stroke-width: 2px !important;
+}
+
+[data-color-blind-palette="achromatopsia"] .eq-response-graph__curve,
+.sensory-contrast .eq-response-graph__curve {
+  stroke: var(--color-on-surface, #fafafa) !important;
+  stroke-width: 3px !important;
+}
+
+[data-color-blind-palette="achromatopsia"] .eq-response-graph__label,
+.sensory-contrast .eq-response-graph__label {
+  fill: var(--color-on-surface, #fafafa) !important;
+  font-weight: 700;
+}
+
+[data-color-blind-palette="achromatopsia"] .eq-response-graph__handle[data-eq-enabled="true"],
+.sensory-contrast .eq-response-graph__handle[data-eq-enabled="true"] {
+  fill: var(--color-on-surface, #fafafa) !important;
+  stroke: var(--color-surface, #0b0b10) !important;
+}
+
+[data-color-blind-palette="achromatopsia"] .eq-response-graph__handle[data-eq-enabled="false"],
+.sensory-contrast .eq-response-graph__handle[data-eq-enabled="false"] {
+  fill: var(--color-surface, #0b0b10) !important;
+  stroke: var(--color-on-surface, #fafafa) !important;
+}
+
 /* One fixed overlay keeps tracer cost bounded: one geometry read, no layout writes. */
 .deviant-tracer {
   position: fixed;

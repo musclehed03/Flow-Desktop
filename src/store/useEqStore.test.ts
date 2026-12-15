@@ -4,7 +4,6 @@ const { setSetting } = vi.hoisted(() => ({ setSetting: vi.fn(async (_key: string
 vi.mock("../lib/api/db", () => ({ getSetting: vi.fn(async () => null), setSetting }));
 
 import { SETTINGS } from "../lib/settings/schema";
-import { GraphicEq } from "../lib/audio/eq/limits";
 import { activeCopy, selectPreset, withBassBoost } from "../lib/audio/eq/stateOps";
 import { decodeEqState, encodeEqState } from "../lib/audio/eq/stateJson";
 import { defaultEqState } from "../lib/audio/eq/stateOps";
@@ -37,16 +36,24 @@ afterEach(() => {
 });
 
 describe("useEqStore", () => {
-  it("moves the old desktop gains into the graphic curve once, and saves them", async () => {
+  it("moves the old desktop gains into the 31-band graphic curve once, and saves them", async () => {
     const { eq, settle } = await load({ volume: 0.7, eqEnabled: true, eqGains: [6, 5, 4, 2, 0, 0, 0, 0, 1, 2] });
     settle("{}");
 
     const state = eq.getState().state;
     expect(state.mode).toBe("GRAPHIC");
-    expect(GraphicEq.gainsOf(state.graphic.curve)).toEqual([6, 5, 4, 2, 0, 0, 0, 0, 1, 2]);
+    expect(state.graphic.curve.bands).toHaveLength(31);
+    const byFreq = new Map(state.graphic.curve.bands.map((b) => [b.frequency, b.gain]));
+    expect(byFreq.get(31.5)).toBe(6);
+    expect(byFreq.get(63)).toBe(5);
+    expect(byFreq.get(125)).toBe(4);
+    expect(byFreq.get(250)).toBe(2);
+    expect(byFreq.get(8_000)).toBe(1);
+    expect(byFreq.get(16_000)).toBe(2);
     await vi.advanceTimersByTimeAsync(400);
     expect(saved()).toHaveLength(1);
     expect(decodeEqState(saved()[0]!)!.mode).toBe("GRAPHIC");
+    expect(decodeEqState(saved()[0]!)!.graphic.curve.bands).toHaveLength(31);
   });
 
   it("saves a burst of edits once, 400 ms after the last", async () => {

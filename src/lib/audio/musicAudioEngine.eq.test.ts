@@ -153,7 +153,7 @@ describe("music EQ graph", () => {
     expect(musicAudioEngine.isEqAvailable()).toBe(true);
   });
 
-  it("builds one chain of 20 filters plus bass boost on play, and keeps it through a gapless swap", async () => {
+  it("builds one chain of 31 filters plus bass boost on play, and keeps it through a gapless swap", async () => {
     const pair = elements();
     musicAudioEngine.attach(pair);
     musicAudioEngine.setEq(rock, true);
@@ -163,7 +163,7 @@ describe("music EQ graph", () => {
 
     const ctx = lastContext();
     expect(ctx.sources).toEqual(pair);
-    expect(ctx.biquads).toHaveLength(21);
+    expect(ctx.biquads).toHaveLength(32);
     expect(ctx.biquads[0]!.gain.value).toBe(rock.bands[0]!.gain);
     expect(ctx.biquads[5]!.gain.value).toBe(0);
 
@@ -174,7 +174,7 @@ describe("music EQ graph", () => {
 
     // No new sources or filters: the swap only changes which element is heard.
     expect(ctx.sources).toHaveLength(2);
-    expect(ctx.biquads).toHaveLength(21);
+    expect(ctx.biquads).toHaveLength(32);
     expect(ctx.biquads[0]!.gain.value).toBe(rock.bands[0]!.gain);
 
     musicAudioEngine.setEq(EQ_GRAPH_OFF, false);

@@ -1,10 +1,10 @@
-/** "1k", "16k", "250": the way frequency axes are usually labelled. */
+/** "31.5", "250", "1k", "1.25k", "16k": ISO 1/3-octave frequency axis labels. */
 export function formatFrequency(hz: number): string {
   if (hz >= 1_000) {
     const k = hz / 1_000;
-    return `${Number.isInteger(k) ? k : k.toFixed(1)}k`;
+    return `${Number(k.toFixed(2))}k`;
   }
-  return String(Math.round(hz));
+  return String(Number(hz.toFixed(1)));
 }
 
 /** A signed gain with one decimal where it has one: "+3", "-1.5", "0". */

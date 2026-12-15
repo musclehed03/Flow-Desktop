@@ -108,10 +108,10 @@ describe("EqStateOps", () => {
 
   it("each mode keeps its own curve", () => {
     const parametric = selectPreset(state(), rock);
-    const graphic = withActiveCurve({ ...parametric, mode: "GRAPHIC" }, GraphicEq.curveOf(Array(10).fill(3)));
+    const graphic = withActiveCurve({ ...parametric, mode: "GRAPHIC" }, GraphicEq.curveOf(Array(31).fill(3)));
     const back = { ...graphic, mode: "PARAMETRIC" as const };
     expect(activeCopy(back).curve).toEqual(activeCopy(parametric).curve);
-    expect(back.graphic.curve.bands.map((b) => b.gain)).toEqual(Array(10).fill(3));
+    expect(back.graphic.curve.bands.map((b) => b.gain)).toEqual(Array(31).fill(3));
   });
 
   it("importing adds a preset and plays it", () => {
@@ -190,7 +190,7 @@ describe("EqStateOps", () => {
     expect(decodeEqState("not json")).toBeNull();
   });
 
-  it("a preset picked in graphic mode is fitted onto the ten bands and stays graphic", () => {
+  it("a preset picked in graphic mode is fitted onto the thirty-one bands and stays graphic", () => {
     const s = selectPreset(state({ mode: "GRAPHIC" }), rock);
     const rockBands = builtInPreset(rock)!.curve.bands;
 
@@ -213,22 +213,22 @@ describe("EqStateOps", () => {
 
   it("revert in graphic mode returns to the fitted preset", () => {
     const picked = selectPreset(state({ mode: "GRAPHIC" }), rock);
-    const moved = withActiveCurve(picked, GraphicEq.curveOf(Array(10).fill(6)));
+    const moved = withActiveCurve(picked, GraphicEq.curveOf(Array(31).fill(6)));
     expect(isEdited(moved)).toBe(true);
     expect(statesEqual(revert(moved), picked)).toBe(true);
   });
 
-  it("a graphic preset picked in parametric mode loads its bands and stays parametric", () => {
+  it("a graphic preset picked in parametric mode loads its 31 bands and stays parametric", () => {
     const car: EqPreset = {
       id: "user:car",
       name: "Car",
-      curve: GraphicEq.curveOf(Array.from({ length: 10 }, (_, i) => i)),
+      curve: GraphicEq.curveOf(Array.from({ length: 31 }, (_, i) => (i % 7) - 3)),
       mode: "GRAPHIC",
       imported: false,
     };
     const s = selectPreset(state({ userPresets: [car] }), car.id);
     expect(s.mode).toBe("PARAMETRIC");
-    expect(activeCopy(s).curve.bands).toHaveLength(10);
+    expect(activeCopy(s).curve.bands).toHaveLength(31);
     expect(isEdited(s)).toBe(false);
   });
 
@@ -246,7 +246,39 @@ describe("EqStateOps", () => {
   });
 
   it("presets apply in the current mode", () => {
-    expect(presetCurveFor(state(), "GRAPHIC", rock)!.bands).toHaveLength(10);
+    expect(presetCurveFor(state(), "GRAPHIC", rock)!.bands).toHaveLength(31);
     expect(presetCurveFor(state(), "PARAMETRIC", rock)!.bands).toHaveLength(5);
+  });
+
+  it("migrates legacy 10-band graphic curves and presets to 31 bands without marking them edited", () => {
+    const legacy10: EqCurve = {
+      preamp: -1.5,
+      bands: GraphicEq.LEGACY_10_FREQUENCIES.map((f, i) => band(f, [6, 4, 2, 0, -1, 0, 1, 2, 3, 4][i]!, 1.41)),
+    };
+    const legacyPreset: EqPreset = {
+      id: "user:legacy10",
+      name: "Legacy 10",
+      curve: legacy10,
+      mode: "GRAPHIC",
+      imported: false,
+    };
+    const migrated = sanitizeState(
+      state({
+        mode: "GRAPHIC",
+        graphic: { presetId: legacyPreset.id, curve: legacy10 },
+        userPresets: [legacyPreset],
+      }),
+    );
+
+    expect(migrated.graphic.curve.bands).toHaveLength(31);
+    expect(migrated.graphic.curve.preamp).toBe(-1.5);
+    expect(migrated.userPresets[0]!.curve.bands).toHaveLength(31);
+    expect(isEdited(migrated)).toBe(false);
+    // Anchor frequencies keep their exact gains.
+    const gainAt = (freq: number) => migrated.graphic.curve.bands.find((b) => b.frequency === freq)!.gain;
+    expect(gainAt(31.5)).toBe(6);
+    expect(gainAt(63)).toBe(4);
+    expect(gainAt(500)).toBe(-1);
+    expect(gainAt(16_000)).toBe(4);
   });
 });

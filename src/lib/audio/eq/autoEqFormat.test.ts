@@ -80,8 +80,8 @@ describe("AutoEqFormat", () => {
     );
   });
 
-  it("keeps the first twenty filters", () => {
-    const text = Array.from({ length: 25 }, (_, i) => `Filter ${i + 1}: ON PK Fc ${(i + 1) * 100} Hz Gain 1 dB Q 1`).join("\n");
+  it("keeps the first thirty-one filters", () => {
+    const text = Array.from({ length: 36 }, (_, i) => `Filter ${i + 1}: ON PK Fc ${(i + 1) * 100} Hz Gain 1 dB Q 1`).join("\n");
     const result = parseAutoEq(text)!;
     expect(result.curve.bands).toHaveLength(EqLimits.MAX_BANDS);
     expect(result.truncatedFilters).toBe(5);

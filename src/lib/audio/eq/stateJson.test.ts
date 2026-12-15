@@ -44,7 +44,9 @@ describe("EqStateJson", () => {
     ]);
     expect(parsed.parametric).toEqual({ presetId: "builtin:flat", curve: { preamp: 0, bands: [] } });
     expect(parsed.graphic.presetId).toBeNull();
-    expect(parsed.graphic.curve.bands[0]).toEqual({ frequency: 31, gain: 0, q: 1.41, type: "PEAK", enabled: true });
+    expect(parsed.graphic.curve.bands).toHaveLength(31);
+    expect(parsed.graphic.curve.bands[0]).toEqual({ frequency: 20, gain: 0, q: 4.32, type: "PEAK", enabled: true });
+    expect(parsed.graphic.curve.bands[30]).toEqual({ frequency: 20_000, gain: 0, q: 4.32, type: "PEAK", enabled: true });
   });
 
   it("an empty object is the default state, and a wrong type rejects the whole value", () => {
@@ -63,15 +65,63 @@ describe("EqStateJson", () => {
     expect(saved.spatialSound).toBe("HIGH");
     expect(decodeEqState(ANDROID_JSON)!.spatialSound).toBe("OFF");
   });
+  it("migrates a saved 10-band graphic state and graphic preset to 31 bands while preserving settings", () => {
+    const legacy10Bands = GraphicEq.LEGACY_10_FREQUENCIES.map((frequency, i) => ({
+      frequency,
+      gain: [6, 5, 4, 2, 0, 0, 0, 0, 1, 2.5][i],
+      q: 1.41,
+      type: "PEAK",
+      enabled: true,
+    }));
+    const raw = JSON.stringify({
+      version: 1,
+      enabled: true,
+      mode: "GRAPHIC",
+      parametric: { presetId: "builtin:rock", curve: { preamp: 0, bands: [] } },
+      graphic: { presetId: "user:old", curve: { preamp: -2, bands: legacy10Bands } },
+      autoPreamp: false,
+      bassBoost: 4.5,
+      spatialSound: "MEDIUM",
+      userPresets: [
+        { id: "user:old", name: "Old 10", curve: { preamp: -2, bands: legacy10Bands }, mode: "GRAPHIC", imported: false },
+      ],
+    });
+    const decoded = decodeEqState(raw)!;
+    expect(decoded.mode).toBe("GRAPHIC");
+    expect(decoded.autoPreamp).toBe(false);
+    expect(decoded.bassBoost).toBe(4.5);
+    expect(decoded.spatialSound).toBe("MEDIUM");
+    expect(decoded.graphic.presetId).toBe("user:old");
+    expect(decoded.graphic.curve.preamp).toBe(-2);
+    expect(decoded.graphic.curve.bands).toHaveLength(31);
+    expect(decoded.userPresets[0]!.curve.bands).toHaveLength(31);
+    expect(decoded.graphic.curve).toEqual(decoded.userPresets[0]!.curve);
+    const byFreq = new Map(decoded.graphic.curve.bands.map((b) => [b.frequency, b.gain]));
+    expect(byFreq.get(31.5)).toBe(6);
+    expect(byFreq.get(63)).toBe(5);
+    expect(byFreq.get(125)).toBe(4);
+    expect(byFreq.get(250)).toBe(2);
+    expect(byFreq.get(1_000)).toBe(0);
+    expect(byFreq.get(8_000)).toBe(1);
+    expect(byFreq.get(16_000)).toBe(2.5);
+  });
 });
 
 describe("migrateLegacyEq", () => {
-  it("carries the old ten gains over as a graphic curve", () => {
+  it("carries the old ten gains over onto the 31-band graphic curve", () => {
     const state = migrateLegacyEq({ eqEnabled: true, eqGains: [6, 5, 4, 2, 0, 0, 0, 0, 1, 2.3] })!;
     expect(state.enabled).toBe(true);
     expect(state.mode).toBe("GRAPHIC");
     expect(state.graphic.presetId).toBeNull();
-    expect(GraphicEq.gainsOf(state.graphic.curve)).toEqual([6, 5, 4, 2, 0, 0, 0, 0, 1, 2.5]);
+    expect(state.graphic.curve.bands).toHaveLength(31);
+    const byFreq = new Map(state.graphic.curve.bands.map((b) => [b.frequency, b.gain]));
+    expect(byFreq.get(31.5)).toBe(6);
+    expect(byFreq.get(63)).toBe(5);
+    expect(byFreq.get(125)).toBe(4);
+    expect(byFreq.get(250)).toBe(2);
+    expect(byFreq.get(500)).toBe(0);
+    expect(byFreq.get(8_000)).toBe(1);
+    expect(byFreq.get(16_000)).toBe(2.5);
     expect(state.graphic.curve.bands.every((b) => b.type === "PEAK")).toBe(true);
   });
 
@@ -84,6 +134,8 @@ describe("migrateLegacyEq", () => {
   it("keeps a curve that was switched off, off", () => {
     const state = migrateLegacyEq({ eqEnabled: false, eqGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 3] })!;
     expect(state.enabled).toBe(false);
-    expect(GraphicEq.gainsOf(state.graphic.curve)[9]).toBe(3);
+    const byFreq = new Map(state.graphic.curve.bands.map((b) => [b.frequency, b.gain]));
+    expect(byFreq.get(16_000)).toBe(3);
+    expect(byFreq.get(20_000)).toBe(3);
   });
 });
