@@ -260,11 +260,10 @@
   }
 }
 
-/* Scrollbars are hidden unless Settings > Appearance > Show scrollbars is on; wheel, trackpad,
-   keys and touch still scroll. WebView2, WKWebView and WebKitGTK all draw the bar from these
-   ::-webkit-scrollbar rules, which only change its width. scrollbar-width is never set: WebKit
-   then picks its native bar for some scrollers, depending on whether they were built before or
-   after the switch was read, so the bar would change from one reload to the next. */
+/* Scrollbars: Deviant Pink (default), Native, or Hidden.
+   Managed containers (.deviant-scrollbar-managed) render our custom DeviantScrollbar rail
+   as a flex sibling so the gutter is reserved and content is never covered. Secondary scrollers
+   inherit themed ::-webkit-scrollbar styling when Deviant Pink or Native is active. */
 ::-webkit-scrollbar {
   width: 0;
   height: 0;
@@ -281,33 +280,242 @@
   display: none;
 }
 
-/* Shown: vertical bars only, in the theme's colours. Shelves, tab rows and menus keep their
-   arrows and wheel instead. Shown width is 12px, not upstream's 6px: the fork's fixes-batch #2
-   grab target (mouse and touch) survives the new show/hide switch. */
-:root[data-scrollbars="shown"] ::-webkit-scrollbar {
+/* Native mode: clean system-proportioned bars in theme colours. */
+:root[data-scrollbars="native"] ::-webkit-scrollbar {
   width: 12px;
+  height: 12px;
 }
 
-:root[data-scrollbars="shown"] ::-webkit-scrollbar-thumb {
+:root[data-scrollbars="native"] ::-webkit-scrollbar-thumb {
   min-height: 40px;
   border-radius: 9999px;
-  background-color: color-mix(in srgb, var(--color-on-surface) 28%, transparent);
+  background-color: color-mix(in srgb, var(--color-on-surface) 32%, transparent);
 }
 
-:root[data-scrollbars="shown"] ::-webkit-scrollbar-thumb:hover,
-:root[data-scrollbars="shown"] ::-webkit-scrollbar-thumb:active {
-  background-color: color-mix(in srgb, var(--color-on-surface) 48%, transparent);
+:root[data-scrollbars="native"] ::-webkit-scrollbar-thumb:hover,
+:root[data-scrollbars="native"] ::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in srgb, var(--color-on-surface) 52%, transparent);
 }
 
-:root[data-scrollbars="shown"] .hide-scrollbar::-webkit-scrollbar,
-:root[data-scrollbars="shown"] .select-scrollbar-hidden::-webkit-scrollbar {
+/* Deviant Pink mode: secondary scrollers get Deviant Pink bars; managed scrollers hide the
+   native bar because their dedicated DeviantScrollbar flex sibling reserves the gutter. */
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+}
+
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-track {
+  background-color: var(--color-surface-container-low, #111118);
+  border-inline-start: 1px solid var(--color-outline, #69717e);
+}
+
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-thumb {
+  min-height: 44px;
+  border-radius: 9999px;
+  background-color: var(--dd-pink, #FF1E89);
+  border: 2px solid var(--color-surface-container-low, #111118);
+}
+
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-thumb:hover,
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in srgb, var(--dd-pink, #FF1E89) 82%, var(--color-on-surface, #ffffff));
+}
+
+:root[data-scrollbars="deviant-pink"][data-color-blind-palette] ::-webkit-scrollbar-thumb {
+  background-color: var(--color-primary);
+  border: 2px solid var(--color-surface-container-low);
+}
+
+:root[data-scrollbars="deviant-pink"] .deviant-scrollbar-managed::-webkit-scrollbar,
+:root[data-scrollbars="native"] .hide-scrollbar::-webkit-scrollbar,
+:root[data-scrollbars="native"] .select-scrollbar-hidden::-webkit-scrollbar,
+:root[data-scrollbars="deviant-pink"] .hide-scrollbar::-webkit-scrollbar,
+:root[data-scrollbars="deviant-pink"] .select-scrollbar-hidden::-webkit-scrollbar {
   width: 0;
+  height: 0;
 }
 
-/* Keeps the page's width whether or not it scrolls, so a grid near one screen tall cannot keep
-   gaining and losing a column as the bar comes and goes. */
-:root[data-scrollbars="shown"] #flow-page-pane {
+/* Keeps the page's width stable in native mode so grids do not jump columns. */
+:root[data-scrollbars="native"] #flow-page-pane {
   scrollbar-gutter: stable;
+}
+
+/* Custom Deviant Pink scrollbar rail — flex sibling, reserves its own gutter, never covers content. */
+.dd-scrollbar {
+  --dd-sb-track-bg: color-mix(in srgb, var(--color-surface-container-low, #111118) 92%, var(--color-on-surface, #ffffff) 8%);
+  --dd-sb-track-border: color-mix(in srgb, var(--color-outline, #69717e) 75%, transparent);
+  --dd-sb-thumb-bg: var(--dd-pink, #FF1E89);
+  --dd-sb-thumb-hover: color-mix(in srgb, var(--dd-pink, #FF1E89) 84%, var(--color-on-surface, #ffffff));
+  --dd-sb-thumb-border: var(--color-surface-container-low, #0b0b10);
+  --dd-sb-grip-color: #ffffff;
+  --dd-sb-arrow-bg: var(--color-surface-container-high, #1e1e28);
+  --dd-sb-arrow-fg: var(--color-on-surface, #fafafa);
+  --dd-sb-arrow-hover-bg: color-mix(in srgb, var(--dd-pink, #FF1E89) 24%, var(--color-surface-container-high, #1e1e28));
+  --dd-sb-arrow-hover-border: var(--dd-pink, #FF1E89);
+
+  display: flex;
+  flex-shrink: 0;
+  user-select: none;
+  touch-action: none;
+  background-color: var(--dd-sb-track-bg);
+  box-sizing: border-box;
+}
+
+.dd-scrollbar--vertical {
+  flex-direction: column;
+  height: 100%;
+  border-inline-start: 2px solid var(--dd-sb-track-border);
+}
+
+.dd-scrollbar--horizontal {
+  flex-direction: row;
+  width: 100%;
+  border-top: 2px solid var(--dd-sb-track-border);
+}
+
+.dd-scrollbar__arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid var(--dd-sb-track-border);
+  background-color: var(--dd-sb-arrow-bg);
+  color: var(--dd-sb-arrow-fg);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.dd-scrollbar__arrow:hover:not(:disabled),
+.dd-scrollbar__arrow:active:not(:disabled) {
+  background-color: var(--dd-sb-arrow-hover-bg);
+  border-color: var(--dd-sb-arrow-hover-border);
+}
+
+.dd-scrollbar__arrow:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.dd-scrollbar__track {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 3px;
+  box-sizing: border-box;
+}
+
+.dd-scrollbar__thumb {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background-color: var(--dd-sb-thumb-bg);
+  border: 2px solid var(--dd-sb-thumb-border);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dd-sb-grip-color) 35%, transparent);
+  cursor: grab;
+  touch-action: none;
+  box-sizing: border-box;
+  transition: background-color 120ms ease;
+}
+
+.dd-scrollbar--vertical .dd-scrollbar__thumb {
+  left: 3px;
+  right: 3px;
+  top: 0;
+}
+
+.dd-scrollbar--horizontal .dd-scrollbar__thumb {
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+}
+
+.dd-scrollbar__thumb:hover,
+.dd-scrollbar[data-dragging="true"] .dd-scrollbar__thumb {
+  background-color: var(--dd-sb-thumb-hover);
+}
+
+.dd-scrollbar[data-dragging="true"] .dd-scrollbar__thumb {
+  cursor: grabbing;
+}
+
+.dd-scrollbar__grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.dd-scrollbar--vertical .dd-scrollbar__grip {
+  flex-direction: column;
+}
+
+.dd-scrollbar--horizontal .dd-scrollbar__grip {
+  flex-direction: row;
+}
+
+.dd-scrollbar__grip-line {
+  display: block;
+  border-radius: 9999px;
+  background-color: var(--dd-sb-grip-color);
+  opacity: 0.92;
+}
+
+.dd-scrollbar--vertical .dd-scrollbar__grip-line {
+  width: 14px;
+  max-width: 55%;
+  height: 2px;
+}
+
+.dd-scrollbar--horizontal .dd-scrollbar__grip-line {
+  height: 14px;
+  max-height: 55%;
+  width: 2px;
+}
+
+/* Colorblind & achromatopsia grayscale safety: high luminance separation between track, thumb,
+   borders, and grip lines across all 7 typed palettes (both light and dark). */
+[data-color-blind-palette] .dd-scrollbar {
+  --dd-sb-track-bg: var(--color-surface-container-low);
+  --dd-sb-track-border: var(--color-outline);
+  --dd-sb-thumb-bg: var(--color-primary);
+  --dd-sb-thumb-hover: var(--color-on-surface);
+  --dd-sb-thumb-border: var(--color-surface-container-low);
+  --dd-sb-grip-color: var(--color-on-primary);
+  --dd-sb-arrow-bg: var(--color-surface-container-highest);
+  --dd-sb-arrow-fg: var(--color-on-surface);
+  --dd-sb-arrow-hover-bg: var(--color-primary);
+  --dd-sb-arrow-hover-border: var(--color-on-surface);
+}
+
+[data-color-blind-palette] .dd-scrollbar__arrow:hover:not(:disabled),
+[data-color-blind-palette] .dd-scrollbar__arrow:active:not(:disabled) {
+  color: var(--color-on-primary);
+}
+
+.sensory-contrast .dd-scrollbar__thumb,
+[data-color-blind-palette="achromatopsia"] .dd-scrollbar__thumb {
+  border-width: 3px;
+  border-style: solid;
+  border-color: var(--color-surface-container-low);
+}
+
+/* Safe Motion: remove all scrollbar transitions. */
+.sensory-motion .dd-scrollbar__arrow,
+.sensory-motion .dd-scrollbar__thumb {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dd-scrollbar__arrow,
+  .dd-scrollbar__thumb {
+    transition: none !important;
+  }
 }
 
 /* Firefox draws its bars from scrollbar-color (the ::-webkit-scrollbar rules above do not

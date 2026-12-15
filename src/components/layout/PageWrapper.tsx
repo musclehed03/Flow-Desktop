@@ -13,6 +13,7 @@ import { PAGE_SCROLL_SCOPE, usePageScrollMemory } from '../../lib/tabs/usePageSc
 import { useSidebarDrawer } from '../../lib/useSidebarDrawer';
 import { PAGE_PANE_ID } from '../../lib/gestures/swipeBadge';
 import { UpdateTickerCard } from '../updater/UpdateTickerCard';
+import { DeviantScrollbar } from '../ui/DeviantScrollbar';
 
 export function PageWrapper() {
   const location = useLocation();
@@ -68,30 +69,40 @@ export function PageWrapper() {
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <UpdateTickerCard />
-          <main
-            ref={mainRef}
-            id={PAGE_PANE_ID}
-            className={
-              isPlaylistDetailsPage
-                || isMusicCollectionPage
-                || isHistoryPage
-                || isSettingsPage
-                ? "flex min-h-0 flex-1 flex-col overflow-hidden"
-                : "flex-1 overflow-y-auto pb-app-chrome"
-            }
-          >
-            {/*
-              Pages cannot find this element on their own — they render inside it,
-              and their own root is an auto-height block whose overflow never
-              engages. Anything needing the real scrollport reads it from here.
-            */}
-            <ScrollContainerContext.Provider value={mainRef}>
-              {/* Some pages load on first visit (see App.tsx). Their files are local, so the gap is a frame or two. */}
-              <Suspense fallback={null}>
-                <Outlet />
-              </Suspense>
-            </ScrollContainerContext.Provider>
-          </main>
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <main
+              ref={mainRef}
+              id={PAGE_PANE_ID}
+              className={
+                isPlaylistDetailsPage
+                  || isMusicCollectionPage
+                  || isHistoryPage
+                  || isSettingsPage
+                  ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+                  : "min-w-0 flex-1 overflow-y-auto pb-app-chrome deviant-scrollbar-managed"
+              }
+            >
+              {/*
+                Pages cannot find this element on their own — they render inside it,
+                and their own root is an auto-height block whose overflow never
+                engages. Anything needing the real scrollport reads it from here.
+              */}
+              <ScrollContainerContext.Provider value={mainRef}>
+                {/* Some pages load on first visit (see App.tsx). Their files are local, so the gap is a frame or two. */}
+                <Suspense fallback={null}>
+                  <Outlet />
+                </Suspense>
+              </ScrollContainerContext.Provider>
+            </main>
+            {!isPlaylistDetailsPage && !isMusicCollectionPage && !isHistoryPage && !isSettingsPage && (
+              <DeviantScrollbar
+                targetRef={mainRef}
+                orientation="vertical"
+                controlsId={PAGE_PANE_ID}
+                reserveGutter
+              />
+            )}
+          </div>
         </div>
       </div>
       {usesDrawer && (

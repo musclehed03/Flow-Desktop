@@ -53,6 +53,8 @@ export const SETTINGS = {
   APP_FONT_CUSTOM_NAME: "app_font_custom_name",
   EXPRESSIVE_SLIDERS_ENABLED: "expressive_sliders_enabled",
   SHOW_SCROLLBARS: "show_scrollbars",
+  SCROLLBAR_STYLE: "scrollbar_style",
+  SCROLLBAR_WIDTH: "scrollbar_width",
   CUSTOM_THEMES: "custom_themes",
 
   SENSORY_FOCUS_ENABLED: "sensory_focus_enabled",
@@ -425,6 +427,8 @@ export const SETTING_SCOPES = {
   [SETTINGS.APP_FONT_CUSTOM_NAME]: "profile",
   [SETTINGS.EXPRESSIVE_SLIDERS_ENABLED]: "profile",
   [SETTINGS.SHOW_SCROLLBARS]: "profile",
+  [SETTINGS.SCROLLBAR_STYLE]: "profile",
+  [SETTINGS.SCROLLBAR_WIDTH]: "profile",
   [SETTINGS.CUSTOM_THEMES]: "profile",
   [SETTINGS.AUTOPLAY_ENABLED]: "profile",
   [SETTINGS.QUEUE_AUTOPLAY_ENABLED]: "profile",
@@ -876,7 +880,9 @@ export const SETTING_DEFINITIONS = [
   str(SETTINGS.APP_ICON, "appearance", "default", "wired", APP_ICON_IDS),
   str(SETTINGS.APP_FONT_CUSTOM_NAME, "appearance", "", "wired"),
   bool(SETTINGS.EXPRESSIVE_SLIDERS_ENABLED, "appearance", true, "wired"),
-  bool(SETTINGS.SHOW_SCROLLBARS, "appearance", false, "wired"),
+  bool(SETTINGS.SHOW_SCROLLBARS, "appearance", true, "wired"),
+  str(SETTINGS.SCROLLBAR_STYLE, "appearance", "deviant-pink", "wired", ["deviant-pink", "native", "hidden"]),
+  num(SETTINGS.SCROLLBAR_WIDTH, "appearance", 50, "wired", 24, 64),
   json(SETTINGS.CUSTOM_THEMES, "appearance", "[]", "wired"),
 
   bool(SETTINGS.SENSORY_FOCUS_ENABLED, "appearance", false, "wired"),

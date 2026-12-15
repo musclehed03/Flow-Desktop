@@ -29,6 +29,7 @@ import { AppIconSection } from "../AppIconSection";
 import { GraphicsCompatibilitySection } from "../GraphicsCompatibilitySection";
 import { getSettingValue } from "../../../store/useAppSettingsStore";
 import { SettingItem } from "../SettingItem";
+import { ScrollbarSettingsSection } from "../ScrollbarSettingsSection";
 import { SettingsGroup } from "../SettingsGroup";
 import { MAX_FONT_MB, fontImportMessage, importCustomFont } from "../../../lib/appFont";
 import { useUiStore } from "../../../store/useUiStore";
@@ -59,7 +60,6 @@ export function AppearanceTab() {
   const themeOptions = [...BUILTIN_THEMES, ...customThemes].map((theme) => ({ value: theme.id, label: theme.name }));
   const [expressiveSliders, setExpressiveSliders] = useBoolPref(SETTINGS.EXPRESSIVE_SLIDERS_ENABLED, true);
   const [tooltips, setTooltips] = useBoolPref(SETTINGS.TOOLTIPS_ENABLED, true);
-  const [showScrollbars, setShowScrollbars] = useBoolPref(SETTINGS.SHOW_SCROLLBARS, false);
   const [highlightNew, setHighlightNew] = useBoolPref(SETTINGS.HIGHLIGHT_NEW_SETTINGS, false);
   const [highlightDays, setHighlightDays] = usePreference(SETTINGS.HIGHLIGHT_NEW_SETTINGS_DAYS, "7");
   const { exportThemes, importThemes } = useThemeTransfer();
@@ -238,9 +238,6 @@ export function AppearanceTab() {
           <SettingItem title={getString("settings_expressive_sliders")} description={getString("settings_expressive_sliders_desc")}>
             <ToggleSwitch checked={expressiveSliders} onChange={setExpressiveSliders} />
           </SettingItem>
-          <SettingItem title={getString("settings_show_scrollbars")} description={getString("settings_show_scrollbars_desc")}>
-            <ToggleSwitch checked={showScrollbars} onChange={setShowScrollbars} />
-          </SettingItem>
           <SettingItem title={getString("settings_highlight_new")} description={getString("settings_highlight_new_desc")}>
             <ToggleSwitch checked={highlightNew} onChange={setHighlightNew} />
           </SettingItem>
@@ -255,6 +252,8 @@ export function AppearanceTab() {
           )}
         </SettingsGroup>
       </div>
+
+      <ScrollbarSettingsSection />
 
       <AppIconSection />
 

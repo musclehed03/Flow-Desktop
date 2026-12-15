@@ -1,17 +1,72 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { applyScrollbars } from "./scrollbars";
+import {
+  applyScrollbars,
+  clampScrollbarWidth,
+  computeHalfSpeedScrollDelta,
+  computeThumbMetrics,
+  effectiveScrollbarStyle,
+  resolveScrollbarStyle,
+  SCROLLBAR_DRAG_SPEED,
+  SCROLLBAR_WIDTH_DEFAULT,
+  SCROLLBAR_WIDTH_MAX,
+  SCROLLBAR_WIDTH_MIN,
+} from "./scrollbars";
+
+describe("scrollbar helpers", () => {
+  it("defaults to deviant-pink and clamps width to 24-64 with default 50", () => {
+    expect(resolveScrollbarStyle(undefined)).toBe("deviant-pink");
+    expect(resolveScrollbarStyle("bogus")).toBe("deviant-pink");
+    expect(resolveScrollbarStyle("native")).toBe("native");
+    expect(resolveScrollbarStyle("hidden")).toBe("hidden");
+
+    expect(clampScrollbarWidth(undefined)).toBe(SCROLLBAR_WIDTH_DEFAULT);
+    expect(clampScrollbarWidth(10)).toBe(SCROLLBAR_WIDTH_MIN);
+    expect(clampScrollbarWidth(99)).toBe(SCROLLBAR_WIDTH_MAX);
+    expect(clampScrollbarWidth("36")).toBe(36);
+  });
+
+  it("resolves effective style with the off switch", () => {
+    expect(effectiveScrollbarStyle(true, "deviant-pink")).toBe("deviant-pink");
+    expect(effectiveScrollbarStyle(true, "native")).toBe("native");
+    expect(effectiveScrollbarStyle(false, "deviant-pink")).toBe("hidden");
+    expect(effectiveScrollbarStyle(false, "native")).toBe("hidden");
+  });
+
+  it("computes finger-sized thumb metrics and half-speed drag deltas", () => {
+    const metrics = computeThumbMetrics(500, 1200, 200, 200, 50);
+    expect(metrics.scrollable).toBe(true);
+    expect(metrics.maxScroll).toBe(1000);
+    expect(metrics.percent).toBe(50);
+    expect(metrics.thumbLength).toBe(50);
+    expect(metrics.maxThumbTravel).toBe(150);
+    expect(metrics.thumbOffset).toBe(75);
+
+    expect(SCROLLBAR_DRAG_SPEED).toBe(0.5);
+    const delta = computeHalfSpeedScrollDelta(150, 150, 1000);
+    expect(delta).toBe(500);
+
+    const notScrollable = computeThumbMetrics(0, 200, 200, 150, 50);
+    expect(notScrollable.scrollable).toBe(false);
+  });
+});
 
 describe("applyScrollbars", () => {
   afterEach(() => {
-    applyScrollbars(document.documentElement, false);
+    applyScrollbars(document.documentElement, { style: "hidden", width: SCROLLBAR_WIDTH_DEFAULT });
     document.body.innerHTML = "";
   });
 
-  it("marks the page while the setting is on and clears it when off", () => {
+  it("sets data-scrollbars and --dd-scrollbar-width for deviant-pink, native, and hidden", () => {
     const root = document.documentElement;
-    applyScrollbars(root, true);
-    expect(root.dataset.scrollbars).toBe("shown");
-    applyScrollbars(root, false);
+    applyScrollbars(root, { style: "deviant-pink", width: 56 });
+    expect(root.dataset.scrollbars).toBe("deviant-pink");
+    expect(root.style.getPropertyValue("--dd-scrollbar-width")).toBe("56px");
+
+    applyScrollbars(root, { style: "native", width: 32 });
+    expect(root.dataset.scrollbars).toBe("native");
+    expect(root.style.getPropertyValue("--dd-scrollbar-width")).toBe("32px");
+
+    applyScrollbars(root, { style: "hidden", width: 50 });
     expect(root.hasAttribute("data-scrollbars")).toBe(false);
   });
 
@@ -20,7 +75,7 @@ describe("applyScrollbars", () => {
     list.style.overflowY = "auto";
     document.body.append(list);
     list.scrollTop = 0;
-    applyScrollbars(document.documentElement, true);
+    applyScrollbars(document.documentElement, { style: "deviant-pink", width: 50 });
     expect(list.style.overflowY).toBe("auto");
     expect(list.scrollTop).toBe(0);
   });

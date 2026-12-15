@@ -1,6 +1,105 @@
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { SETTINGS } from "./settings/schema";
-import { useBoolPref } from "./usePreference";
+import { useBoolPref, usePreference } from "./usePreference";
+
+export const SCROLLBAR_STYLES = ["deviant-pink", "native", "hidden"] as const;
+export type ScrollbarStyle = (typeof SCROLLBAR_STYLES)[number];
+
+export const SCROLLBAR_WIDTH_MIN = 24;
+export const SCROLLBAR_WIDTH_MAX = 64;
+export const SCROLLBAR_WIDTH_DEFAULT = 50;
+
+/** Pointer drag moves scroll at half speed (0.5×) for steady, finger-friendly precision. */
+export const SCROLLBAR_DRAG_SPEED = 0.5;
+
+export function isScrollbarStyle(value: string): value is ScrollbarStyle {
+  return (SCROLLBAR_STYLES as readonly string[]).includes(value);
+}
+
+export function resolveScrollbarStyle(value: string | undefined): ScrollbarStyle {
+  return value && isScrollbarStyle(value) ? value : "deviant-pink";
+}
+
+export function clampScrollbarWidth(value: number | string | undefined): number {
+  const numeric = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(numeric)) return SCROLLBAR_WIDTH_DEFAULT;
+  return Math.min(SCROLLBAR_WIDTH_MAX, Math.max(SCROLLBAR_WIDTH_MIN, Math.round(numeric)));
+}
+
+/**
+ * Resolves the active scrollbar mode from the off switch (`shown`) and style choice.
+ * Turning the off switch off always hides scrollbars while remembering the saved style.
+ */
+export function effectiveScrollbarStyle(shown: boolean, style: ScrollbarStyle): ScrollbarStyle {
+  if (!shown) return "hidden";
+  return style;
+}
+
+export interface ThumbMetrics {
+  /** Whether the container has scrollable overflow on this axis. */
+  scrollable: boolean;
+  /** Maximum scroll offset (`scrollSize - clientSize`). */
+  maxScroll: number;
+  /** Scroll progress percentage `0..100`. */
+  percent: number;
+  /** Thumb length in pixels along the track axis. */
+  thumbLength: number;
+  /** Thumb offset in pixels from the start of the track. */
+  thumbOffset: number;
+  /** Maximum thumb travel in pixels (`trackLength - thumbLength`). */
+  maxThumbTravel: number;
+}
+
+/**
+ * Computes finger-friendly thumb geometry for a given track and scrollport.
+ * Ensures the thumb is at least `minThumbLength` px long so it stays easy to grab.
+ */
+export function computeThumbMetrics(
+  scrollPos: number,
+  scrollSize: number,
+  clientSize: number,
+  trackLength: number,
+  minThumbLength: number,
+): ThumbMetrics {
+  const maxScroll = Math.max(0, scrollSize - clientSize);
+  const safeTrack = Math.max(0, trackLength);
+  if (maxScroll <= 1 || safeTrack <= 0 || scrollSize <= 0) {
+    return {
+      scrollable: false,
+      maxScroll: 0,
+      percent: 0,
+      thumbLength: safeTrack,
+      thumbOffset: 0,
+      maxThumbTravel: 0,
+    };
+  }
+  const clampedPos = Math.min(maxScroll, Math.max(0, scrollPos));
+  const proportional = (clientSize / scrollSize) * safeTrack;
+  const thumbLength = Math.min(safeTrack, Math.max(minThumbLength, Math.round(proportional)));
+  const maxThumbTravel = Math.max(0, safeTrack - thumbLength);
+  const ratio = clampedPos / maxScroll;
+  return {
+    scrollable: true,
+    maxScroll,
+    percent: Math.round(ratio * 100),
+    thumbLength,
+    thumbOffset: Math.round(ratio * maxThumbTravel),
+    maxThumbTravel,
+  };
+}
+
+/**
+ * Converts a pointer drag delta along the track into a scroll position delta at half speed (0.5×).
+ */
+export function computeHalfSpeedScrollDelta(
+  pointerDeltaPx: number,
+  maxThumbTravel: number,
+  maxScroll: number,
+  dragSpeed = SCROLLBAR_DRAG_SPEED,
+): number {
+  if (maxThumbTravel <= 0 || maxScroll <= 0) return 0;
+  return (pointerDeltaPx / maxThumbTravel) * maxScroll * dragSpeed;
+}
 
 /**
  * WebKit keeps a scroller's bar at the width it was built with until the scroller is rebuilt,
@@ -21,16 +120,97 @@ function rebuildScrollers(root: HTMLElement): void {
   }
 }
 
-/** Marks the page for App.css's scrollbar rules, which keep bars zero-wide unless the setting is on. */
-export function applyScrollbars(root: HTMLElement, shown: boolean): void {
-  if ((root.dataset.scrollbars === "shown") === shown) return;
-  if (shown) root.dataset.scrollbars = "shown";
+export interface ScrollbarApplyOptions {
+  style: ScrollbarStyle;
+  width?: number;
+}
+
+/**
+ * Marks the document root for App.css's scrollbar rules and publishes `--dd-scrollbar-width`.
+ * Accepts either a boolean (legacy toggle: true -> "deviant-pink", false -> "hidden")
+ * or `{ style, width }`.
+ */
+export function applyScrollbars(
+  root: HTMLElement,
+  config: boolean | ScrollbarApplyOptions,
+): void {
+  const style: ScrollbarStyle =
+    typeof config === "boolean" ? (config ? "deviant-pink" : "hidden") : config.style;
+  const width = clampScrollbarWidth(typeof config === "boolean" ? SCROLLBAR_WIDTH_DEFAULT : config.width);
+  const nextWidthVar = `${width}px`;
+  const prevStyle = root.dataset.scrollbars;
+  const prevWidthVar = root.style.getPropertyValue("--dd-scrollbar-width");
+
+  if (prevWidthVar !== nextWidthVar) {
+    root.style.setProperty("--dd-scrollbar-width", nextWidthVar);
+  }
+  const nextAttr = style === "hidden" ? undefined : style;
+  if (prevStyle === nextAttr && prevWidthVar === nextWidthVar) return;
+  if (nextAttr) root.dataset.scrollbars = nextAttr;
   else delete root.dataset.scrollbars;
   rebuildScrollers(root);
 }
 
-/** Follows Settings > Appearance > Show scrollbars. */
+export interface ScrollbarSettingsState {
+  /** Off switch: false forces scrollbars hidden regardless of selected style. */
+  enabled: boolean;
+  /** Stored style preference (`deviant-pink` | `native` | `hidden`). */
+  style: ScrollbarStyle;
+  /** Effective active style after applying the off switch. */
+  effectiveStyle: ScrollbarStyle;
+  /** Bar/thumb/arrow width in px (24–64, default 50). */
+  width: number;
+  setEnabled: (next: boolean) => void;
+  setStyle: (next: ScrollbarStyle) => void;
+  setWidth: (next: number) => void;
+}
+
+/** Reads and updates the persisted scrollbar settings. */
+export function useScrollbarSettings(): ScrollbarSettingsState {
+  const [enabled, setRawEnabled] = useBoolPref(SETTINGS.SHOW_SCROLLBARS, true);
+  const [rawStyle, setRawStyle] = usePreference(SETTINGS.SCROLLBAR_STYLE, "deviant-pink");
+  const [rawWidth, setRawWidth] = usePreference(SETTINGS.SCROLLBAR_WIDTH, String(SCROLLBAR_WIDTH_DEFAULT));
+
+  const style = resolveScrollbarStyle(rawStyle);
+  const width = clampScrollbarWidth(rawWidth);
+  const effectiveStyle = effectiveScrollbarStyle(enabled, style);
+
+  const setEnabled = useCallback(
+    (next: boolean) => {
+      setRawEnabled(next);
+      if (next && style === "hidden") {
+        setRawStyle("deviant-pink");
+      }
+    },
+    [setRawEnabled, setRawStyle, style],
+  );
+
+  const setStyle = useCallback(
+    (next: ScrollbarStyle) => {
+      setRawStyle(next);
+      if (next === "hidden") {
+        if (enabled) setRawEnabled(false);
+      } else if (!enabled) {
+        setRawEnabled(true);
+      }
+    },
+    [enabled, setRawEnabled, setRawStyle],
+  );
+
+  const setWidth = useCallback(
+    (next: number) => {
+      setRawWidth(String(clampScrollbarWidth(next)));
+    },
+    [setRawWidth],
+  );
+
+  return { enabled, style, effectiveStyle, width, setEnabled, setStyle, setWidth };
+}
+
+/** Follows Settings > Appearance > Scrollbars. */
 export function useScrollbars(): void {
-  const [shown] = useBoolPref(SETTINGS.SHOW_SCROLLBARS, false);
-  useEffect(() => applyScrollbars(document.documentElement, shown), [shown]);
+  const { effectiveStyle, width } = useScrollbarSettings();
+  useEffect(() => {
+    applyScrollbars(document.documentElement, { style: effectiveStyle, width });
+  }, [effectiveStyle, width]);
 }

@@ -30,6 +30,7 @@ import { useAppSettingsStore } from '../../store/useAppSettingsStore';
 import { useNewSettingsStore } from '../../store/useNewSettingsStore';
 import { useSettingsSearchStore } from '../../store/useSettingsSearchStore';
 import { SettingsSearchResults } from './SettingsSearchResults';
+import { DeviantScrollbar } from '../ui/DeviantScrollbar';
 
 export type { SettingsTab };
 
@@ -133,8 +134,11 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
         ))}
       </nav>
 
-      <div ref={paneRef} className="flex-1 overflow-y-auto pt-6 pb-app-chrome ps-10 pe-4">
-        {searching ? <SettingsSearchResults results={results} onOpen={openResult} /> : children(activeTab)}
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div ref={paneRef} id="settings-content-pane" className="min-w-0 flex-1 overflow-y-auto pt-6 pb-app-chrome ps-10 pe-4 deviant-scrollbar-managed">
+          {searching ? <SettingsSearchResults results={results} onOpen={openResult} /> : children(activeTab)}
+        </div>
+        <DeviantScrollbar targetRef={paneRef} orientation="vertical" controlsId="settings-content-pane" reserveGutter />
       </div>
     </div>
   );
