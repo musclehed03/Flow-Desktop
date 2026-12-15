@@ -29,12 +29,18 @@ describe("upcomingIndex", () => {
   it("has nothing to play from an empty queue", () => {
     expect(upcomingIndex({ ...at(0), queue: [] })).toBe(-1);
   });
-});
+  it("follows currentIndex + 1 in fixed shuffled order even when playedIds are passed", () => {
+    const songs = ["a", "b", "c"].map((id) => ({ id, videoId: id })) as SongItem[];
+    resetQueueOrder();
+    expect(upcomingIndex({ queue: songs, currentIndex: 0, isShuffle: true, repeatMode: "none", playedIds: ["a", "b"] })).toBe(1);
+    expect(upcomingIndex({ queue: songs, currentIndex: 1, isShuffle: true, repeatMode: "none", playedIds: ["a", "b", "c"] })).toBe(2);
+    expect(upcomingIndex({ queue: songs, currentIndex: 2, isShuffle: true, repeatMode: "none", playedIds: ["a", "b", "c"] })).toBe(-1);
+    expect(upcomingIndex({ queue: songs, currentIndex: 2, isShuffle: true, repeatMode: "all", playedIds: ["a", "b", "c"] })).toBe(0);
+  });
 
-it('avoids played shuffle IDs, exhausts without loopbacks, and lets repeat-all replay', () => {
-  const queue = ['a', 'b', 'c'].map((id) => ({ id, videoId: id })) as import('../types/music').SongItem[];
-  resetQueueOrder();
-  expect(upcomingIndex({ queue, currentIndex: 0, isShuffle: true, repeatMode: 'none', playedIds: ['a', 'b'] })).toBe(2);
-  expect(upcomingIndex({ queue, currentIndex: 2, isShuffle: true, repeatMode: 'none', playedIds: ['a', 'b', 'c'] })).toBe(-1);
-  expect(upcomingIndex({ queue, currentIndex: 2, isShuffle: true, repeatMode: 'all', playedIds: ['a', 'b', 'c'] })).toBeGreaterThanOrEqual(0);
+  it("still skips playedIds when shuffle is off and repeat is none", () => {
+    const songs = ["a", "b", "c"].map((id) => ({ id, videoId: id })) as SongItem[];
+    expect(upcomingIndex({ queue: songs, currentIndex: 0, isShuffle: false, repeatMode: "none", playedIds: ["a", "b"] })).toBe(2);
+    expect(upcomingIndex({ queue: songs, currentIndex: 0, isShuffle: false, repeatMode: "all", playedIds: ["a", "b"] })).toBe(1);
+  });
 });

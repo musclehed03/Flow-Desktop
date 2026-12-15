@@ -740,7 +740,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
 
     let nextIndex = currentIndex + 1;
-    if (geniusEnabled() && repeatMode === "none") {
+    if (!get().isShuffle && geniusEnabled() && repeatMode === "none") {
       while (nextIndex < queue.length && sessionPlayed().includes(queue[nextIndex]!.id)) nextIndex++;
     }
     if (nextIndex < queue.length) {

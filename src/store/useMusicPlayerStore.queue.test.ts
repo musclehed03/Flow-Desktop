@@ -49,6 +49,9 @@ vi.mock("../lib/api/music", () => ({
   rankMusicCandidates: (items: SongItem[]) => Promise.resolve(items),
 }));
 
+import { useDjSession, rememberPlayed } from "../lib/djSession";
+import { SETTINGS } from "../lib/settings/schema";
+import { useAppSettingsStore } from "./useAppSettingsStore";
 import { useMusicPlayerStore } from "./useMusicPlayerStore";
 
 const store = () => useMusicPlayerStore.getState();
@@ -58,16 +61,21 @@ const playing = () => store().queue[store().currentIndex]?.id;
 const tenSongs = () => Array.from({ length: 10 }, (_, i) => song(`s${i}`));
 
 beforeEach(() => {
+  useDjSession.setState({ played: [] });
+  useAppSettingsStore.setState({ values: {} });
   getMusicWatchQueue.mockResolvedValue(page([]));
   useMusicPlayerStore.setState({
     radioEnabled: false,
     radioStationActive: false,
     isShuffle: false,
     repeatMode: "none",
+    repeatModeBeforeOne: "none",
     progress: 0,
     // The real load needs a media element; here it only moves the playhead.
     _loadIndex: async (index: number) => {
-      useMusicPlayerStore.setState({ currentIndex: index, currentTrack: store().queue[index] ?? null });
+      const track = store().queue[index] ?? null;
+      if (track) rememberPlayed(track.videoId ?? track.id);
+      useMusicPlayerStore.setState({ currentIndex: index, currentTrack: track });
     },
   });
 });
@@ -126,6 +134,135 @@ describe("shuffle", () => {
     expect(upNext()[0]).toBe("next");
     store().toggleShuffle();
     expect(upNext()[0]).toBe("next");
+  });
+
+  it.each(["more", "less"] as const)(
+    "follows currentIndex + 1 in fixed shuffled order and Previous returns the actual track just heard under Genius DJ discovery=%s",
+    async (level) => {
+      useAppSettingsStore.setState({
+        values: {
+          [SETTINGS.GENIUS_DJ_ENABLED]: "true",
+          [SETTINGS.RADIO_DISCOVERY_LEVEL]: level,
+        },
+      });
+      await store().playQueue(tenSongs(), 0);
+      store().toggleShuffle();
+      const fixedOrder = ids(store().queue);
+
+      // Step forward through the fixed shuffled order
+      store().next();
+      expect(store().currentIndex).toBe(1);
+      expect(playing()).toBe(fixedOrder[1]);
+
+      store().next();
+      expect(store().currentIndex).toBe(2);
+      expect(playing()).toBe(fixedOrder[2]);
+
+      store().next();
+      expect(store().currentIndex).toBe(3);
+      expect(playing()).toBe(fixedOrder[3]);
+
+      // Previous walks back through the exact tracks just heard
+      store().previous();
+      expect(store().currentIndex).toBe(2);
+      expect(playing()).toBe(fixedOrder[2]);
+
+      store().previous();
+      expect(store().currentIndex).toBe(1);
+      expect(playing()).toBe(fixedOrder[1]);
+
+      // Next again follows the exact same fixed shuffled order (not skipping already-played)
+      store().next();
+      expect(store().currentIndex).toBe(2);
+      expect(playing()).toBe(fixedOrder[2]);
+
+      // Queue itself was never reshuffled
+      expect(ids(store().queue)).toEqual(fixedOrder);
+    },
+  );
+
+  it("preserves Genius DJ discovery refill at the end of a shuffled queue without reshuffling", async () => {
+    useAppSettingsStore.setState({
+      values: {
+        [SETTINGS.GENIUS_DJ_ENABLED]: "true",
+        [SETTINGS.RADIO_DISCOVERY_LEVEL]: "more",
+      },
+    });
+    useMusicPlayerStore.setState({ radioEnabled: true, isShuffle: true });
+    getMusicWatchQueue.mockResolvedValue(page([song("refill-1"), song("refill-2")]));
+
+    await store().playQueue([song("a"), song("b"), song("c")], 0);
+    const fixedOrder = ids(store().queue);
+
+    // Mid-queue: waits for shuffled queue to finish
+    await store()._ensureRadio();
+    expect(getMusicWatchQueue).not.toHaveBeenCalled();
+
+    // Advance to the end of the fixed shuffled order
+    store().next();
+    expect(playing()).toBe(fixedOrder[1]);
+    store().next();
+    expect(playing()).toBe(fixedOrder[2]);
+
+    // Next at the end triggers discovery refill and advances to currentIndex + 1
+    store().next();
+    await vi.waitFor(() => expect(playing()).toBe("refill-1"));
+    expect(ids(store().queue).slice(0, 3)).toEqual(fixedOrder);
+    expect(ids(store().queue).slice(3)).toEqual(["refill-1", "refill-2"]);
+
+    // Previous from refilled track returns to the actual last shuffled track
+    store().previous();
+    expect(playing()).toBe(fixedOrder[2]);
+  });
+
+  it("only reshuffles when toggled off and back on, not on repeat-all wrap", async () => {
+    await store().playQueue(tenSongs(), 0);
+    store().toggleShuffle();
+    const firstOrder = ids(store().queue);
+
+    useMusicPlayerStore.setState({ repeatMode: "all", repeatModeBeforeOne: "all", currentIndex: firstOrder.length - 1, currentTrack: store().queue[firstOrder.length - 1]! });
+    store().next();
+    expect(store().currentIndex).toBe(0);
+    expect(playing()).toBe(firstOrder[0]);
+    expect(ids(store().queue)).toEqual(firstOrder);
+
+    // Toggle off restores original order
+    store().toggleShuffle();
+    expect(ids(store().queue)).toEqual(ids(tenSongs()));
+
+    // Toggle back on reshuffles upcoming (mock Math.random to guarantee a distinct order)
+    const rand = vi.spyOn(Math, "random").mockReturnValue(0);
+    store().toggleShuffle();
+    rand.mockRestore();
+    expect(store().isShuffle).toBe(true);
+    expect(ids(store().queue)).not.toEqual(ids(tenSongs()));
+  });
+
+  it("preserves repeat-1 break on manual next/previous while shuffled under Genius DJ", async () => {
+    useAppSettingsStore.setState({
+      values: {
+        [SETTINGS.GENIUS_DJ_ENABLED]: "true",
+        [SETTINGS.RADIO_DISCOVERY_LEVEL]: "less",
+      },
+    });
+    await store().playQueue(tenSongs(), 0);
+    store().toggleShuffle();
+    const fixedOrder = ids(store().queue);
+
+    store().cycleRepeat(); // none -> all
+    store().cycleRepeat(); // all -> one
+    expect(store().repeatMode).toBe("one");
+
+    store().next();
+    expect(store().repeatMode).toBe("all");
+    expect(store().currentIndex).toBe(1);
+    expect(playing()).toBe(fixedOrder[1]);
+
+    useMusicPlayerStore.setState({ repeatMode: "one", repeatModeBeforeOne: "none", progress: 0 });
+    store().previous();
+    expect(store().repeatMode).toBe("none");
+    expect(store().currentIndex).toBe(0);
+    expect(playing()).toBe(fixedOrder[0]);
   });
 });
 

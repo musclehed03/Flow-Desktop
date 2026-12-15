@@ -617,9 +617,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     // nothing from the lane except a fetch without the session's anchors,
     // pool, and per-artist cap.)
     if (geniusLaneFor(get().station)) {
-      const remaining = isShuffle
-        ? queue.filter((track) => !sessionPlayed().includes(videoIdOf(track))).length
-        : queue.length - 1 - currentIndex;
+      const remaining = queue.length - 1 - currentIndex;
       if (remaining > (isShuffle ? 0 : RADIO_LOW_WATER)) return;
       const generation = radioGeneration;
       let station = get().station ?? { ...trackStation(seed), title: get().queueSource ?? undefined };
@@ -659,7 +657,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
           if (generation !== radioGeneration) return;
           if (batch.length) {
             for (const track of batch) radioSessionSeen.add(videoIdOf(track));
-            set({ queue: [...get().queue, ...batch], station, radioQueuedIds: [...get().radioQueuedIds, ...batch.map(videoIdOf)] });
+            set({ ...appendTracks(queueListsOf(get()), batch), station, radioQueuedIds: [...get().radioQueuedIds, ...batch.map(videoIdOf)] });
           } else if (geniusEnabled()) { set({ radioError: true }); radioNotice(); }
         } catch {
           if (generation === radioGeneration && geniusEnabled()) { set({ radioError: true }); radioNotice(); }
@@ -1105,11 +1103,11 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     }
     if (repeatMode === "none" && currentIndex + 1 >= queue.length && dispatchMixedMediaEnded("music")) return;
 
-    // Genius DJ steers Next only when it is actually steering the music —
-    // discovery "less" or "more". At the default "moderate" discovery the
-    // queue itself is the order: shuffle already rearranged it, so Next,
-    // Previous, Up next and the preload all follow the same list.
-    if (targetNovelty() !== undefined && repeatMode !== "all") {
+    // Genius DJ steers Next only when shuffle is off and discovery is
+    // "less" or "more". When shuffle is on (or at "moderate" discovery),
+    // the queue itself is the fixed order: Next, Previous, Up next and
+    // preload all follow currentIndex + 1 / currentIndex - 1.
+    if (!get().isShuffle && targetNovelty() !== undefined && repeatMode !== "all") {
       const next = nextMusicIndex({ ...get(), repeatMode });
       if (next >= 0) { void get()._loadIndex(next, { automatic: true }); return; }
       if (!selectRadioOn(get())) { musicAudioEngine.pause(); set({ isPlaying: false }); return; }
@@ -1130,8 +1128,10 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
       if (repeatMode === "all") {
         nextIndex = 0;
       } else if (selectRadioOn(get())) {
+        const generation = transportGeneration;
         void (async () => {
           await get()._ensureRadio();
+          if (generation !== transportGeneration) return;
           const s = get();
           if (s.currentIndex + 1 < s.queue.length) {
             void s._loadIndex(s.currentIndex + 1, { automatic: true });
