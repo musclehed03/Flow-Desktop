@@ -85,9 +85,10 @@ describe("Cast metadata mapping", () => {
       captions: [],
       audioTracks: [],
     };
+    // No variant codec metadata: HLS (avc1/mp4a) beats unknown-codec progressive.
     expect(selectCastVideoSource({ ...base, hlsManifestUrl: "http://127.0.0.1:41001/hls/v1.m3u8" })).toEqual({
-      contentUrl: "http://127.0.0.1:41001/stream/v1",
-      contentType: "video/mp4",
+      contentUrl: "http://127.0.0.1:41001/hls/v1.m3u8",
+      contentType: "application/x-mpegURL",
     });
     expect(
       selectCastVideoSource({ ...base, localUrl: "", hlsManifestUrl: "http://127.0.0.1:41001/hls/v1.m3u8" }),
@@ -95,16 +96,59 @@ describe("Cast metadata mapping", () => {
       contentUrl: "http://127.0.0.1:41001/hls/v1.m3u8",
       contentType: "application/x-mpegURL",
     });
-    expect(
+    // DASH-only (Opus/AV1 sets) is not Chromecast-safe: staged error, not a TV 905.
+    expect(() =>
       selectCastVideoSource({ ...base, localUrl: "", dashManifestUrl: "http://127.0.0.1:41001/dash/v1.mpd" }),
-    ).toEqual({
-      contentUrl: "http://127.0.0.1:41001/dash/v1.mpd",
-      contentType: "application/dash+xml",
-    });
+    ).toThrowError(expect.objectContaining({ stage: "load" }));
     expect(selectCastVideoSource(base)).toEqual({
       contentUrl: "http://127.0.0.1:41001/stream/v1",
       contentType: "video/mp4",
     });
+  });
+
+  it("picks muxed H.264+AAC over AV1/VP9 progressive for Cast (905 regression)", () => {
+    const variant = (id: string, mimeType: string, height: number, hasAudio = true) => ({
+      id,
+      localUrl: `http://127.0.0.1:41001/stream/${id}`,
+      qualityLabel: `${height}p`,
+      mimeType,
+      height,
+      isDefault: false,
+      isPlayable: true,
+      hasAudio,
+      isVideoOnly: !hasAudio,
+      deliveryMethod: hasAudio ? "progressive" : "adaptive",
+    });
+    const info: StreamInfo = {
+      streamId: "s2",
+      localUrl: "http://127.0.0.1:41001/stream/av01",
+      expiresAt: "2026-12-13T00:00:00Z",
+      variants: [
+        variant("av01", 'video/mp4; codecs="av01.0.08M.08, opus"', 1080),
+        variant("vp9", 'video/webm; codecs="vp9, opus"', 720),
+        variant("18", 'video/mp4; codecs="avc1.42001E, mp4a.40.2"', 360),
+        variant("22", 'video/mp4; codecs="avc1.64001F, mp4a.40.2"', 720),
+        variant("137", 'video/mp4; codecs="avc1.640028"', 1080, false),
+      ],
+      captions: [],
+      audioTracks: [],
+    };
+    expect(selectCastVideoSource(info)).toEqual({
+      contentUrl: "http://127.0.0.1:41001/stream/22",
+      contentType: "video/mp4",
+    });
+    // No compatible codec and no HLS: staged load error naming codecs, not a TV 905.
+    const incompatible: StreamInfo = {
+      ...info,
+      variants: [variant("av01", 'video/mp4; codecs="av01.0.08M.08, opus"', 1080)],
+    };
+    expect(() => selectCastVideoSource(incompatible)).toThrowError(
+      expect.objectContaining({ stage: "load", message: expect.stringContaining("av01") }),
+    );
+    // HLS beats incompatible progressive.
+    expect(
+      selectCastVideoSource({ ...incompatible, hlsManifestUrl: "http://127.0.0.1:41001/hls/v.m3u8" }),
+    ).toEqual({ contentUrl: "http://127.0.0.1:41001/hls/v.m3u8", contentType: "application/x-mpegURL" });
   });
 
   it("strips codec parameters from audio MIME type for Cast LOAD", () => {

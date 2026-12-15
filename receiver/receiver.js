@@ -103,7 +103,9 @@
       if (current.artworkUrl) setArtwork(current.artworkUrl);
       els.metaKind.textContent = data.mediaKind === "video" ? "VIDEO" : "AUDIO";
     }
-    if (items.length === 0) {
+    // Up Next means what's AFTER the current track — never the playing item.
+    const upNext = items.filter(function (i) { return !i.isCurrent; });
+    if (upNext.length === 0) {
       els.queuePanel.hidden = true;
       return;
     }
@@ -114,7 +116,7 @@
     els.queueCounter.textContent = "Track " + (idx + 1) + " of " + total;
 
     els.queueList.innerHTML = "";
-    items.slice(0, 6).forEach(function (item) {
+    upNext.slice(0, 6).forEach(function (item) {
       const li = document.createElement("li");
       li.className = "queue-item";
       li.setAttribute("data-current", String(Boolean(item.isCurrent)));

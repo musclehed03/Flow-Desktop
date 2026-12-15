@@ -139,21 +139,36 @@ export function castQueueItemToMetadata(item: CastQueueItem): CastMediaMetadata 
 }
 
 /** Pick the most Chromecast-compatible content URL and MIME type from a resolved video stream.
- * Progressive muxed MP4 first: Flow's synthetic DASH carries Opus audio and
- * AV1/VP9 adaptation sets that CAF/Shaka on Chromecast fails to start,
- * leaving the generic app-name splash (live Bedroom failure 2026-12-15).
- * HLS next, DASH only when nothing else exists. */
+ * 2nd-gen Chromecast decodes H.264 (avc1) + AAC (mp4a) only — AV1/VP9/Opus
+ * progressive MP4 loads then dies with CAF Playback error 905 at 0:00
+ * (live Bedroom failure 2026-12-15, beta7.1). So: muxed avc1+mp4a variant
+ * first (highest ≤1080p), then HLS (avc1/mp4a segments), then any muxed
+ * avc1 variant. Never send a known-incompatible codec; fail staged with the
+ * codecs we actually saw instead of a silent 905 on the TV. */
 export function selectCastVideoSource(info: StreamInfo): { contentUrl: string; contentType: string } {
-  if (info.localUrl?.trim()) {
-    return { contentUrl: info.localUrl, contentType: "video/mp4" };
+  const variants = (info.variants ?? []).filter((v) => v.localUrl?.trim() && v.isPlayable !== false);
+  const mime = (v: (typeof variants)[number]) => (v.mimeType ?? "").toLowerCase();
+  const muxed = variants.filter((v) => v.hasAudio && !v.isVideoOnly);
+  const byHeightDesc = [...muxed].sort((a, b) => (b.height ?? 0) - (a.height ?? 0));
+  const h264Aac = byHeightDesc.filter(
+    (v) => mime(v).includes("avc1") && mime(v).includes("mp4a") && (v.height ?? 0) <= 1080,
+  );
+  const pick = h264Aac[0] ?? byHeightDesc.find((v) => mime(v).includes("avc1"));
+  if (pick) {
+    return { contentUrl: pick.localUrl, contentType: "video/mp4" };
   }
   if (info.hlsManifestUrl) {
     return { contentUrl: info.hlsManifestUrl, contentType: "application/x-mpegURL" };
   }
-  if (info.dashManifestUrl) {
-    return { contentUrl: info.dashManifestUrl, contentType: "application/dash+xml" };
+  if (variants.length === 0 && info.localUrl?.trim()) {
+    // No variant metadata to judge codecs by — legacy progressive path.
+    return { contentUrl: info.localUrl, contentType: "video/mp4" };
   }
-  return { contentUrl: info.localUrl, contentType: "video/mp4" };
+  const seen = [...new Set(variants.map((v) => v.mimeType ?? "unknown"))].join(" | ");
+  throw {
+    stage: "load",
+    message: `No Chromecast-compatible H.264+AAC source for this video (saw: ${seen || "none"}). Cast needs avc1+mp4a; AV1/VP9/Opus fails on this Chromecast (error 905).`,
+  };
 }
 
 /** Extract clean audio content URL and base MIME type for Chromecast. */
