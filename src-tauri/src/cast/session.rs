@@ -30,6 +30,21 @@ use super::protocol::{
 };
 use super::relay::{CastLanRelay, DEFAULT_RELAY_TTL, select_lan_bind_ip};
 
+
+/// Build Cast TLS config with explicit ring provider. Both ring and aws-lc-rs
+/// are in tree (reqwest), so ClientConfig::builder() panics: no process-default
+/// CryptoProvider can be auto-determined. Explicit provider, no global install.
+fn cast_tls_config() -> rustls::ClientConfig {
+    rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("ring provider supports safe default protocol versions")
+    .dangerous()
+    .with_custom_certificate_verifier(Arc::new(CastDeviceCertVerifier))
+    .with_no_client_auth()
+}
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -257,10 +272,7 @@ impl CastSessionManager {
                 )
             })?;
 
-        let tls_config = rustls::ClientConfig::builder()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(CastDeviceCertVerifier))
-            .with_no_client_auth();
+        let tls_config = cast_tls_config();
         let connector = TlsConnector::from(Arc::new(tls_config));
         let server_name = ServerName::try_from(device.host.clone())
             .or_else(|_| ServerName::try_from("chromecast.local".to_string()))
@@ -927,5 +939,13 @@ mod tests {
         assert_eq!(err.stage, CastStage::Connect);
         assert!(err.message.contains("E5A55C89"));
         assert!(err.message.contains("NOT_FOUND"));
+    }
+}
+
+#[cfg(test)]
+mod cast_tls_tests {
+    #[test]
+    fn cast_tls_config_builds_without_process_default_provider() {
+        let _cfg = super::cast_tls_config();
     }
 }
