@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as dashjs from "dashjs";
-import { Loader2, Maximize2, PictureInPicture2 } from "lucide-react";
+import { Loader2, Maximize2, Minimize2, PictureInPicture2 } from "lucide-react";
 
 import { createProxiedDashPlayer } from "../../../lib/dashSetup";
 import { manifestVideoTracks, pickDashStart, readMeasuredSpeedKbps, recordVideoSegmentSpeed } from "../../../lib/dashStartQuality";
@@ -8,6 +8,7 @@ import { getString } from "../../../lib/i18n/index";
 import { inlinePreviewSource, type InlinePreviewSource } from "../../../lib/inlinePreview";
 import { registerOfficialVideoController } from "../../../lib/officialVideoPlayback";
 import { toggleMusicFullscreen } from "../../../lib/musicPresentation";
+import { defaultPopoutRect, resizePopout, shouldSnapFullscreen, type Edge, type Rect } from "../../../lib/officialVideoPopout";
 import { SETTINGS } from "../../../lib/settings/schema";
 import { resolveStreamInfo } from "../../../lib/streamResolution";
 import { useAppSettingsStore } from "../../../store/useAppSettingsStore";
@@ -42,6 +43,19 @@ export function OfficialVideoStage({ videoId, poster, title }: OfficialVideoStag
   const initialTimeRef = useRef<number>(useMusicPlayerStore.getState().progress);
   const initialPlayingRef = useRef<boolean>(useMusicPlayerStore.getState().isPlaying);
   const appliedStartRef = useRef(false);
+  const [popout, setPopout] = useState<Rect | null>(null);
+  const dragRef = useRef<{ edge: Edge; x: number; y: number; rect: Rect } | null>(null);
+  const startResize = (edge: Edge) => (e: React.PointerEvent) => {
+    if (!popout) return; e.preventDefault(); e.stopPropagation();
+    dragRef.current = { edge, x: e.clientX, y: e.clientY, rect: popout };
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const moveResize = (e: React.PointerEvent) => {
+    const d = dragRef.current; if (!d) return;
+    const next = resizePopout(d.rect, d.edge, e.clientX - d.x, e.clientY - d.y, window.innerWidth, window.innerHeight);
+    if (shouldSnapFullscreen(next, window.innerWidth, window.innerHeight)) { dragRef.current = null; setPopout(null); void toggleMusicFullscreen(); return; }
+    setPopout(next);
+  };
 
   useEffect(() => {
     initialTimeRef.current = useMusicPlayerStore.getState().progress;
@@ -184,7 +198,8 @@ export function OfficialVideoStage({ videoId, poster, title }: OfficialVideoStag
   return (
     <div
       data-official-video-stage="true"
-      className="relative h-full w-full overflow-hidden rounded-2xl bg-black transition-opacity duration-500"
+      className={`${popout ? "fixed z-50 shadow-2xl ring-2 ring-[var(--color-primary)]" : "relative h-full w-full"} overflow-hidden rounded-2xl bg-black transition-opacity duration-[625ms]`}
+      style={popout ? { left: popout.x, top: popout.y, width: popout.width, height: popout.height } : undefined}
     >
       <video
         ref={videoRef}
@@ -209,13 +224,25 @@ export function OfficialVideoStage({ videoId, poster, title }: OfficialVideoStag
         className="h-full w-full cursor-pointer object-contain"
       />
       <div className="absolute right-3 top-3 flex gap-2">
-        <button type="button" aria-label="Pop out player" data-tooltip="Pop out player"
-          onClick={() => { const v = videoRef.current as (HTMLVideoElement & { requestPictureInPicture?: () => Promise<unknown> }) | null; void v?.requestPictureInPicture?.().catch(() => undefined); }}
-          className="rounded-full bg-black/60 p-2.5 text-white"><PictureInPicture2 size={20} /></button>
+        <button type="button" aria-label={popout ? "Restore player" : "Pop out player"} data-tooltip={popout ? "Restore player" : "Pop out player"}
+          onClick={() => setPopout(popout ? null : defaultPopoutRect(window.innerWidth, window.innerHeight))}
+          className="rounded-full bg-black/60 p-2.5 text-white">{popout ? <Minimize2 size={20} /> : <PictureInPicture2 size={20} />}</button>
         <button type="button" aria-label="Fullscreen" data-tooltip="Fullscreen"
           onClick={() => void toggleMusicFullscreen()}
           className="rounded-full bg-black/60 p-2.5 text-white"><Maximize2 size={20} /></button>
       </div>
+      {popout && (["n","s","e","w","ne","nw","se","sw"] as Edge[]).map((edge) => (
+        <div key={edge} role="separator" aria-label={`Resize pop-out ${edge}`} data-resize-edge={edge}
+          onPointerDown={startResize(edge)} onPointerMove={moveResize} onPointerUp={() => { dragRef.current = null; }}
+          className="absolute z-10 touch-none"
+          style={{
+            ...(edge.includes("n") ? { top: 0 } : edge.includes("s") ? { bottom: 0 } : { top: 44, bottom: 44 }),
+            ...(edge.includes("w") ? { left: 0 } : edge.includes("e") ? { right: 0 } : { left: 44, right: 44 }),
+            width: edge.length === 2 || edge === "e" || edge === "w" ? 44 : undefined,
+            height: edge.length === 2 || edge === "n" || edge === "s" ? 44 : undefined,
+            cursor: edge === "n" || edge === "s" ? "ns-resize" : edge === "e" || edge === "w" ? "ew-resize" : edge === "ne" || edge === "sw" ? "nesw-resize" : "nwse-resize",
+          }} />
+      ))}
       {loading && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/40">
           <Loader2 className="h-8 w-8 animate-spin text-white" aria-hidden="true" />

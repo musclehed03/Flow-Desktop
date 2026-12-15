@@ -3,7 +3,7 @@ import { MultiArtistStationBuilder } from "../../components/radio/MultiArtistSta
 import { SavedStations } from "../../components/radio/SavedStations";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, Loader2 } from 'lucide-react';
+import { AlertTriangle, Clapperboard, Loader2, Play } from 'lucide-react';
 
 import { CategoryChips } from '../../components/layout/CategoryChips';
 import { MusicItemCard } from '../../components/music/MusicItemCard';
@@ -25,6 +25,7 @@ import { useMusicMoods } from '../../lib/useMusicMoods';
 import { composeMusicFeed, type MusicFeedSection } from '../../lib/musicFeedComposer';
 import { musicSeeAllRoute } from '../../lib/musicRoutes';
 import { shuffled } from '../../lib/musicRecall';
+import { playEntryQueues } from '../../lib/playEntry';
 import { usePreference } from '../../lib/usePreference';
 import { SETTINGS } from '../../lib/settings/schema';
 import { useMusicPlayerStore } from '../../store/useMusicPlayerStore';
@@ -363,6 +364,16 @@ export default function MusicHome() {
         sticky={false}
         className="mt-1 mb-8"
       />
+      {(() => { const pool = [...personalization.quickPicks, ...personalization.sections.flatMap((x) => songsOf(x.items)), ...discoverySections.flatMap((x) => songsOf(x.items)), ...(data?.sections ?? []).flatMap((x) => songsOf(x.items))].filter((t) => !isHidden(t));
+        const { music, videos } = playEntryQueues(pool);
+        const start = (queue: SongItem[], autoVideo: boolean, label: string) => { useMusicPlayerStore.setState({ officialVideoAuto: autoVideo }); void playQueue(shuffled(queue), 0, label); };
+        return (music.length || videos.length) ? (
+        <div className="mb-8 flex flex-wrap gap-3">
+          <button type="button" disabled={!music.length} data-tooltip={getString('music_play_music')} onClick={() => start(music, false, getString('music_play_music'))}
+            className="inline-flex min-h-14 items-center gap-2 rounded-full bg-[var(--color-primary)] px-7 text-base font-bold text-black disabled:opacity-40"><Play size={22} />{getString('music_play_music')}</button>
+          <button type="button" disabled={!videos.length} data-tooltip={getString('music_play_music_videos')} onClick={() => start(videos, true, getString('music_play_music_videos'))}
+            className="inline-flex min-h-14 items-center gap-2 rounded-full bg-surface-container-high px-7 text-base font-bold text-chrome-neutral-100 ring-2 ring-[var(--color-primary)] disabled:opacity-40"><Clapperboard size={22} />{getString('music_play_music_videos')}</button>
+        </div>) : null; })()}
       <SavedStations />
       <MultiArtistStationBuilder />
       <DailyStations />

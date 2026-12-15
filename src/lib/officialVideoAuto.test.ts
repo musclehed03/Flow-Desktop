@@ -10,7 +10,7 @@ describe("official video auto (NEVER STOP)", () => {
     let s = useMusicPlayerStore.getState();
     expect(s.progress).toBe(0); expect(s.officialVideoAuto).toBe(true); expect(s.queue).toEqual([track]);
     useMusicPlayerStore.setState({ videoMode: false, officialVideoId: null });
-    s.setOfficialVideoResolution({ status: "available", videoId: "mv2", video: null, reason: null });
+    s.setOfficialVideoResolution({ status: "available", videoId: "mv2", video: null as never, reason: null });
     s = useMusicPlayerStore.getState();
     expect(s.videoMode).toBe(true); expect(s.officialVideoId).toBe("mv2");
     s.toggleOfficialVideo();
