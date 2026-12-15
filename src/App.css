@@ -2244,6 +2244,50 @@
   box-shadow: none;
 }
 
+/* Docked visualizer bottom strip + one-tap toggle:
+   - Defined border, crisp resize handle, and pure grayscale / achromatopsia safety
+   - No glow, blur, or color-only state cues in colorblind / achromatopsia modes */
+.visualizer-dock-strip {
+  border-top: 1px solid var(--color-outline-variant, #52525b);
+}
+.visualizer-dock-handle:hover .visualizer-dock-grip,
+.visualizer-dock-handle:focus-visible .visualizer-dock-grip {
+  background: var(--color-primary, #ff1e89);
+}
+.visualizer-dock-btn:hover,
+.visualizer-dock-btn:focus-visible {
+  border-color: var(--color-primary, #ff1e89);
+}
+[data-color-blind-palette="achromatopsia"] .visualizer-dock-strip,
+.sensory-colorBlind .visualizer-dock-strip {
+  border-top: 2px solid var(--color-on-surface, #fafafa);
+  background: var(--color-surface, #0b0b10);
+  color: var(--color-on-surface, #fafafa);
+}
+[data-color-blind-palette="achromatopsia"] .visualizer-dock-handle,
+.sensory-colorBlind .visualizer-dock-handle {
+  border-bottom: 1px solid var(--color-on-surface-variant, #a1a1aa);
+}
+[data-color-blind-palette="achromatopsia"] .visualizer-dock-grip,
+.sensory-colorBlind .visualizer-dock-grip {
+  height: 4px;
+  background: var(--color-on-surface, #fafafa);
+}
+[data-color-blind-palette="achromatopsia"] .visualizer-dock-btn,
+.sensory-colorBlind .visualizer-dock-btn,
+[data-color-blind-palette="achromatopsia"] .visualizer-toggle-btn,
+.sensory-colorBlind .visualizer-toggle-btn {
+  border: 2px solid var(--color-on-surface, #fafafa);
+  background: transparent;
+  color: var(--color-on-surface, #fafafa);
+  box-shadow: none;
+}
+[data-color-blind-palette="achromatopsia"] .visualizer-toggle-btn[data-visualizer-active="true"],
+.sensory-colorBlind .visualizer-toggle-btn[data-visualizer-active="true"] {
+  background: var(--color-on-surface, #fafafa);
+  color: var(--color-surface, #0b0b10);
+}
+
 /* One fixed overlay keeps tracer cost bounded: one geometry read, no layout writes. */
 .deviant-tracer {
   position: fixed;

@@ -1,4 +1,5 @@
 import { Visualizers } from "./components/visualizer/Visualizers";
+import { VisualizerDockStrip } from "./components/visualizer/VisualizerDockStrip";
 import { RelatedSongsSidebar } from "./components/radio/RelatedSongsSidebar";
 import { DeviantControls } from "./components/accessibility/DeviantControls";
 import { lazy, Suspense, useCallback, useMemo, useRef, useState, useEffect } from "react";
@@ -470,6 +471,7 @@ function App() {
         </Route>
       </Routes>
       </div>
+      <VisualizerDockStrip placement="app-shell" />
       <GlobalVideoPlayer />
       <PipWindowController />
       <MusicTrayController />

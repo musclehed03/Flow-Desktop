@@ -90,7 +90,7 @@ export function VisualizerCustomizerPanel({ config, openerRef, onChange, onClose
         </VisualizerControl>
         <VisualizerControl label={getString('visualizer_mode')} description={getString('visualizer_modeDesc')}>
           <select aria-label={getString('visualizer_mode')} value={value.mode} onChange={(event) => previewApply({ ...value, mode: event.target.value as VisualizerConfig["mode"] })} className={visualizerSelectClass}>
-            {(["inline", "mini", "fullscreen"] as const).map((mode) => <option key={mode} value={mode}>{getString(`visualizer_${mode}` as StringKey)}</option>)}
+            {(["docked", "inline", "mini", "fullscreen"] as const).map((mode) => <option key={mode} value={mode}>{getString(`visualizer_${mode}` as StringKey)}</option>)}
           </select>
         </VisualizerControl>
         <VisualizerControl label={getString('visualizer_mirror')} description={getString('visualizer_mirrorDesc')}>

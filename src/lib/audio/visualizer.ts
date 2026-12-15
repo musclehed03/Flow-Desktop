@@ -16,6 +16,20 @@ export interface VisualizerFamilyColors {
 export interface VisualizerColorModel extends VisualizerFamilyColors {
   familyOverrides: Partial<Record<VisualizerFamily, VisualizerFamilyColors>>;
 }
+export type VisualizerMode = "docked" | "inline" | "mini" | "fullscreen";
+export const VISUALIZER_DOCK_HEIGHT_DEFAULT = 120;
+export const VISUALIZER_DOCK_HEIGHT_MIN = 64;
+export const VISUALIZER_DOCK_HEIGHT_MAX = 280;
+
+export function clampVisualizerDockHeight(value: unknown, viewportHeight?: number): number {
+  const maxByViewport = typeof viewportHeight === "number" && Number.isFinite(viewportHeight) && viewportHeight > 0
+    ? Math.max(VISUALIZER_DOCK_HEIGHT_MIN, Math.floor(viewportHeight * 0.38))
+    : VISUALIZER_DOCK_HEIGHT_MAX;
+  const ceiling = Math.min(VISUALIZER_DOCK_HEIGHT_MAX, maxByViewport);
+  const raw = typeof value === "number" && Number.isFinite(value) ? Math.round(value) : VISUALIZER_DOCK_HEIGHT_DEFAULT;
+  return Math.min(ceiling, Math.max(VISUALIZER_DOCK_HEIGHT_MIN, raw));
+}
+
 export interface VisualizerConfig {
   milkdropPreset?: string;
   enabled: boolean;
@@ -29,7 +43,8 @@ export interface VisualizerConfig {
   falloff: number;
   beat: number;
   fps: 15 | 30 | 60;
-  mode: "inline" | "mini" | "fullscreen";
+  mode: VisualizerMode;
+  dockHeight: number;
 }
 
 const FAMILY_VALUES: VisualizerFamily[] = ["spectrum", "waveform", "radial", "nebula", "feedback"];
@@ -60,7 +75,8 @@ export const VISUALIZER_DEFAULT: VisualizerConfig = {
   falloff: 0.8,
   beat: 0.35,
   fps: 30,
-  mode: "inline",
+  mode: "docked",
+  dockHeight: VISUALIZER_DOCK_HEIGHT_DEFAULT,
 };
 
 function colors(
@@ -160,7 +176,8 @@ export function parseVisualizerConfig(raw: string): VisualizerConfig {
     falloff: clamp(value.falloff, 0.8, 0.1, 0.98),
     beat: clamp(value.beat, 0.35, 0, 1),
     fps: [15, 30, 60].includes(value.fps ?? 0) ? value.fps! : 30,
-    mode: ["inline", "mini", "fullscreen"].includes(value.mode ?? "") ? value.mode! : "inline",
+    mode: ["docked", "inline", "mini", "fullscreen"].includes(value.mode ?? "") ? value.mode! : "docked",
+    dockHeight: clampVisualizerDockHeight(value.dockHeight),
   };
 }
 

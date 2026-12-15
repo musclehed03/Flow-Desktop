@@ -22,6 +22,7 @@ import { FullLayer } from "./FullLayer";
 import { MiniBar, MiniChrome, useMiniPlayer } from "./MiniLayer";
 import { useMusicDockKeyboard } from "../../../lib/useMusicDockKeyboard";
 import { useReserveBottomSpace } from "../../../lib/bottomChrome";
+import { useVisualizerUi } from "../../../lib/useVisualizer";
 
 const ENTER = { type: "spring", stiffness: 420, damping: 38, mass: 0.9 } as const;
 const REST_SHADOW = "0 8px 24px rgb(0 0 0 / 0.35)";
@@ -59,6 +60,7 @@ function useFullPlayerShown(): { open: boolean; shown: boolean } {
 export function MusicPlayerSheet() {
   const mini = useMiniPlayer();
   const full = useFullPlayerShown();
+  const dockReservedHeight = useVisualizerUi((s) => s.dockReservedHeight);
   const visible = mini.visible || full.shown;
   useMusicDockKeyboard(mini.visible && !full.open);
   const anchorRef = useRef<HTMLDivElement | null>(null);
@@ -105,7 +107,7 @@ export function MusicPlayerSheet() {
       window.removeEventListener("resize", measureSheet);
       registerSheetDock(null);
     };
-  }, [mini.visible, mini.widthClass]);
+  }, [mini.visible, mini.widthClass, dockReservedHeight]);
 
   return (
     <AnimatePresence>
@@ -121,7 +123,10 @@ export function MusicPlayerSheet() {
           className={`pointer-events-none fixed inset-0 ${raised || full.shown ? "z-[60]" : "z-50"}`}
         >
           {mini.visible && !mini.away && (
-            <div className={`absolute inset-x-0 bottom-6 mx-auto ${mini.widthClass}`}>
+            <div
+              style={{ bottom: "calc(1.5rem + var(--visualizer-dock-height, 0px))" }}
+              className={`absolute inset-x-0 mx-auto ${mini.widthClass}`}
+            >
               <BarSwipeReveal rounded={mini.pill ? "rounded-full" : "rounded-2xl"} />
             </div>
           )}
@@ -147,7 +152,12 @@ export function MusicPlayerSheet() {
           {mini.visible && (
             // Where the bar rests: the card measures its resting box from here, and the bar's
             // popovers hang from it outside the card's clip.
-            <div ref={anchorRef} inert={!mini.docked} className={`absolute inset-x-0 bottom-6 mx-auto ${mini.widthClass}`}>
+            <div
+              ref={anchorRef}
+              inert={!mini.docked}
+              style={{ bottom: "calc(1.5rem + var(--visualizer-dock-height, 0px))" }}
+              className={`absolute inset-x-0 mx-auto ${mini.widthClass}`}
+            >
               <MiniChrome mini={mini} />
             </div>
           )}

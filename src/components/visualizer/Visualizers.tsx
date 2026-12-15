@@ -1,9 +1,9 @@
-import { videoAnalyser } from "../../lib/audio/videoAnalyser";
+import { releaseVideoAnalyser, videoAnalyser } from "../../lib/audio/videoAnalyser";
 import { toggleMusicFullscreen } from "../../lib/musicPresentation";
 import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
 import { getString } from '../../lib/i18n/index';
 import { AudioLines, X, Maximize2, Brain, ListMusic, SlidersHorizontal, GripHorizontal, RotateCcw } from 'lucide-react';
-import { useVisualizerConfig, useVisualizerUi, openVisualizer, openVisualizerCustomizer, closeVisualizer } from '../../lib/useVisualizer';
+import { useVisualizerConfig, useVisualizerUi, openVisualizerCustomizer, closeVisualizer } from '../../lib/useVisualizer';
 import { useBoolPref } from '../../lib/usePreference';
 import { SETTINGS } from '../../lib/settings/schema';
 import { VisualizerCanvas } from './VisualizerCanvas';
@@ -21,10 +21,39 @@ const VISUALIZER_CONSTRAINTS = { minWidth: 280, minHeight: 140, margin: 12 } as 
 const VisualizerCustomizerPanel = lazy(() => import('./VisualizerCustomizerPanel'));
 
 export function VisualizerToggle({ surface }: { surface: 'music' | 'video' }) {
-  const open = useVisualizerUi((state) => state.open);
-  return <button type="button" data-visualizer-toggle="true" data-player-control="visualizer" aria-label={getString('visualizer_title')} title={getString('visualizer_title')} aria-pressed={open}
-    onClick={() => { if (open) closeVisualizer(); else void openVisualizer(surface); }}
-    className="grid h-10 w-10 place-items-center rounded-full border border-outline-variant bg-surface-container text-on-surface"><AudioLines size={18} /></button>;
+  const [config, saveConfig] = useVisualizerConfig();
+  const customizerOpen = useVisualizerUi((state) => state.open);
+  const active = config.enabled;
+  const label = getString(active ? 'visualizer_toggle_off' : 'visualizer_toggle_on');
+  const toggle = () => {
+    const nextEnabled = !active;
+    if (nextEnabled) {
+      if (surface === 'video') {
+        useVisualizerUi.setState({ surface: 'video' });
+        void videoAnalyser().then((analyser) => useVisualizerUi.setState({ surface: 'video', analyser }));
+      } else {
+        useVisualizerUi.setState({ surface: 'music' });
+      }
+    } else if (surface === 'video' && !customizerOpen) {
+      useVisualizerUi.setState({ analyser: null });
+      void releaseVideoAnalyser();
+    }
+    saveConfig({ ...config, enabled: nextEnabled });
+  };
+  return <button
+    type="button"
+    data-visualizer-toggle="true"
+    data-visualizer-active={active ? "true" : "false"}
+    data-player-control="visualizer"
+    aria-label={label}
+    aria-pressed={active}
+    data-tooltip={label}
+    data-tooltip-detail={getString('visualizer_toggle_detail')}
+    onClick={toggle}
+    className={`visualizer-toggle-btn grid h-10 w-10 place-items-center rounded-full border ${active ? 'border-primary bg-primary text-on-primary' : 'border-outline-variant bg-surface-container text-on-surface'}`}
+  >
+    <AudioLines size={18} />
+  </button>;
 }
 export function VisualizerArtwork({ children }: { children: ReactNode }) {
   const [config] = useVisualizerConfig();
@@ -92,9 +121,9 @@ export function Visualizers() {
     }
   };
   const visible = config.enabled && !simple && !focus && (surface === 'music' ? !!music : !!video);
-  const floating = visible && (config.mode !== 'inline' || surface === 'video');
+  const floating = visible && config.mode !== 'docked' && (config.mode !== 'inline' || surface === 'video');
   return <>
-    {visible && !acknowledged && <section role="alert" data-sensory-essential="true" className="fixed bottom-28 end-4 z-[590] max-w-sm rounded-2xl border border-outline-variant bg-background p-4 text-on-surface"><p>{getString('visualizer_advisory')}</p><button type="button" className="mt-2 rounded-full border border-outline-variant px-3 py-2" onClick={openVisualizerCustomizer}>{getString('visualizer_review')}</button></section>}
+    {visible && !acknowledged && <section role="alert" data-sensory-essential="true" style={{ bottom: "calc(7rem + var(--visualizer-dock-height, 0px))" }} className="fixed end-4 z-[590] max-w-sm rounded-2xl border border-outline-variant bg-background p-4 text-on-surface"><p>{getString('visualizer_advisory')}</p><button type="button" className="mt-2 rounded-full border border-outline-variant px-3 py-2" onClick={openVisualizerCustomizer}>{getString('visualizer_review')}</button></section>}
     {floating && <section aria-label={getString('visualizer_title')} data-sensory-essential="true"
       style={config.mode === 'fullscreen' ? undefined : { left: miniSurface.layout.x, top: miniSurface.layout.y, width: miniSurface.layout.width, height: miniSurface.layout.height }}
       className={config.mode === 'fullscreen' ? 'fixed inset-0 z-[580] flex flex-col bg-background p-4 text-on-surface' : 'fixed z-[80] flex flex-col overflow-hidden rounded-2xl border border-outline-variant bg-background text-on-surface'}>

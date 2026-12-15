@@ -19,6 +19,7 @@ import { MusicPresentationControls } from "../MusicPresentationControls";
 import { MusicStreamQualitySeal } from "../StreamQualitySeal";
 import { RelatedSongsToggle } from "../../radio/RelatedSongsSidebar";
 import { VisualizerToggle } from "../../visualizer/Visualizers";
+import { VisualizerDockStrip } from "../../visualizer/VisualizerDockStrip";
 import { MusicScrubber } from "../MusicScrubber";
 import { MusicQueuePane } from "../MusicQueuePane";
 import { LyricsActionsMenu, MusicLyrics } from "../MusicLyrics";
@@ -342,7 +343,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
 
         {/* MAIN */}
         {fullBleedLyrics ? (
-          <>
+          <div className="relative min-h-0 flex-1 overflow-hidden">
             {lyricsBackground !== "player" && <LyricsCoverBackground cover={lyricsCover} moving={lyricsBackground === "moving"} />}
             {lyricsView("full", "absolute inset-0 z-10")}
             <div
@@ -357,7 +358,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
                 <MusicStreamQualitySeal variant="compact" />
               </div>
             </div>
-          </>
+          </div>
         ) : (
           <motion.div
             layout
@@ -422,6 +423,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
             )}
           </motion.div>
         )}
+        <VisualizerDockStrip placement="full-player" surface="music" />
       </motion.div>
     </motion.div>
   );

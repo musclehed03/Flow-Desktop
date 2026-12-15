@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import {
   VISUALIZER_DEFAULT,
   VISUALIZER_DEFAULTS,
+  VISUALIZER_DOCK_HEIGHT_DEFAULT,
+  VISUALIZER_DOCK_HEIGHT_MAX,
+  VISUALIZER_DOCK_HEIGHT_MIN,
   animatedVisualizerStops,
+  clampVisualizerDockHeight,
   degradeVisualizer,
   drawVisualizer,
   enforceReducedFlash,
@@ -105,5 +109,16 @@ describe("visualizer configuration and performance guard", () => {
     drawVisualizer(context, 640, 360, new Uint8Array(64), new Uint8Array(128).fill(128), { ...VISUALIZER_DEFAULT, mirror: "quad" }, new Float32Array(160), 0);
     expect(context.save).toHaveBeenCalledTimes(4);
     expect(context.scale).toHaveBeenCalledTimes(4);
+  });
+
+  it("defaults to docked bottom strip mode with bounded persisted dockHeight while preserving existing modes", () => {
+    const fresh = parseVisualizerConfig("{}");
+    expect(fresh.mode).toBe("docked");
+    expect(fresh.dockHeight).toBe(VISUALIZER_DOCK_HEIGHT_DEFAULT);
+
+    expect(parseVisualizerConfig('{"mode":"inline","dockHeight":180}')).toMatchObject({ mode: "inline", dockHeight: 180 });
+    expect(parseVisualizerConfig('{"mode":"mini","dockHeight":10}')).toMatchObject({ mode: "mini", dockHeight: VISUALIZER_DOCK_HEIGHT_MIN });
+    expect(parseVisualizerConfig('{"mode":"fullscreen","dockHeight":999}')).toMatchObject({ mode: "fullscreen", dockHeight: VISUALIZER_DOCK_HEIGHT_MAX });
+    expect(clampVisualizerDockHeight(260, 500)).toBe(190);
   });
 });
