@@ -138,8 +138,15 @@ export function castQueueItemToMetadata(item: CastQueueItem): CastMediaMetadata 
   };
 }
 
-/** Pick the most Chromecast-compatible content URL and MIME type from a resolved video stream. */
+/** Pick the most Chromecast-compatible content URL and MIME type from a resolved video stream.
+ * Progressive muxed MP4 first: Flow's synthetic DASH carries Opus audio and
+ * AV1/VP9 adaptation sets that CAF/Shaka on Chromecast fails to start,
+ * leaving the generic app-name splash (live Bedroom failure 2026-12-15).
+ * HLS next, DASH only when nothing else exists. */
 export function selectCastVideoSource(info: StreamInfo): { contentUrl: string; contentType: string } {
+  if (info.localUrl?.trim()) {
+    return { contentUrl: info.localUrl, contentType: "video/mp4" };
+  }
   if (info.hlsManifestUrl) {
     return { contentUrl: info.hlsManifestUrl, contentType: "application/x-mpegURL" };
   }

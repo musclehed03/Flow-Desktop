@@ -76,7 +76,7 @@ describe("Cast metadata mapping", () => {
     expect(meta.artworkUrl).toContain("vid-1");
   });
 
-  it("selects HLS over DASH over local progressive URL for video casting", () => {
+  it("selects progressive MP4 over HLS/DASH for video casting (Chromecast-safe)", () => {
     const base: StreamInfo = {
       streamId: "s1",
       localUrl: "http://127.0.0.1:41001/stream/v1",
@@ -86,10 +86,18 @@ describe("Cast metadata mapping", () => {
       audioTracks: [],
     };
     expect(selectCastVideoSource({ ...base, hlsManifestUrl: "http://127.0.0.1:41001/hls/v1.m3u8" })).toEqual({
+      contentUrl: "http://127.0.0.1:41001/stream/v1",
+      contentType: "video/mp4",
+    });
+    expect(
+      selectCastVideoSource({ ...base, localUrl: "", hlsManifestUrl: "http://127.0.0.1:41001/hls/v1.m3u8" }),
+    ).toEqual({
       contentUrl: "http://127.0.0.1:41001/hls/v1.m3u8",
       contentType: "application/x-mpegURL",
     });
-    expect(selectCastVideoSource({ ...base, dashManifestUrl: "http://127.0.0.1:41001/dash/v1.mpd" })).toEqual({
+    expect(
+      selectCastVideoSource({ ...base, localUrl: "", dashManifestUrl: "http://127.0.0.1:41001/dash/v1.mpd" }),
+    ).toEqual({
       contentUrl: "http://127.0.0.1:41001/dash/v1.mpd",
       contentType: "application/dash+xml",
     });

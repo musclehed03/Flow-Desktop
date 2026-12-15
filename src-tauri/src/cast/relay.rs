@@ -20,6 +20,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
+use tracing::info;
+
 use crate::streaming::proxy::CORS_HEADERS;
 
 const MAX_HEADER_BYTES: usize = 32 * 1024;
@@ -467,6 +469,14 @@ async fn handle_relay_connection(
     };
 
     let status = upstream.status();
+    // Staged relay evidence without token/URL: kind + upstream status only.
+    info!(
+        peer = %peer.ip(),
+        target = if upstream_port == state.media_port { "media" } else { "image" },
+        status = status.as_u16(),
+        range = head.range.is_some(),
+        "cast_relay_request"
+    );
     let content_type = upstream
         .headers()
         .get(reqwest::header::CONTENT_TYPE)

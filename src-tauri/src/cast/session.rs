@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncWrite, split};
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_rustls::TlsConnector;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use super::discovery::CastDevice;
 use super::protocol::{
@@ -514,6 +514,22 @@ impl CastSessionManager {
             .as_deref()
             .map(|u| relay.rewrite_url(u));
 
+        // Anti-generic: push title/artist/artwork state BEFORE LOAD so the
+        // receiver stage is populated even if media load stalls/fails.
+        if let Some(custom_state) = request.custom_state.as_ref() {
+            let _ = session.send_fire_and_forget(
+                flow_state_msg(&transport_id, custom_state),
+                CastStage::Load,
+            );
+        }
+        info!(
+            content_type = %request.content_type,
+            media_kind = ?request.metadata.media_kind,
+            title = %request.metadata.title,
+            relay_port = relay.bind_addr().port(),
+            relayed = relayed_content_url != request.content_url,
+            "cast_load_sending"
+        );
         let req_id = session.next_request_id();
         let load_msg = load_media_msg(
             &transport_id,
@@ -528,6 +544,7 @@ impl CastSessionManager {
 
         let response = session.send_and_wait(load_msg, req_id, CastStage::Load).await?;
         let resp_type = response.get("type").and_then(Value::as_str).unwrap_or("");
+        info!(response_type = resp_type, "cast_load_response");
         if resp_type == "LOAD_FAILED" || resp_type == "INVALID_REQUEST" {
             let reason = response
                 .get("reason")

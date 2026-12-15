@@ -94,6 +94,15 @@
     }
 
     const items = Array.isArray(data.queuePreview) ? data.queuePreview : [];
+    // Anti-generic: render current title/artist/artwork from FLOW_STATE even
+    // before/independent of LOAD metadata, so TV never shows bare app name.
+    const current = items.find(function (i) { return i.isCurrent; }) || items[0];
+    if (current) {
+      if (current.title) els.metaTitle.textContent = current.title;
+      if (current.artist) els.metaArtist.textContent = current.artist;
+      if (current.artworkUrl) setArtwork(current.artworkUrl);
+      els.metaKind.textContent = data.mediaKind === "video" ? "VIDEO" : "AUDIO";
+    }
     if (items.length === 0) {
       els.queuePanel.hidden = true;
       return;
@@ -134,12 +143,23 @@
 
   playerManager.addEventListener(cast.framework.events.EventType.LOAD_START, function () {
     els.badgePlayback.textContent = "LOADING";
+    els.body.setAttribute("data-playback-state", "LOADING");
     renderMediaInfo(playerManager.getMediaInformation());
+  });
+
+  playerManager.addEventListener(cast.framework.events.EventType.ERROR, function (event) {
+    els.badgePlayback.textContent = "ERROR";
+    els.body.setAttribute("data-playback-state", "ERROR");
+    renderMediaInfo(playerManager.getMediaInformation());
+    if (event && event.detailedErrorCode) {
+      els.metaAlbum.textContent = "Playback error " + event.detailedErrorCode;
+    }
   });
 
   playerManager.addEventListener(cast.framework.events.EventType.MEDIA_STATUS, function () {
     const state = playerManager.getPlayerState();
     els.badgePlayback.textContent = state || "READY";
+    els.body.setAttribute("data-playback-state", state || "READY");
     renderMediaInfo(playerManager.getMediaInformation());
     renderProgress(playerManager.getCurrentTimeSec(), playerManager.getDurationSec());
   });

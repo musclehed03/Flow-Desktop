@@ -42,10 +42,14 @@ cast-media-player {
   height: 100vh;
 }
 
-/* Hide custom audio overlay while full-bleed video is actively rendering */
-body[data-media-kind="video"] #flow-stage {
+/* Anti-generic rule: metadata stage stays visible for video until playback
+ * is actually PLAYING. Hiding it on LOAD left CAF's white app-name splash
+ * (the exact UAPP-style screen Sonja banned) whenever media stalled. */
+body[data-media-kind="video"][data-playback-state="PLAYING"] #flow-stage {
   display: none;
 }
+#flow-stage { z-index: 2; }
+cast-media-player { z-index: 1; }
 
 .stage {
   position: fixed;
