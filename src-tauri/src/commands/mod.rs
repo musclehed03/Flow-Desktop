@@ -1,6 +1,7 @@
 pub mod ai_list;
 pub mod app_font;
 pub mod app_window;
+pub mod audio_output;
 pub mod backup;
 pub mod backup_files;
 pub mod cache;

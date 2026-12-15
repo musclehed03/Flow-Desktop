@@ -1,4 +1,5 @@
 pub mod app_icon;
+pub mod audio_output;
 pub mod blocked_channel_names;
 pub mod crash_report;
 pub mod discord_presence;

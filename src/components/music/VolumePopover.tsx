@@ -10,6 +10,7 @@ import { MENU_ENTER_TRANSITION, MENU_EXIT_TRANSITION } from "../../lib/motion";
 import { shouldPinPlayerChrome } from "../../lib/playerChrome";
 import { useToastTimer } from "../../lib/useToastTimer";
 import { Slider } from "../ui/Slider";
+import { AudioOutputDisplay } from "../audio/AudioOutputDisplay";
 import { useDismissOnOutsideInteraction } from "../../lib/useDismissOnOutsideInteraction";
 
 const IDLE_CLOSE_MS = 2800;
@@ -35,6 +36,7 @@ export function VolumePopover({
 function VolumePanel({ onClose, triggerRef }: { onClose?: () => void; triggerRef?: RefObject<HTMLElement | null> }) {
   const volume = useMusicPlayerStore((s) => s.volume);
   const isMuted = useMusicPlayerStore((s) => s.isMuted);
+  const isPlaying = useMusicPlayerStore((s) => s.isPlaying);
   const setVolume = useMusicPlayerStore((s) => s.setVolume);
   const toggleMute = useMusicPlayerStore((s) => s.toggleMute);
   const [hovered, setHovered] = useState(false);
@@ -66,7 +68,7 @@ function VolumePanel({ onClose, triggerRef }: { onClose?: () => void; triggerRef
       animate={{ opacity: 1, scale: 1, transition: MENU_ENTER_TRANSITION }}
       exit={{ opacity: 0, scale: 0.98, transition: MENU_EXIT_TRANSITION }}
       style={{ transformOrigin: "bottom center" }}
-      className="flex w-60 max-w-[calc(100vw-1.5rem)] items-center gap-2.5 rounded-2xl border border-outline-soft bg-surface-container p-2.5 sm:gap-3 sm:p-3"
+      className="flex w-64 max-w-[calc(100vw-1.5rem)] flex-col gap-2 rounded-2xl border border-outline-soft bg-surface-container p-2.5 sm:p-3"
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       // Focus a click left behind on the slider doesn't hold it open; keyboard focus does.
@@ -76,27 +78,30 @@ function VolumePanel({ onClose, triggerRef }: { onClose?: () => void; triggerRef
       }}
     >
       {onClose && <IdleClose key={`${volume}:${isMuted}`} paused={hovered || keyboardFocus || sliderDragging} onExpire={onClose} />}
-      <button
-        type="button"
-        onClick={toggleMute}
-        aria-label={getString(isMuted ? "music_unmute" : "music_mute")}
-        className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-chrome-neutral-300 transition-colors duration-200 ease-out hover:text-chrome-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-      >
-        {shown === 0 ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
-      </button>
-      <Slider
-        min={0}
-        max={1}
-        step={0.01}
-        value={shown}
-        onChange={setVolume}
-        onDragChange={setSliderDragging}
-        aria-label={getString("music_volume")}
-        className="flex-1"
-      />
-      <span className="w-8 shrink-0 text-end font-mono text-xs tabular-nums text-chrome-neutral-400">
-        {Math.round(shown * 100)}
-      </span>
+      <div className="flex w-full items-center gap-2.5 sm:gap-3">
+        <button
+          type="button"
+          onClick={toggleMute}
+          aria-label={getString(isMuted ? "music_unmute" : "music_mute")}
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-chrome-neutral-300 transition-colors duration-200 ease-out hover:text-chrome-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          {shown === 0 ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+        </button>
+        <Slider
+          min={0}
+          max={1}
+          step={0.01}
+          value={shown}
+          onChange={setVolume}
+          onDragChange={setSliderDragging}
+          aria-label={getString("music_volume")}
+          className="flex-1"
+        />
+        <span className="w-8 shrink-0 text-end font-mono text-xs tabular-nums text-chrome-neutral-400">
+          {Math.round(shown * 100)}
+        </span>
+      </div>
+      <AudioOutputDisplay variant="full" tone="surface" refreshTrigger={isPlaying} />
     </motion.div>
   );
 }

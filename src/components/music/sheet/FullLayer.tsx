@@ -31,6 +31,7 @@ import { useLyricsBackground, useLyricsCover } from "../../../lib/lyrics/useLyri
 import { EqPanel } from "../EqPanel";
 import { useEqActive } from "../../../lib/audio/eq/useEqualizer";
 import { VolumePopover } from "../VolumePopover";
+import { AudioOutputDisplay } from "../../audio/AudioOutputDisplay";
 import { PlayOnButton } from "../../playon/PlayOnButton";
 import { CastButton } from "../../cast/CastButton";
 import { LAYOUT_SPRING, NowPlayingColumn } from "../player/NowPlayingColumn";
@@ -60,6 +61,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
   const eqEnabled = useEqActive();
   const volume = useMusicPlayerStore((s) => s.volume);
   const isMuted = useMusicPlayerStore((s) => s.isMuted);
+  const isPlaying = useMusicPlayerStore((s) => s.isPlaying);
   const queueSource = useMusicPlayerStore((s) => s.queueSource);
   const { feedback: volumeFeedback, show: showVolumeFeedback } = useVolumeFeedback();
   const volumeWheelRef = useMusicWheelVolume<HTMLButtonElement>({ onFeedback: showVolumeFeedback });
@@ -304,19 +306,22 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
             </GroupItem>
 
             <GroupItem id="volume">
-              <HapticButton
-                ref={(el) => {
-                  volumeTriggerRef.current = el;
-                  return volumeWheelRef(el);
-                }}
-                onClick={() => setVolumeOpen((v) => !v)}
-                aria-label={getString("music_volume")}
-                aria-pressed={volumeOpen}
-               
-                className={volumeOpen ? GROUP_BUTTON_ACTIVE : GROUP_BUTTON}
-              >
-                {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
-              </HapticButton>
+              <div className="flex items-center gap-1.5">
+                <HapticButton
+                  ref={(el) => {
+                    volumeTriggerRef.current = el;
+                    return volumeWheelRef(el);
+                  }}
+                  onClick={() => setVolumeOpen((v) => !v)}
+                  aria-label={getString("music_volume")}
+                  aria-pressed={volumeOpen}
+                 
+                  className={volumeOpen ? GROUP_BUTTON_ACTIVE : GROUP_BUTTON}
+                >
+                  {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+                </HapticButton>
+                <AudioOutputDisplay variant="compact" tone="dark" refreshTrigger={isPlaying} className="hidden md:inline-flex" />
+              </div>
             </GroupItem>
 
             <MusicPresentationControls />

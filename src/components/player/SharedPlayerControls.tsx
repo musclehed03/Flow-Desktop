@@ -1,6 +1,7 @@
 import { Pause, Play, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
 
 import { TypedSlider } from "../ui/TypedSlider";
+import { AudioOutputDisplay } from "../audio/AudioOutputDisplay";
 
 function cx(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(" ");
@@ -119,6 +120,7 @@ export function PlayerVolumeControl({
           onCommit={onVolumeChange}
         />
       </div>
+      <AudioOutputDisplay variant="compact" tone="dark" className="hidden md:inline-flex me-1.5" />
     </div>
   );
 }

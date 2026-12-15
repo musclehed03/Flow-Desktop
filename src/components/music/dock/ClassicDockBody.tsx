@@ -8,6 +8,7 @@ import { RemoteProgress } from "../../playon/RemoteProgress";
 import { HapticButton } from "../HapticButton";
 import { MusicScrubber } from "../MusicScrubber";
 import { MusicStreamQualitySeal } from "../StreamQualitySeal";
+import { AudioOutputDisplay } from "../../audio/AudioOutputDisplay";
 import { VisualizerToggle } from "../../visualizer/Visualizers";
 import { DockTrackInfo } from "./DockTrackInfo";
 import type { DockModel } from "./dockModel";
@@ -89,20 +90,23 @@ export function ClassicDockBody({ model }: { model: DockModel }) {
       <div className="flex w-1/3 items-center justify-end gap-4">
         {!away && <MusicStreamQualitySeal variant="tiny" />}
         {!away && (
-          <HapticButton
-            ref={(el) => {
-              volumeTriggerRef.current = el;
-              if (typeof volumeRef === "function") return volumeRef(el);
-              if (volumeRef) volumeRef.current = el;
-            }}
-            data-sheet-drag-ignore
-            onClick={() => setPopover((p) => (p === "vol" ? null : "vol"))}
-            aria-label={getString("music_volume")}
-            aria-pressed={popover === "vol"}
-            className={popover === "vol" ? `${GHOST} text-chrome-neutral-100` : GHOST_IDLE}
-          >
-            {muted ? <VolumeX className="h-[18px] w-[18px]" /> : <Volume2 className="h-[18px] w-[18px]" />}
-          </HapticButton>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <HapticButton
+              ref={(el) => {
+                volumeTriggerRef.current = el;
+                if (typeof volumeRef === "function") return volumeRef(el);
+                if (volumeRef) volumeRef.current = el;
+              }}
+              data-sheet-drag-ignore
+              onClick={() => setPopover((p) => (p === "vol" ? null : "vol"))}
+              aria-label={getString("music_volume")}
+              aria-pressed={popover === "vol"}
+              className={popover === "vol" ? `${GHOST} text-chrome-neutral-100` : GHOST_IDLE}
+            >
+              {muted ? <VolumeX className="h-[18px] w-[18px]" /> : <Volume2 className="h-[18px] w-[18px]" />}
+            </HapticButton>
+            <AudioOutputDisplay variant="compact" tone="dark" refreshTrigger={playing} className="hidden lg:inline-flex" />
+          </div>
         )}
 
         <PlayOnButton className={GHOST_IDLE} />

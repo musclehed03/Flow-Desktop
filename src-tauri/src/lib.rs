@@ -1094,6 +1094,8 @@ pub fn run() {
             commands::native_audio::native_audio_open,
             commands::native_audio::native_audio_feed,
             commands::native_audio::native_audio_close,
+            // Honest audio output sink display (PipeWire/Pulse per-app sink-input -> default sink -> unknown).
+            commands::audio_output::get_audio_output_sink,
             delete_downloads,
             clear_downloads,
             create_download_collection,
