@@ -1,0 +1,15 @@
+FLOW DESKTOP CHANGE LOG
+VERSION: 0.1.0-beta7.3
+DATE: 2026-12-15
+STATUS: PRE-RELEASE
+
+ABOUT
+Flow — Dollhouse Deviants Tuned. Privacy-first YouTube and YouTube Music client, no account, no ads, no analytics, no telemetry.
+
+FIXED
+- Google Cast video selects muxed H.264 + AAC the Chromecast can decode (905 fix); receiver Up Next excludes current track.
+- Multi-artist station: selecting an artist clears the text field for the next entry.
+
+ADDED
+- Official music video opens from beginning full-window with fullscreen and fixed-size/place resizable pop-out (snap fullscreen, restore), auto-switch video/album-art per track, queue untouched, smooth dissolve/crossfade — music never stops.
+- Play Music / Play Music Videos one-click entry on Music Home.
