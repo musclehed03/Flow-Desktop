@@ -14,15 +14,25 @@ vi.mock("../platform", () => ({
 
 // A minimal WebAudio stand-in: enough to see which nodes exist and what they were told.
 class FakeParam {
+  private activeCurve: { start: number; end: number } | null = null;
   constructor(public value = 0) {}
   setTargetAtTime = vi.fn((value: number) => {
     this.value = value;
   });
-  setValueAtTime = vi.fn((value: number) => {
+  setValueAtTime = vi.fn((value: number, time = 0) => {
+    if (this.activeCurve && time >= this.activeCurve.start && time < this.activeCurve.end) {
+      throw new DOMException("setValueAtTime overlaps setValueCurveAtTime", "NotSupportedError");
+    }
     this.value = value;
   });
-  cancelScheduledValues = vi.fn();
-  setValueCurveAtTime = vi.fn((curve: Float32Array, _start: number, _seconds: number) => {
+  cancelScheduledValues = vi.fn((cancelTime: number) => {
+    if (this.activeCurve && this.activeCurve.start >= cancelTime) this.activeCurve = null;
+  });
+  setValueCurveAtTime = vi.fn((curve: Float32Array, start: number, seconds: number) => {
+    if (this.activeCurve && start < this.activeCurve.end) {
+      throw new DOMException("setValueCurveAtTime overlaps setValueCurveAtTime", "NotSupportedError");
+    }
+    this.activeCurve = { start, end: start + seconds };
     this.value = curve[curve.length - 1] ?? this.value;
   });
 }
@@ -339,6 +349,133 @@ describe("visualizer analyser", () => {
 
     await engine.play();
     expect(engine.getAnalyser()).not.toBeNull();
+
+    await engine.dispose();
+  });
+});
+
+describe("crossfade 10s ramp & EQ-toggle stream continuity", () => {
+  it("completes a 10s WebAudio crossfade without leaving either slot gain stuck at 0", async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    const { MusicAudioEngine } = await import("./musicAudioEngine");
+    const engine = new MusicAudioEngine();
+    const pair = elements();
+    engine.attach(pair);
+    Object.defineProperty(pair[0], "paused", { value: false, configurable: true });
+    Object.defineProperty(pair[1], "readyState", { value: HTMLMediaElement.HAVE_FUTURE_DATA, configurable: true });
+
+    engine.setCrossfadeEnabled(true);
+    const ctx = lastContext();
+    ctx.currentTime = 1;
+
+    await engine.load("http://127.0.0.1/stream/a", 'audio/webm; codecs="opus"');
+    engine.preload("b", "http://127.0.0.1/stream/b", null, 'audio/webm; codecs="opus"');
+
+    engine.armCrossfade(10);
+    expect(engine.activatePreloaded("b")).toBe(true);
+
+    const fades = ctx.gains.filter((g) => g.gain.setValueCurveAtTime.mock.calls.length > 0);
+    expect(fades).toHaveLength(2);
+    const [outGain, inGain] = fades;
+    const outCurve = outGain!.gain.setValueCurveAtTime.mock.calls[0]![0] as Float32Array;
+    const inCurve = inGain!.gain.setValueCurveAtTime.mock.calls[0]![0] as Float32Array;
+    expect(outCurve[0]).toBeCloseTo(1, 5);
+    expect(outCurve[outCurve.length - 1]).toBeCloseTo(0, 5);
+    expect(inCurve[0]).toBeCloseTo(0, 5);
+    expect(inCurve[inCurve.length - 1]).toBeCloseTo(1, 5);
+
+    // Simulate slight audio-clock lag when the 10s wall-clock finish timer fires:
+    // ctx.currentTime is still inside [1, 11] — resetFade must cancel from 0 and restore both gains to 1.
+    ctx.currentTime = 10.95;
+    await vi.advanceTimersByTimeAsync(10_100);
+
+    expect(pair[0].getAttribute("src")).toBeNull();
+    expect(outGain!.gain.value).toBe(1);
+    expect(inGain!.gain.value).toBe(1);
+
+    // Next track on the recycled slot (pair[0]) is also audible at gain 1.
+    engine.preload("c", "http://127.0.0.1/stream/c", null, 'audio/webm; codecs="opus"');
+    Object.defineProperty(pair[0], "readyState", { value: HTMLMediaElement.HAVE_FUTURE_DATA, configurable: true });
+    expect(engine.activatePreloaded("c")).toBe(true);
+    expect(outGain!.gain.value).toBe(1);
+    expect(inGain!.gain.value).toBe(1);
+
+    await engine.dispose();
+  });
+
+  it("restores fadeGain to 1 after a 10s solo fadeThrough when the next track activates", async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    const { MusicAudioEngine } = await import("./musicAudioEngine");
+    const engine = new MusicAudioEngine();
+    const pair = elements();
+    engine.attach(pair);
+    Object.defineProperty(pair[0], "paused", { value: false, configurable: true });
+
+    engine.setCrossfadeEnabled(true);
+    const ctx = lastContext();
+    ctx.currentTime = 0;
+
+    await engine.load("http://127.0.0.1/stream/a", 'audio/webm; codecs="opus"');
+    engine.fadeThrough(10);
+
+    const fades = ctx.gains.filter((g) => g.gain.setValueCurveAtTime.mock.calls.length > 0);
+    expect(fades).toHaveLength(1);
+    expect(fades[0]!.gain.value).toBeCloseTo(0, 5);
+
+    // Track finishes fading and swaps to preloaded next track (without armed crossfade).
+    engine.preload("b", "http://127.0.0.1/stream/b", null, 'audio/webm; codecs="opus"');
+    Object.defineProperty(pair[1], "readyState", { value: HTMLMediaElement.HAVE_FUTURE_DATA, configurable: true });
+    ctx.currentTime = 9.9;
+    expect(engine.activatePreloaded("b")).toBe(true);
+
+    // Released slot 0 must be restored to 1, never left stuck at 0.
+    expect(fades[0]!.gain.value).toBe(1);
+
+    // Incoming slot 1 fades in quickly once playing and lands at 1.
+    pair[1].dispatchEvent(new Event("playing"));
+    ctx.currentTime = 10.5;
+    await vi.advanceTimersByTimeAsync(500);
+    const allFades = ctx.gains.filter((g) => g.gain.setValueCurveAtTime.mock.calls.length > 0);
+    expect(allFades.every((g) => g.gain.value === 1)).toBe(true);
+
+    await engine.dispose();
+  });
+
+  it("resumes a suspended context when EQ is toggled ON, and keeps context running when last graph feature turns OFF", async () => {
+    vi.resetModules();
+    const { MusicAudioEngine } = await import("./musicAudioEngine");
+    const engine = new MusicAudioEngine();
+    const pair = elements();
+    engine.attach(pair);
+    Object.defineProperty(pair[0], "paused", { value: false, configurable: true });
+
+    // EQ on builds the graph; simulate a context that starts suspended and verify resume is called.
+    const origCtor = FakeContext;
+    class SuspendedStartContext extends origCtor {
+      override state: AudioContextState = "suspended";
+    }
+    vi.stubGlobal("AudioContext", SuspendedStartContext);
+
+    engine.setEq(rock, true);
+    const ctx = lastContext();
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    expect(ctx.state).toBe("running");
+
+    // Simulate context becoming suspended mid-playback, then toggling EQ (the last graph feature) OFF:
+    // because the element is already routed through WebAudio, context must resume instead of silencing the stream.
+    ctx.state = "suspended";
+    engine.setEq(EQ_GRAPH_OFF, false);
+    expect(ctx.resume).toHaveBeenCalledTimes(2);
+    expect(ctx.state).toBe("running");
+    expect(ctx.biquads.every((f) => f.gain.value === 0)).toBe(true);
+
+    // Toggling EQ back ON while suspended must also verify context resumed.
+    ctx.state = "suspended";
+    engine.setEq(rock, true);
+    expect(ctx.resume).toHaveBeenCalledTimes(3);
+    expect(ctx.state).toBe("running");
 
     await engine.dispose();
   });

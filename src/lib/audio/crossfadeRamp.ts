@@ -49,15 +49,24 @@ export function scheduleFade(
   seconds: number,
   shape: CrossfadeCurve = "EQUAL_POWER",
 ): void {
-  param.cancelScheduledValues(startTime);
+  // Cancel from t=0 so an in-progress setValueCurveAtTime started before
+  // startTime is cleared instead of throwing NotSupportedError on overlap.
+  param.cancelScheduledValues(0);
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    const target = direction === "in" ? 1 : 0;
+    param.setValueAtTime(target, startTime);
+    param.value = target;
+    return;
+  }
   const gain = direction === "in" ? fadeInGain : fadeOutGain;
   param.setValueCurveAtTime(curve((t) => gain(t, shape)), startTime, seconds);
 }
 
 /** Puts `param` back at full level at once, dropping any fade still scheduled on it. */
 export function resetFade(param: AudioParam, time: number): void {
-  param.cancelScheduledValues(time);
+  param.cancelScheduledValues(0);
   param.setValueAtTime(1, time);
+  param.value = 1;
 }
 
 /**
@@ -65,6 +74,10 @@ export function resetFade(param: AudioParam, time: number): void {
  * `onStep` gets the fade's progress from 0 to 1.
  */
 export function steppedFade(seconds: number, onStep: (progress: number) => void): () => void {
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    onStep(1);
+    return () => {};
+  }
   const started = Date.now();
   onStep(0);
   const timer = setInterval(() => {

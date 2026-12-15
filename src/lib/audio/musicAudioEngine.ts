@@ -83,6 +83,7 @@ interface HeldSkip {
   previous: Slot;
   seconds: number;
   giveUp: ReturnType<typeof setTimeout>;
+  cancelListener: () => void;
 }
 
 /** A skip whose next song hasn't started by then lets the old one go. */
@@ -300,7 +301,7 @@ export class MusicAudioEngine {
         const ctx = createAudioContext({ sampleRate: 48_000 });
         if (!ctx) throw new Error("No AudioContext");
         this.ctx = ctx;
-        keepRunning(ctx, () => !!this.active.el && !this.active.el.paused);
+        keepRunning(ctx, () => this.slots.some((slot) => !!slot.el && !slot.el.paused) || this.fading !== null);
       }
       const ctx = this.ctx;
 
@@ -341,7 +342,7 @@ export class MusicAudioEngine {
       this.chain.apply(this.eqSpec);
       this.applyProcessing();
       // Turned on mid-song: the context has to run for the element to be heard.
-      if (this.active.el && !this.active.el.paused) void resumeWithin(ctx);
+      if (this.active.el && !this.active.el.paused) this.ensureContextRunning();
     } catch (err) {
       console.warn("[musicAudioEngine] WebAudio graph unavailable, playing without the equalizer", err);
       this.webAudioFailed = true;
@@ -455,10 +456,16 @@ export class MusicAudioEngine {
     this.silence(next);
     const el = next.el;
     const token = this.loadToken + 1;
-    el?.addEventListener("playing", () => {
+    const onPlaying = () => {
       if (this.loadToken >= token) this.startHeldFade();
-    }, { once: true });
-    this.held = { previous, seconds, giveUp: setTimeout(() => this.dropHeld(), SKIP_HOLD_LIMIT_MS) };
+    };
+    el?.addEventListener("playing", onPlaying);
+    this.held = {
+      previous,
+      seconds,
+      giveUp: setTimeout(() => this.dropHeld(), SKIP_HOLD_LIMIT_MS),
+      cancelListener: () => el?.removeEventListener("playing", onPlaying),
+    };
     this.applyGain();
   }
 
@@ -466,6 +473,7 @@ export class MusicAudioEngine {
     const held = this.held;
     if (!held) return;
     clearTimeout(held.giveUp);
+    held.cancelListener();
     this.held = null;
     if (!held.previous.el || held.previous.el.paused) {
       this.release(held.previous);
@@ -480,6 +488,7 @@ export class MusicAudioEngine {
     const held = this.held;
     if (!held) return;
     clearTimeout(held.giveUp);
+    held.cancelListener();
     this.held = null;
     this.release(held.previous);
     this.restore(this.active);
@@ -526,7 +535,7 @@ export class MusicAudioEngine {
     if (solo?.done) clearTimeout(solo.done);
     if (!quick) {
       // A song a skip loads stays silent until the fade brings it in.
-      if (slot.fade !== 1 && !this.held) this.restore(slot);
+      if (!this.held) this.restore(slot);
       return;
     }
     this.silence(slot);
@@ -543,7 +552,9 @@ export class MusicAudioEngine {
     this.endSolo();
     let cancelSteps: (() => void) | null = null;
     if (this.ctx && this.routes(slot) && slot.fadeGain) {
+      this.ensureContextRunning();
       scheduleFade(slot.fadeGain.gain, direction, this.ctx.currentTime, seconds, this.crossfadeCurve);
+      slot.fade = direction === "in" ? 1 : 0;
     } else {
       const gain = direction === "in" ? fadeInGain : fadeOutGain;
       cancelSteps = steppedFade(seconds, (progress) => {
@@ -569,8 +580,9 @@ export class MusicAudioEngine {
   private silence(slot: Slot): void {
     slot.fade = 0;
     if (this.ctx && slot.fadeGain) {
-      slot.fadeGain.gain.cancelScheduledValues(this.ctx.currentTime);
+      slot.fadeGain.gain.cancelScheduledValues(0);
       slot.fadeGain.gain.setValueAtTime(0, this.ctx.currentTime);
+      slot.fadeGain.gain.value = 0;
     }
     this.applyGain();
   }
@@ -594,11 +606,17 @@ export class MusicAudioEngine {
     const previous = this.active;
     this.activeIndex = this.activeIndex === 0 ? 1 : 0;
     this.loadToken += 1;
-    this.prepareEntrance(this.active);
-    this.active.key = null;
     if (fadeSeconds !== null && previous.el && !previous.el.paused) {
+      this.quickFadeIn = false;
+      const solo = this.solo;
+      this.solo = null;
+      solo?.cancelSteps?.();
+      if (solo?.done) clearTimeout(solo.done);
+      this.active.key = null;
       this.startFade(previous, fadeSeconds);
     } else {
+      this.prepareEntrance(this.active);
+      this.active.key = null;
       this.release(previous);
     }
     this.applyGain();
@@ -607,7 +625,7 @@ export class MusicAudioEngine {
 
   private release(slot: Slot): void {
     if (slot.el) unload(slot.el);
-    if (slot.fade !== 1) this.restore(slot);
+    this.restore(slot);
     slot.key = null;
     slot.loudnessDb = null;
     slot.mime = null;
@@ -622,9 +640,12 @@ export class MusicAudioEngine {
     const next = this.active;
     let cancelSteps: (() => void) | null = null;
     if (this.ctx && this.routes(previous) && this.routes(next) && previous.fadeGain && next.fadeGain) {
+      this.ensureContextRunning();
       const t = this.ctx.currentTime;
       scheduleFade(previous.fadeGain.gain, "out", t, seconds, this.crossfadeCurve);
       scheduleFade(next.fadeGain.gain, "in", t, seconds, this.crossfadeCurve);
+      previous.fade = 0;
+      next.fade = 1;
     } else {
       cancelSteps = steppedFade(seconds, (progress) => {
         previous.fade = fadeOutGain(progress, this.crossfadeCurve);
@@ -1001,18 +1022,21 @@ export class MusicAudioEngine {
     if (!this.graphReady || !this.ctx) return;
     const t = this.ctx.currentTime;
     const config = this.processing;
-    this.preampGain?.gain.setTargetAtTime(Math.pow(10, config.dynamics.preampDb / 20), t, 0.012);
-    this.balanceNode?.pan.setTargetAtTime(config.dynamics.balance, t, 0.012);
+    const active = config.enabled;
+    this.preampGain?.gain.setTargetAtTime(active ? Math.pow(10, config.dynamics.preampDb / 20) : 1, t, 0.012);
+    this.balanceNode?.pan.setTargetAtTime(active ? config.dynamics.balance : 0, t, 0.012);
     if (this.compressor) {
-      this.compressor.threshold.setTargetAtTime(config.dynamics.compressorEnabled ? config.dynamics.compressorThreshold : 0, t, 0.012);
-      this.compressor.ratio.setTargetAtTime(config.dynamics.compressorEnabled ? config.dynamics.compressorRatio : 1, t, 0.012);
-      this.compressor.knee.setTargetAtTime(config.dynamics.compressorEnabled ? 12 : 0, t, 0.012);
+      const comp = active && config.dynamics.compressorEnabled;
+      this.compressor.threshold.setTargetAtTime(comp ? config.dynamics.compressorThreshold : 0, t, 0.012);
+      this.compressor.ratio.setTargetAtTime(comp ? config.dynamics.compressorRatio : 1, t, 0.012);
+      this.compressor.knee.setTargetAtTime(comp ? 12 : 0, t, 0.012);
       this.compressor.attack.setTargetAtTime(config.dynamics.compressorAttack, t, 0.012);
       this.compressor.release.setTargetAtTime(config.dynamics.compressorRelease, t, 0.012);
     }
     if (this.limiter) {
-      this.limiter.threshold.setTargetAtTime(config.dynamics.limiterEnabled ? -0.8 : 0, t, 0.012);
-      this.limiter.ratio.setTargetAtTime(config.dynamics.limiterEnabled ? 20 : 1, t, 0.012);
+      const lim = active && config.dynamics.limiterEnabled;
+      this.limiter.threshold.setTargetAtTime(lim ? -0.8 : 0, t, 0.012);
+      this.limiter.ratio.setTargetAtTime(lim ? 20 : 1, t, 0.012);
       this.limiter.knee.setTargetAtTime(0, t, 0.012);
       this.limiter.attack.setTargetAtTime(0.002, t, 0.012);
       this.limiter.release.setTargetAtTime(0.08, t, 0.012);
@@ -1189,7 +1213,7 @@ export class MusicAudioEngine {
     if (this.graphReady && this.ctx && this.volGain) {
       const gain = this.volGain.gain;
       const t = this.ctx.currentTime;
-      gain.cancelScheduledValues(t);
+      gain.cancelScheduledValues(0);
       gain.setValueAtTime((this.muted ? 0 : volumeGain(this.volume)) * this.fadeLevel, t);
       gain.linearRampToValueAtTime(0, t + Math.max(0, remainingSeconds));
       return;
@@ -1201,7 +1225,7 @@ export class MusicAudioEngine {
   resetFade(): void {
     if (this.fadeLevel === 1) return;
     this.fadeLevel = 1;
-    if (this.graphReady && this.ctx && this.volGain) this.volGain.gain.cancelScheduledValues(this.ctx.currentTime);
+    if (this.graphReady && this.ctx && this.volGain) this.volGain.gain.cancelScheduledValues(0);
     this.applyGain();
   }
 
@@ -1269,9 +1293,33 @@ export class MusicAudioEngine {
   /**
    * Builds the graph now when music is playing (a change the user just made), otherwise on the
    * next play: a context made at startup, outside any click, may never be allowed to run.
+   * When a graph is already built (including when the last graph feature turns off), ensures the
+   * context is running so the captured <audio> elements never go silent.
    */
   private engageWhilePlaying(): void {
-    if (this.needsGraph() && this.active.el && !this.active.el.paused) this.ensureGraph();
+    if (!this.active.el || this.active.el.paused) return;
+    if (this.needsGraph()) {
+      if (!this.graphReady) {
+        this.ensureGraph();
+        return;
+      }
+      this.ensureContextRunning();
+      return;
+    }
+    if (this.graphReady) {
+      this.ensureContextRunning();
+      this.applyGain();
+    }
+  }
+
+  private ensureContextRunning(): void {
+    if (this.cancelIdleSuspend) {
+      this.cancelIdleSuspend();
+      this.cancelIdleSuspend = null;
+    }
+    if (this.ctx && this.graphReady && this.ctx.state !== "running") {
+      void resumeWithin(this.ctx);
+    }
   }
 
   /**
