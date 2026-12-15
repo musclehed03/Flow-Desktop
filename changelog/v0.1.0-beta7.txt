@@ -1,0 +1,22 @@
+FLOW DESKTOP CHANGE LOG
+VERSION: 0.1.0-beta7
+DATE: 2026-12-14
+STATUS: PRE-RELEASE
+
+ABOUT
+Flow — Dollhouse Deviants Tuned. Privacy-first YouTube and YouTube Music client, no account, no ads, no analytics, no telemetry.
+
+NEW
+- Google Cast: audio and video to Chromecast with artwork, title and artist on screen, shuffle, repeat and queue in the cast controls.
+- Deviant Pink scrollbar is the default, selectable in Settings with width control, off switch and a live try-it-here preview.
+- Official Video toggle on Now Playing lights up when a real official music video exists.
+- Sky of Sound Discover tile, wax-seal stream-quality badges, update ticker card.
+- Visualizer docks as a bottom strip instead of covering album art.
+- Audio output display near volume, 31-band EQ, video cross-dissolve, clear player, audio-only mode.
+
+FIXED
+- Crossfade no longer silences music after 10 seconds; EQ toggle no longer breaks the stream.
+- Volume no longer snaps back to 100; shuffle Back returns to the track just heard.
+- Repeat-one breaks on manual track change; queue survives navigation and dismiss.
+- Artist page and resized-window layouts no longer cover content or cut off controls.
+- Deviant Mix, Deviant D.J., Vid-Bits and View Later naming; splash and pink logo.
