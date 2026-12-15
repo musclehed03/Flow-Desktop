@@ -31,6 +31,7 @@ import { onBeforeProfileSwitch } from "../../lib/profiles/beforeSwitch";
 import { useSponsorBlockSegments } from "../../lib/useSponsorBlockSegments";
 import { useOriginalCurrentVideo } from "../../lib/useOriginalCurrentVideo";
 import { nextAutoAdvanceVideo } from "../../lib/autoAdvance";
+import { selectNextVideoToPreload } from "../../lib/player/videoCrossDissolve";
 import { useCaptionsWithLocal } from "../../lib/localSubtitles";
 import { useSkipUnplayable } from "../../lib/useSkipUnplayable";
 import { usePaidPromotion } from "../../lib/usePaidPromotion";
@@ -39,10 +40,6 @@ import { UpNextCard } from "../player/UpNextCard";
 import { isLocalMediaId } from "../../lib/localMediaId";
 import { isTitleTrailer, teachesYoutube } from "../../lib/titles/trailerOrigin";
 import { useLocalMediaStore } from "../../store/useLocalMediaStore";
-
-/** How close to the end the next video is resolved. Long enough to cover a slow
- * client ladder, short enough that a video abandoned early never triggers it. */
-const NEXT_VIDEO_PREFETCH_LEAD_SECONDS = 20;
 
 /**
  * Owns stream resolution (via useVideoStream) and all playback feedback —
@@ -60,6 +57,9 @@ export function FlowPlayerCore({ videoId, videoDetails, onEnded }: FlowPlayerCor
   const setIsPlaying = usePlayerStore((s) => s.setIsPlaying);
   const playNext = usePlayerStore((s) => s.playNext);
   const repeatMode = usePlayerStore((s) => s.repeatMode);
+  const queue = usePlayerStore((s) => s.queue);
+  const currentIndex = usePlayerStore((s) => s.currentIndex);
+  const autoplayCandidates = usePlayerStore((s) => s.autoplayCandidates);
   const autoplayEnabled = useAppSettingsStore((s) => s.values[SETTINGS.AUTOPLAY_ENABLED] !== "false");
   const queueAutoplayEnabled = useAppSettingsStore((s) => s.values[SETTINGS.QUEUE_AUTOPLAY_ENABLED] !== "false");
   const autoplayDelaySeconds = useAppSettingsStore((s) => Number(s.values[SETTINGS.AUTOPLAY_COUNTDOWN_SECONDS] ?? 0));
@@ -80,37 +80,50 @@ export function FlowPlayerCore({ videoId, videoDetails, onEnded }: FlowPlayerCor
 
   const lastProgressPersistedAtRef = useRef(0);
   const latestProgressRef = useRef<{ videoId: string; time: number; duration: number } | null>(null);
-  const prefetchedNextForRef = useRef<string | null>(null);
+  const prefetchedNextKeyRef = useRef<string | null>(null);
 
-  /** Warm whatever plays after this video, once the end is close enough that it
-   * is likely to be reached. An advance then starts from a resolved stream
-   * rather than opening one after the current video has already stopped. */
+  const resolvedChannelId = videoDetails?.channelId || currentVideo?.channelId || "";
+  const playbackSettled = usePlaybackSettled(currentVideo?.id);
+
+  /** Warm whatever plays after this video so track-change dissolves start from a resolved stream. */
   const prefetchNextVideo = useCallback(
-    (time: number, mediaDuration: number) => {
-      // With a delay the viewer may still cancel, so nothing is resolved ahead of it.
-      if (!currentVideo || autoplayDelaySeconds > 0 || repeatMode === "one") return;
-      if (prefetchedNextForRef.current === currentVideo.id) return;
-      if (!(mediaDuration > 0) || mediaDuration - time > NEXT_VIDEO_PREFETCH_LEAD_SECONDS) return;
-
-      const upcoming = nextAutoAdvanceVideo(usePlayerStore.getState(), {
+    (time?: number, mediaDuration?: number) => {
+      if (!currentVideo || repeatMode === "one" || stream.isLive) return;
+      const state = usePlayerStore.getState();
+      const upcoming = selectNextVideoToPreload({
+        currentVideoId: currentVideo.id,
+        queue: state.queue,
+        currentIndex: state.currentIndex,
+        repeatMode: state.repeatMode,
+        autoplayCandidates: state.autoplayCandidates,
         autoplay: autoplayEnabled,
         queueAutoplay: queueAutoplayEnabled,
+        isLive: stream.isLive,
+        playbackSettled,
+        currentTime: time,
+        duration: mediaDuration,
       });
-      prefetchedNextForRef.current = currentVideo.id;
-      if (upcoming) prefetchStreamInfo(upcoming.id);
+      if (!upcoming) return;
+      const key = `${currentVideo.id}->${upcoming.id}`;
+      if (prefetchedNextKeyRef.current === key) return;
+      prefetchedNextKeyRef.current = key;
+      prefetchStreamInfo(upcoming.id);
     },
-    [autoplayDelaySeconds, autoplayEnabled, currentVideo, queueAutoplayEnabled, repeatMode],
+    [autoplayEnabled, currentVideo, playbackSettled, queueAutoplayEnabled, repeatMode, stream.isLive],
   );
 
   useEffect(() => {
-    prefetchedNextForRef.current = null;
+    prefetchedNextKeyRef.current = null;
     // The save interval restarts per video, so a new video's first write comes
     // after it has played for a while instead of on its first tick.
     lastProgressPersistedAtRef.current = Date.now();
   }, [currentVideo?.id]);
 
-  const resolvedChannelId = videoDetails?.channelId || currentVideo?.channelId || "";
-  const playbackSettled = usePlaybackSettled(currentVideo?.id);
+  useEffect(() => {
+    if (!playbackSettled) return;
+    prefetchNextVideo();
+  }, [autoplayCandidates, currentIndex, playbackSettled, prefetchNextVideo, queue, repeatMode]);
+
   const isLocalFile = isLocalMediaId(currentVideo?.id);
   const category = useVideoCategory(currentVideo?.id, videoDetails?.category, playbackSettled && !isLocalFile);
   // As on Android, a library file teaches the video engine nothing, and neither does a trailer

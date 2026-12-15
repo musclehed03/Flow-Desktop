@@ -150,7 +150,9 @@ import {
   shouldEnterMediaBuffering,
 } from "../../lib/mediaBuffering";
 import { resumeHasLanded } from "../../lib/resumePolicy";
+import { prefersReducedMotion } from "../../lib/motion";
 import { useFrameHold } from "../../lib/player/useFrameHold";
+import { useVideoCrossDissolve } from "../../lib/player/videoCrossDissolve";
 import {
   canAutoHidePlayerChrome,
   PLAYER_CHROME_HIDE_DELAY_MS,
@@ -1119,6 +1121,17 @@ export const Player: React.FC<PlayerProps> = ({
   }, [loadSettings]);
 
   const mediaIdentity = src || dashManifestUrl || hlsManifestUrl || "";
+  const safeMotionPref = useAppSettingsStore((state) => state.values[SETTINGS.SAFE_MOTION_ENABLED] === "true");
+  const safeMotion = safeMotionPref || prefersReducedMotion();
+  const crossDissolve = useVideoCrossDissolve({
+    videoRef,
+    videoId: currentVideoId,
+    poster: poster || undefined,
+    mediaIdentity,
+    hasError: Boolean(error),
+    safeMotion,
+    disabled: showsSpherical,
+  });
   const [manualSegment, setManualSegment] = useManualSponsorSegment(mediaIdentity, sponsorBlockEnabled);
   const notePickedSpeed = usePlaybackStartSpeed(mediaIdentity, defaultPlaybackRate, category);
 
@@ -3054,6 +3067,28 @@ export const Player: React.FC<PlayerProps> = ({
           aria-hidden="true"
           className={cx("pointer-events-none absolute inset-0 z-10 h-full w-full", VIDEO_FIT_CLASS[isPipMode ? "fit" : videoFit])}
         />
+      )}
+      {crossDissolve.active && !showsSpherical && (
+        crossDissolve.kind === "canvas" ? (
+          <canvas
+            ref={crossDissolve.canvasRef}
+            data-video-cross-dissolve="true"
+            data-dissolve-phase={crossDissolve.phase}
+            aria-hidden="true"
+            style={crossDissolve.style}
+            className={cx("pointer-events-none absolute inset-0 z-10 h-full w-full", VIDEO_FIT_CLASS[isPipMode ? "fit" : videoFit])}
+          />
+        ) : crossDissolve.posterUrl ? (
+          <img
+            src={crossDissolve.posterUrl}
+            alt=""
+            data-video-cross-dissolve="true"
+            data-dissolve-phase={crossDissolve.phase}
+            aria-hidden="true"
+            style={crossDissolve.style}
+            className={cx("pointer-events-none absolute inset-0 z-10 h-full w-full", VIDEO_FIT_CLASS[isPipMode ? "fit" : videoFit])}
+          />
+        ) : null
       )}
       {showsSpherical && (
         <SphericalView
