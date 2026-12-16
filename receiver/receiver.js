@@ -153,8 +153,11 @@
     els.badgePlayback.textContent = "ERROR";
     els.body.setAttribute("data-playback-state", "ERROR");
     renderMediaInfo(playerManager.getMediaInformation());
-    if (event && event.detailedErrorCode) {
-      els.metaAlbum.textContent = "Playback error " + event.detailedErrorCode;
+    if (event && (event.detailedErrorCode || event.error)) {
+      var detail = event.error ? (event.error.message || event.error.reason || "") : "";
+      els.metaAlbum.textContent =
+        "Playback error " + (event.detailedErrorCode || "") + (detail ? " — " + detail : "");
+      try { console.error("FLOW_CAST_ERROR", JSON.stringify(event)); } catch (e) {}
     }
   });
 

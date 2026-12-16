@@ -49,6 +49,8 @@ export interface CastLoadRequest {
   contentType: string;
   codec?: string | null;
   sourceKind?: string | null;
+  remuxVideoUrl?: string | null;
+  remuxAudioUrl?: string | null;
   metadata: CastMediaMetadata;
   startTimeSeconds: number;
   autoplay: boolean;

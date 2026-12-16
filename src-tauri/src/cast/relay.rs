@@ -18,7 +18,7 @@ use rand::Rng;
 use subtle::ConstantTimeEq;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{Mutex, watch};
 
 use tracing::info;
 
@@ -96,6 +96,20 @@ struct RelayState {
     expires_at: Instant,
     revoked: Arc<AtomicBool>,
     http_client: reqwest::Client,
+    remux: Mutex<Option<RemuxSession>>,
+}
+
+struct RemuxSession {
+    dir: std::path::PathBuf,
+    child: std::process::Child,
+}
+
+impl Drop for RemuxSession {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 impl RelayState {
@@ -183,6 +197,7 @@ impl CastLanRelay {
             expires_at: Instant::now() + ttl,
             revoked: Arc::new(AtomicBool::new(false)),
             http_client,
+            remux: Mutex::new(None),
         });
 
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
@@ -238,6 +253,54 @@ impl CastLanRelay {
     #[must_use]
     pub fn rewrite_url(&self, raw_url: &str) -> String {
         self.state.rewrite_url(raw_url)
+    }
+
+    /// Remux avc1 video + any-codec audio into muxed AAC HLS via system
+    /// ffmpeg (video copied, audio transcoded — light). Returns the relay
+    /// playlist URL. Staged error when ffmpeg is missing or produces no
+    /// playlist, instead of a BUFFERING/905 TV screen.
+    pub async fn start_remux(&self, video_url: &str, audio_url: &str) -> Result<String, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "flow-cast-remux-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Cast remux temp dir failed: {e}"))?;
+        let playlist = dir.join("index.m3u8");
+        let child = std::process::Command::new("ffmpeg")
+            .args([
+                "-nostdin", "-hide_banner", "-loglevel", "error",
+                "-i", video_url, "-i", audio_url,
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2",
+                "-f", "hls", "-hls_time", "4",
+                "-hls_playlist_type", "event",
+                "-hls_segment_filename",
+            ])
+            .arg(dir.join("seg%05d.ts"))
+            .arg(&playlist)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Cast remux needs ffmpeg on this machine (not found: {e})"))?;
+        {
+            let mut guard = self.state.remux.lock().await;
+            *guard = Some(RemuxSession { dir: dir.clone(), child });
+        }
+        // Wait for playlist + first segment so LOAD never races an empty dir.
+        for _ in 0..100 {
+            if playlist.exists() && dir.join("seg00000.ts").exists() {
+                info!("cast_remux_ready");
+                return Ok(format!(
+                    "{}/cast/{}/r/index.m3u8",
+                    self.state.origin, self.state.token
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        Err("Cast remux produced no HLS playlist within 20s (ffmpeg input failed)".to_string())
     }
 
     /// Revoke the token immediately and stop accepting new relay connections.
@@ -547,6 +610,52 @@ fn parse_head(bytes: &[u8]) -> Option<RelayRequestHead> {
     })
 }
 
+async fn serve_remux_file(
+    socket: &mut TcpStream,
+    state: &Arc<RelayState>,
+    file: &str,
+    head_only: bool,
+) -> std::io::Result<()> {
+    let name = file.split('?').next().unwrap_or(file);
+    if name.is_empty() || name.contains('/') || name.contains("..") {
+        return write_simple_response(socket, 400, "Bad Request", "Invalid remux file").await;
+    }
+    let dir = {
+        let guard = state.remux.lock().await;
+        guard.as_ref().map(|r| r.dir.clone())
+    };
+    let Some(dir) = dir else {
+        return write_simple_response(socket, 404, "Not Found", "No remux session").await;
+    };
+    let path = dir.join(name);
+    // Segments appear as ffmpeg writes them; wait briefly instead of 404ing
+    // a segment the playlist already promised.
+    for _ in 0..50 {
+        if path.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let Ok(body) = tokio::fs::read(&path).await else {
+        return write_simple_response(socket, 404, "Not Found", "Remux segment not ready").await;
+    };
+    let content_type = if name.ends_with(".m3u8") {
+        "application/vnd.apple.mpegurl"
+    } else {
+        "video/MP2T"
+    };
+    info!(target = "remux", bytes = body.len(), "cast_relay_request");
+    let headers = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{CORS_HEADERS}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    socket.write_all(headers.as_bytes()).await?;
+    if !head_only {
+        socket.write_all(&body).await?;
+    }
+    Ok(())
+}
+
 async fn handle_relay_connection(
     mut socket: TcpStream,
     peer: SocketAddr,
@@ -590,6 +699,11 @@ async fn handle_relay_connection(
     };
     if !state.verify_token(candidate_token) {
         return write_simple_response(&mut socket, 403, "Forbidden", "Invalid cast token").await;
+    }
+
+    // Remux HLS files served from the ffmpeg temp dir.
+    if let Some(file) = after_token.strip_prefix("r/") {
+        return serve_remux_file(&mut socket, &state, file, method == "HEAD").await;
     }
 
     let (upstream_port, inner_path) = if let Some(rest) = after_token.strip_prefix("m/") {

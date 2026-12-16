@@ -150,7 +150,10 @@ export interface CastVideoSource {
   contentType: string;
   /** e.g. "avc1+mp4a" / "hls" — logged by the sender, never a URL. */
   codec: string;
-  sourceKind: "progressive-mp4" | "hls" | "legacy-progressive";
+  sourceKind: "progressive-mp4" | "hls" | "legacy-progressive" | "remux-hls";
+  /** Loopback URLs for relay-side ffmpeg remux (avc1 video + any audio -> AAC HLS). */
+  remuxVideoUrl?: string;
+  remuxAudioUrl?: string;
 }
 
 export function selectCastVideoSource(info: StreamInfo): CastVideoSource {
@@ -171,6 +174,25 @@ export function selectCastVideoSource(info: StreamInfo): CastVideoSource {
       contentType: "video/mp4",
       codec: mime(pick).includes("mp4a") ? "avc1+mp4a" : "avc1",
       sourceKind: "progressive-mp4",
+    };
+  }
+  // No muxed avc1+mp4a: YouTube adaptive audio is Opus-only and its HLS
+  // stalls BUFFERING at 0:00 on the Bedroom Chromecast (beta7.4: segments
+  // relayed 200, never played, no sound). Remux instead: copy avc1 video,
+  // transcode audio to AAC, muxed HLS from the relay. Prefer ≤720p to keep
+  // the LAN/ffmpeg load light on the sender machine.
+  const avc1VideoOnly = variants
+    .filter((v) => mime(v).includes("avc1") && (v.height ?? 0) <= 720)
+    .sort((a, b) => (b.height ?? 0) - (a.height ?? 0))[0];
+  const audioTrack = (info.audioTracks ?? []).find((t) => t.localUrl?.trim() && t.available !== false);
+  if (avc1VideoOnly && audioTrack) {
+    return {
+      contentUrl: avc1VideoOnly.localUrl,
+      contentType: "application/x-mpegURL",
+      codec: "avc1+aac-remux",
+      sourceKind: "remux-hls",
+      remuxVideoUrl: avc1VideoOnly.localUrl,
+      remuxAudioUrl: audioTrack.localUrl,
     };
   }
   if (info.hlsManifestUrl) {

@@ -144,6 +144,10 @@ pub struct CastLoadRequest {
     pub codec: Option<String>,
     #[serde(default)]
     pub source_kind: Option<String>,
+    #[serde(default)]
+    pub remux_video_url: Option<String>,
+    #[serde(default)]
+    pub remux_audio_url: Option<String>,
     pub metadata: CastMediaMetadata,
     #[serde(default)]
     pub start_time_seconds: f64,
@@ -511,7 +515,19 @@ impl CastSessionManager {
         }
 
         let relay = session.relay.as_ref().expect("relay initialized above");
-        let relayed_content_url = relay.rewrite_url(&request.content_url);
+        // Remux path: avc1 video + Opus audio -> muxed AAC HLS via ffmpeg.
+        // YouTube HLS stalls BUFFERING at 0:00 on 2nd-gen Chromecast even
+        // with segments relayed (beta7.4 live failure).
+        let relayed_content_url = if let (Some(v), Some(a)) =
+            (request.remux_video_url.as_deref(), request.remux_audio_url.as_deref())
+        {
+            relay
+                .start_remux(v, a)
+                .await
+                .map_err(|err| CastErrorPayload::new(CastStage::Load, err))?
+        } else {
+            relay.rewrite_url(&request.content_url)
+        };
         let relayed_artwork_url = request
             .metadata
             .artwork_url
@@ -856,6 +872,8 @@ mod tests {
                     content_url: "http://127.0.0.1:41234/stream/track1".to_string(),
                     content_type: "audio/mp4".to_string(),
                     codec: Some("mp4a".to_string()),
+                    remux_video_url: None,
+                    remux_audio_url: None,
                     source_kind: Some("audio".to_string()),
                     metadata: CastMediaMetadata {
                         title: "Neon Velvet".to_string(),

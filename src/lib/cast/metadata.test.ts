@@ -169,6 +169,31 @@ describe("Cast metadata mapping", () => {
     });
   });
 
+  it("remuxes avc1 video-only + Opus audio instead of stalling YouTube HLS (beta7.4 BUFFERING)", () => {
+    const variant = (id: string, mimeType: string, height: number) => ({
+      id, localUrl: `http://127.0.0.1:41001/stream/${id}`, qualityLabel: `${height}p`,
+      mimeType, height, isDefault: false, isPlayable: true, hasAudio: false,
+      isVideoOnly: true, deliveryMethod: "adaptive",
+    });
+    const info: StreamInfo = {
+      streamId: "s3", localUrl: "", expiresAt: "2026-12-13T00:00:00Z",
+      variants: [variant("137", 'video/mp4; codecs="avc1.640028"', 1080),
+                 variant("136", 'video/mp4; codecs="avc1.4D401F"', 720)],
+      captions: [],
+      audioTracks: [{ id: "a1", label: "Original", localUrl: "http://127.0.0.1:41001/stream/opus",
+        mimeType: 'audio/webm; codecs="opus"', isDefault: true, available: true }],
+      hlsManifestUrl: "http://127.0.0.1:41001/hls/v.m3u8",
+    };
+    expect(selectCastVideoSource(info)).toEqual({
+      contentUrl: "http://127.0.0.1:41001/stream/136",
+      contentType: "application/x-mpegURL",
+      codec: "avc1+aac-remux",
+      sourceKind: "remux-hls",
+      remuxVideoUrl: "http://127.0.0.1:41001/stream/136",
+      remuxAudioUrl: "http://127.0.0.1:41001/stream/opus",
+    });
+  });
+
   it("strips codec parameters from audio MIME type for Cast LOAD", () => {
     const info: MusicStreamInfo = {
       videoId: "v1",

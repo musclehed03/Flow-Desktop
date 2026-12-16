@@ -95,7 +95,7 @@ function breakRepeatOne(
 
 async function resolveCastMediaUrl(
   item: CastQueueItem,
-): Promise<{ contentUrl: string; contentType: string; codec?: string; sourceKind?: string }> {
+): Promise<{ contentUrl: string; contentType: string; codec?: string; sourceKind?: string; remuxVideoUrl?: string; remuxAudioUrl?: string }> {
   if (item.mediaKind === "audio") {
     const rawQuality = getSettingValue(SETTINGS.MUSIC_AUDIO_QUALITY);
     const quality: MusicAudioQuality =
@@ -208,7 +208,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     });
 
     try {
-      const { contentUrl, contentType, codec, sourceKind } = await resolveCastMediaUrl(item);
+      const { contentUrl, contentType, codec, sourceKind, remuxVideoUrl, remuxAudioUrl } = await resolveCastMediaUrl(item);
       const metadata = castQueueItemToMetadata(item);
       const customState = buildCustomState({ ...get(), currentIndex: index });
       const snapshot = await castApi.load({
@@ -216,6 +216,8 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         contentType,
         codec: codec ?? null,
         sourceKind: sourceKind ?? null,
+        remuxVideoUrl: remuxVideoUrl ?? null,
+        remuxAudioUrl: remuxAudioUrl ?? null,
         metadata,
         startTimeSeconds,
         autoplay: true,
