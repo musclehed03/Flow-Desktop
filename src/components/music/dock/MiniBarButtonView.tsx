@@ -201,7 +201,7 @@ export function MiniBarButtonView({ button, ctx }: { button: MiniBarButton; ctx:
       return (
         <>
           <PlayOnButton className={GHOST_IDLE} />
-          <CastButton className={GHOST_IDLE} preferredKind="audio" />
+          <CastButton className={GHOST_IDLE} />
         </>
       );
     case "close":

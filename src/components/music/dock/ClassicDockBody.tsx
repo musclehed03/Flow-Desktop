@@ -113,7 +113,7 @@ export function ClassicDockBody({ model }: { model: DockModel }) {
         )}
 
         <PlayOnButton className={GHOST_IDLE} />
-        <CastButton className={GHOST_IDLE} preferredKind="audio" />
+        <CastButton className={GHOST_IDLE} />
 
         {!away && (
           <>

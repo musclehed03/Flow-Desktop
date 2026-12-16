@@ -333,7 +333,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
 
             <GroupItem id="play-on">
               <PlayOnButton className={GROUP_BUTTON} iconSize={20} />
-              <CastButton className={GROUP_BUTTON} iconSize={20} preferredKind="audio" />
+              <CastButton className={GROUP_BUTTON} iconSize={20} />
             </GroupItem>
 
             <GroupItem id="equalizer">
