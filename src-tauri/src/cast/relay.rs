@@ -275,8 +275,8 @@ impl CastLanRelay {
                 "-i", video_url, "-i", audio_url,
                 "-map", "0:v:0", "-map", "1:a:0",
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2",
-                "-f", "hls", "-hls_time", "4",
-                "-hls_playlist_type", "event",
+                "-f", "hls", "-hls_time", "6",
+                "-hls_playlist_type", "vod",
                 "-hls_segment_filename",
             ])
             .arg(dir.join("seg%05d.ts"))
@@ -289,10 +289,31 @@ impl CastLanRelay {
             let mut guard = self.state.remux.lock().await;
             *guard = Some(RemuxSession { dir: dir.clone(), child });
         }
-        // Wait for playlist + first segment so LOAD never races an empty dir.
-        for _ in 0..100 {
-            if playlist.exists() && dir.join("seg00000.ts").exists() {
-                info!("cast_remux_ready");
+        // beta7.6 Bedroom: LOAD after the first 4s segment of a growing
+        // event playlist made CAF/Shaka play ~5s, hit the live edge,
+        // BUFFER, and loop to the start. Remux is video-copy + AAC, so
+        // wait for the FULL VOD playlist (ENDLIST) before LOAD: position
+        // continuity, no live-edge seeking, seekable from the start.
+        for _ in 0..3000 {
+            let done = {
+                let mut guard = self.state.remux.lock().await;
+                match guard.as_mut() {
+                    Some(session) => match session.child.try_wait() {
+                        Ok(Some(status)) => Some(status),
+                        Ok(None) => None,
+                        Err(e) => return Err(format!("Cast remux wait failed: {e}")),
+                    },
+                    None => return Err("Cast remux session lost".to_string()),
+                }
+            };
+            if let Some(status) = done {
+                if !status.success() {
+                    return Err(format!("Cast remux ffmpeg failed ({status})"));
+                }
+                let body = std::fs::read_to_string(&playlist)
+                    .map_err(|e| format!("Cast remux playlist unreadable: {e}"))?;
+                let (segments, seconds) = validate_vod_playlist(&body)?;
+                info!(segments, seconds, "cast_remux_ready");
                 return Ok(format!(
                     "{}/cast/{}/r/index.m3u8",
                     self.state.origin, self.state.token
@@ -300,7 +321,7 @@ impl CastLanRelay {
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        Err("Cast remux produced no HLS playlist within 20s (ffmpeg input failed)".to_string())
+        Err("Cast remux did not finish within 10 minutes (ffmpeg input stalled)".to_string())
     }
 
     /// Revoke the token immediately and stop accepting new relay connections.
@@ -314,6 +335,40 @@ impl Drop for CastLanRelay {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// Validate a finished remux VOD playlist: ENDLIST present (never a
+/// growing event/live playlist), at least one segment, TARGETDURATION
+/// covering the longest segment. Returns (segment count, total seconds).
+pub fn validate_vod_playlist(body: &str) -> Result<(usize, f64), String> {
+    if !body.contains("#EXT-X-ENDLIST") {
+        return Err("Cast remux playlist missing ENDLIST (not finished)".to_string());
+    }
+    let mut target: Option<f64> = None;
+    let mut segments = 0usize;
+    let mut total = 0.0f64;
+    let mut longest = 0.0f64;
+    for line in body.lines() {
+        if let Some(v) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
+            target = v.trim().parse().ok();
+        } else if let Some(v) = line.strip_prefix("#EXTINF:") {
+            let secs: f64 = v.trim_end_matches(',').parse().unwrap_or(0.0);
+            segments += 1;
+            total += secs;
+            longest = longest.max(secs);
+        }
+    }
+    if segments == 0 || total <= 0.0 {
+        return Err("Cast remux playlist has no segments".to_string());
+    }
+    if let Some(t) = target {
+        if t + 0.5 < longest {
+            return Err(format!(
+                "Cast remux TARGETDURATION {t} below longest segment {longest}"
+            ));
+        }
+    }
+    Ok((segments, total))
 }
 
 /// Rewrite a single loopback URL pointing at `media_port` or `image_port` to
@@ -857,6 +912,18 @@ mod tests {
             }
         });
         (port, handle)
+    }
+
+    #[test]
+    fn vod_playlist_requires_endlist_and_covers_segments() {
+        // beta7.6 regression: growing event playlist (no ENDLIST, one 4s
+        // segment) looped at the live edge after ~5s on Bedroom.
+        let growing = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.0,\nseg00000.ts\n";
+        assert!(validate_vod_playlist(growing).is_err());
+        let vod = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:6.0,\nseg00000.ts\n#EXTINF:6.0,\nseg00001.ts\n#EXTINF:2.5,\nseg00002.ts\n#EXT-X-ENDLIST\n";
+        assert_eq!(validate_vod_playlist(vod).unwrap(), (3, 14.5));
+        let bad_target = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:6.0,\nseg00000.ts\n#EXT-X-ENDLIST\n";
+        assert!(validate_vod_playlist(bad_target).is_err());
     }
 
     #[test]

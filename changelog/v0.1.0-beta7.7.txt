@@ -1,0 +1,10 @@
+FLOW DESKTOP CHANGE LOG
+VERSION: 0.1.0-beta7.7
+DATE: 2026-12-15
+STATUS: PRE-RELEASE
+
+ABOUT
+Flow — Dollhouse Deviants Tuned. Privacy-first YouTube and YouTube Music client, no account, no ads, no analytics, no telemetry.
+
+FIXED
+- Google Cast remux no longer loops after ~5 seconds: Flow now finishes the full VOD remux (ENDLIST playlist, 6s segments) before LOAD instead of handing the Chromecast a growing event playlist whose live edge caused BUFFERING and restart loops. Position continuity and seeking from the start.
