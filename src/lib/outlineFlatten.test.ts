@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-// @ts-expect-error raw css import
 import css from "../App.css?raw";
 describe("outline flatten", () => {
   it("suppresses hover frames on sliders and nested containers", () => {

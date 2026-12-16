@@ -162,7 +162,7 @@ export function selectCastVideoSource(info: StreamInfo): CastVideoSource {
   const muxed = variants.filter((v) => v.hasAudio && !v.isVideoOnly);
   const byHeightDesc = [...muxed].sort((a, b) => (b.height ?? 0) - (a.height ?? 0));
   const h264Aac = byHeightDesc.filter(
-    (v) => mime(v).includes("avc1") && mime(v).includes("mp4a") && (v.height ?? 0) <= 1080,
+    (v) => mime(v).includes("avc1") && mime(v).includes("mp4a") && (v.height ?? 0) <= 1080 && ((v.height ?? 0) <= 720 || (v.fps ?? 30) <= 30),
   );
   const pick = h264Aac[0] ?? byHeightDesc.find((v) => mime(v).includes("avc1"));
   if (pick) {
