@@ -1,0 +1,14 @@
+FLOW DESKTOP CHANGE LOG
+VERSION: 0.1.0-beta7.13
+DATE: 2026-12-16
+STATUS: PRE-RELEASE
+
+ABOUT
+Flow — Dollhouse Deviants Tuned. Privacy-first YouTube and YouTube Music client, no account, no ads, no analytics, no telemetry.
+
+ADDED
+- Home-network sync of likes, watch history, and settings between linked devices (existing linked-devices sync, verified in this release).
+
+FIXED
+- Cast auto-stop: a stop queued during remux/load no longer fires after LOAD and revokes the relay before the Chromecast fetches the MP4.
+- Detailed MEDIA_STATUS logging (player state, idle reason, media session) on cast load.
