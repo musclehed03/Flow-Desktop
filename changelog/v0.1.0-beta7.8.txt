@@ -1,0 +1,11 @@
+FLOW DESKTOP CHANGE LOG
+VERSION: 0.1.0-beta7.8
+DATE: 2026-12-16
+STATUS: PRE-RELEASE
+
+ABOUT
+Flow — Dollhouse Deviants Tuned. Privacy-first YouTube and YouTube Music client, no account, no ads, no analytics, no telemetry.
+
+FIXED
+- Google Cast video remux is now a single muxed MP4 (H.264 copy + AAC, faststart) served with HTTP Range instead of HLS segments. HLS TS segments after the first lacked SPS/PPS parameter sets, so the Chromecast played ~4 seconds, buffered, and looped refetching the same segments.
+- Redundant outline frames around the progress bar, volume, and other player controls flattened; focus rings and selected states preserved.
