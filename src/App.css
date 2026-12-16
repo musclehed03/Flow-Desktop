@@ -2788,3 +2788,12 @@ dialog::backdrop { background: color-mix(in srgb, var(--dd-near-black) 75%, tran
 .title-hero-progress[data-paused="true"] {
   animation-play-state: paused;
 }
+
+/* Outline flatten (Sonja 2026-12-15): redundant frames around progress/volume/controls.
+   Hover outline is for leaf buttons only — never full-width sliders (handle shows focus)
+   or containers wrapping other controls (nested frames). Focus-visible + selected stay. */
+:where(input[type="range"], .m3-slider__input, [role="slider"]):hover,
+:where([role="button"], [tabindex]):has(:where(button, a[href], input, [role="slider"]):hover):hover:not(:focus-visible) {
+  outline-color: transparent;
+}
+.m3-slider__input:focus-visible { outline: none !important; }
