@@ -259,4 +259,11 @@ describe("useCastStore", () => {
     expect(seekSpy).toHaveBeenCalledWith(42);
     expect(togglePlaySpy).toHaveBeenCalledTimes(1);
   });
+  it("ignores stop while load/remux pending so it cannot fire after LOAD", async () => {
+    await useCastStore.getState().startCast(DEVICE, "audio");
+    useCastStore.setState({ isLoading: true });
+    await useCastStore.getState().stopCast();
+    expect(mockCastApi.stop).not.toHaveBeenCalled();
+    expect(useCastStore.getState().connectionState).toBe("connected");
+  });
 });

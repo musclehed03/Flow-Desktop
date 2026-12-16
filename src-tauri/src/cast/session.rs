@@ -566,7 +566,14 @@ impl CastSessionManager {
 
         let response = session.send_and_wait(load_msg, req_id, CastStage::Load).await?;
         let resp_type = response.get("type").and_then(Value::as_str).unwrap_or("");
-        info!(response_type = resp_type, "cast_load_response");
+        let first_status = response.get("status").and_then(Value::as_array).and_then(|a| a.first());
+        info!(
+            response_type = resp_type,
+            player_state = first_status.and_then(|f| f.get("playerState")).and_then(Value::as_str).unwrap_or(""),
+            idle_reason = first_status.and_then(|f| f.get("idleReason")).and_then(Value::as_str).unwrap_or(""),
+            media_session_id = first_status.and_then(|f| f.get("mediaSessionId")).and_then(Value::as_i64).unwrap_or(0),
+            "cast_load_response"
+        );
         if resp_type == "LOAD_FAILED" || resp_type == "INVALID_REQUEST" {
             let reason = response
                 .get("reason")

@@ -44,6 +44,7 @@ export interface CastStoreState {
   currentIndex: number;
 
   playerState: string;
+  isLoading: boolean;
   currentTime: number;
   duration: number;
   volume: number;
@@ -204,6 +205,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
       currentTime: startTimeSeconds,
       duration: item.durationSeconds ?? 0,
       playerState: "BUFFERING",
+      isLoading: true,
       error: null,
     });
 
@@ -223,11 +225,14 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         autoplay: true,
         customState,
       });
+      set({ isLoading: false });
       get().applySnapshot(snapshot);
     } catch (err) {
       set({
         error: normalizeCastError(err, "load"),
         playerState: "IDLE",
+        isLoading: false,
+    isLoading: false,
       });
     }
   };
@@ -516,6 +521,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     },
 
     stopCast: async () => {
+      if (get().isLoading) return; // stop queued during remux/load would fire after LOAD and revoke relay before TV fetches
       const { mediaKind, queue, currentIndex, currentTime, isShuffle, repeatMode, repeatModeBeforeOne } = get();
       const activeItem = queue[currentIndex] ?? null;
 
