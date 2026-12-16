@@ -96,7 +96,7 @@ struct RelayState {
     expires_at: Instant,
     revoked: Arc<AtomicBool>,
     http_client: reqwest::Client,
-    remux: Mutex<Option<RemuxSession>>,
+    remux: Arc<Mutex<Option<RemuxSession>>>,
 }
 
 struct RemuxSession {
@@ -197,7 +197,7 @@ impl CastLanRelay {
             expires_at: Instant::now() + ttl,
             revoked: Arc::new(AtomicBool::new(false)),
             http_client,
-            remux: Mutex::new(None),
+            remux: Arc::new(Mutex::new(None)),
         });
 
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);

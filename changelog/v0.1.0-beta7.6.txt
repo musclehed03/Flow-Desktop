@@ -1,0 +1,11 @@
+FLOW DESKTOP CHANGE LOG
+VERSION: 0.1.0-beta7.6
+DATE: 2026-12-15
+STATUS: PRE-RELEASE
+
+ABOUT
+Flow — Dollhouse Deviants Tuned. Privacy-first YouTube and YouTube Music client, no account, no ads, no analytics, no telemetry.
+
+FIXED
+- Google Cast video actually plays with sound: when no muxed H.264+AAC source exists (YouTube adaptive audio is Opus-only and its HLS stalls BUFFERING at 0:00 on Chromecast), Flow remuxes H.264 video + AAC audio into muxed HLS via ffmpeg on the sender machine.
+- Cast receiver shows detailed playback error reason, not just the numeric code.
