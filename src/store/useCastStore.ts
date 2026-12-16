@@ -231,8 +231,8 @@ export const useCastStore = create<CastStoreState>((set, get) => {
       set({
         error: normalizeCastError(err, "load"),
         playerState: "IDLE",
-        isLoading: false,
     isLoading: false,
+        isLoading: false,
       });
     }
   };
