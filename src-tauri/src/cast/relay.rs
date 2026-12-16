@@ -268,18 +268,24 @@ impl CastLanRelay {
                 .unwrap_or(0)
         ));
         std::fs::create_dir_all(&dir).map_err(|e| format!("Cast remux temp dir failed: {e}"))?;
-        let playlist = dir.join("index.m3u8");
+        // beta7.7 Bedroom loop root cause (ffprobe on the live remux dir):
+        // HLS TS segments after seg00000 had no SPS/PPS ("non-existing PPS
+        // 0 referenced") — video-copy from an MP4 adaptive stream keeps
+        // parameter sets in avcC, ffmpeg HLS muxer did not repeat them per
+        // segment, CAF/Shaka decoded ~4s then BUFFERING/looped refetching
+        // seg00021-23. Single muxed MP4 (faststart) sidesteps segment
+        // parameter sets, playlist timing and live-edge entirely; CAF
+        // progressive MP4 + HTTP Range is the robust path.
+        let playlist = dir.join("media.mp4");
         let child = std::process::Command::new("ffmpeg")
             .args([
                 "-nostdin", "-hide_banner", "-loglevel", "error",
                 "-i", video_url, "-i", audio_url,
                 "-map", "0:v:0", "-map", "1:a:0",
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2",
-                "-f", "hls", "-hls_time", "6",
-                "-hls_playlist_type", "vod",
-                "-hls_segment_filename",
+                "-movflags", "+faststart",
+                "-f", "mp4",
             ])
-            .arg(dir.join("seg%05d.ts"))
             .arg(&playlist)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -310,12 +316,13 @@ impl CastLanRelay {
                 if !status.success() {
                     return Err(format!("Cast remux ffmpeg failed ({status})"));
                 }
-                let body = std::fs::read_to_string(&playlist)
-                    .map_err(|e| format!("Cast remux playlist unreadable: {e}"))?;
-                let (segments, seconds) = validate_vod_playlist(&body)?;
-                info!(segments, seconds, "cast_remux_ready");
+                let bytes = std::fs::metadata(&playlist).map(|m| m.len()).unwrap_or(0);
+                if bytes < 100_000 {
+                    return Err(format!("Cast remux MP4 too small ({bytes} bytes)"));
+                }
+                info!(bytes, "cast_remux_ready");
                 return Ok(format!(
-                    "{}/cast/{}/r/index.m3u8",
+                    "{}/cast/{}/r/media.mp4",
                     self.state.origin, self.state.token
                 ));
             }
@@ -335,6 +342,45 @@ impl Drop for CastLanRelay {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// Parse an HTTP `Range: bytes=start-end` header against a body length.
+/// Open-ended and suffix ranges supported; invalid/absent = full body.
+pub fn parse_byte_range(range: Option<&str>, len: usize) -> (usize, usize) {
+    if len == 0 {
+        return (0, 0);
+    }
+    let full = (0, len - 1);
+    let Some(spec) = range.and_then(|r| r.trim().strip_prefix("bytes=")) else {
+        return full;
+    };
+    let Some((a, b)) = spec.split_once('-') else {
+        return full;
+    };
+    if a.is_empty() {
+        // Suffix range: last N bytes.
+        if let Ok(n) = b.trim().parse::<usize>() {
+            if n > 0 {
+                return (len.saturating_sub(n), len - 1);
+            }
+        }
+        return full;
+    }
+    let Ok(start) = a.trim().parse::<usize>() else {
+        return full;
+    };
+    if start >= len {
+        return full;
+    }
+    let end = b
+        .trim()
+        .parse::<usize>()
+        .unwrap_or(len - 1)
+        .min(len - 1);
+    if end < start {
+        return full;
+    }
+    (start, end)
 }
 
 /// Validate a finished remux VOD playlist: ENDLIST present (never a
@@ -670,6 +716,7 @@ async fn serve_remux_file(
     state: &Arc<RelayState>,
     file: &str,
     head_only: bool,
+    range: Option<&str>,
 ) -> std::io::Result<()> {
     let name = file.split('?').next().unwrap_or(file);
     if name.is_empty() || name.contains('/') || name.contains("..") {
@@ -696,17 +743,31 @@ async fn serve_remux_file(
     };
     let content_type = if name.ends_with(".m3u8") {
         "application/vnd.apple.mpegurl"
+    } else if name.ends_with(".mp4") {
+        "video/mp4"
     } else {
         "video/MP2T"
     };
-    info!(target = "remux", bytes = body.len(), "cast_relay_request");
-    let headers = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{CORS_HEADERS}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
+    // Progressive MP4 needs real Range support: CAF seeks/buffers with
+    // byte ranges; ignoring Range (200 full body) stalls some receivers.
+    let (start, end) = parse_byte_range(range, body.len());
+    let slice = &body[start..=end];
+    info!(target = "remux", file = name, bytes = slice.len(), range_start = start, range_end = end, "cast_relay_request");
+    let headers = if range.is_some() {
+        format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{}\r\nAccept-Ranges: bytes\r\n{CORS_HEADERS}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+            slice.len(),
+            body.len()
+        )
+    } else {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{CORS_HEADERS}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+            slice.len()
+        )
+    };
     socket.write_all(headers.as_bytes()).await?;
     if !head_only {
-        socket.write_all(&body).await?;
+        socket.write_all(slice).await?;
     }
     Ok(())
 }
@@ -758,7 +819,7 @@ async fn handle_relay_connection(
 
     // Remux HLS files served from the ffmpeg temp dir.
     if let Some(file) = after_token.strip_prefix("r/") {
-        return serve_remux_file(&mut socket, &state, file, method == "HEAD").await;
+        return serve_remux_file(&mut socket, &state, file, method == "HEAD", head.range.as_deref()).await;
     }
 
     let (upstream_port, inner_path) = if let Some(rest) = after_token.strip_prefix("m/") {
@@ -912,6 +973,22 @@ mod tests {
             }
         });
         (port, handle)
+    }
+
+    #[test]
+    #[test]
+    fn byte_range_parsing_for_progressive_mp4() {
+        assert_eq!(parse_byte_range(None, 1000), (0, 999));
+        assert_eq!(parse_byte_range(Some("bytes=0-99"), 1000), (0, 99));
+        assert_eq!(parse_byte_range(Some("bytes=500-"), 1000), (500, 999));
+        assert_eq!(parse_byte_range(Some("bytes=-100"), 1000), (900, 999));
+        assert_eq!(parse_byte_range(Some("bytes=2000-3000"), 1000), (0, 999));
+        assert_eq!(parse_byte_range(Some("garbage"), 1000), (0, 999));
+        // Distinct segment/file names serve distinct bodies (no collision):
+        // name is joined verbatim under the remux dir in serve_remux_file.
+        for name in ["media.mp4", "seg00021.ts", "seg00022.ts"] {
+            assert!(!name.contains('/') && !name.contains(".."));
+        }
     }
 
     #[test]

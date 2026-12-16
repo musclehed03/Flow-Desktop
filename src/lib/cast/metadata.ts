@@ -150,7 +150,7 @@ export interface CastVideoSource {
   contentType: string;
   /** e.g. "avc1+mp4a" / "hls" — logged by the sender, never a URL. */
   codec: string;
-  sourceKind: "progressive-mp4" | "hls" | "legacy-progressive" | "remux-hls";
+  sourceKind: "progressive-mp4" | "hls" | "legacy-progressive" | "remux-mp4";
   /** Loopback URLs for relay-side ffmpeg remux (avc1 video + any audio -> AAC HLS). */
   remuxVideoUrl?: string;
   remuxAudioUrl?: string;
@@ -188,9 +188,9 @@ export function selectCastVideoSource(info: StreamInfo): CastVideoSource {
   if (avc1VideoOnly && audioTrack) {
     return {
       contentUrl: avc1VideoOnly.localUrl,
-      contentType: "application/x-mpegURL",
+      contentType: "video/mp4",
       codec: "avc1+aac-remux",
-      sourceKind: "remux-hls",
+      sourceKind: "remux-mp4",
       remuxVideoUrl: avc1VideoOnly.localUrl,
       remuxAudioUrl: audioTrack.localUrl,
     };

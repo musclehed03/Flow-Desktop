@@ -188,7 +188,7 @@ describe("Cast metadata mapping", () => {
       contentUrl: "http://127.0.0.1:41001/stream/136",
       contentType: "application/x-mpegURL",
       codec: "avc1+aac-remux",
-      sourceKind: "remux-hls",
+      sourceKind: "remux-mp4",
       remuxVideoUrl: "http://127.0.0.1:41001/stream/136",
       remuxAudioUrl: "http://127.0.0.1:41001/stream/opus",
     });
