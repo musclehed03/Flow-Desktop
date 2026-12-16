@@ -14,12 +14,14 @@ import {
   selectCastAudioSource,
   selectCastVideoSource,
   songToCastQueueItem,
+  songToCastVideoQueueItem,
   videoToCastQueueItem,
   type CastMediaKind,
   type CastQueueItem,
 } from "../lib/cast/metadata";
 import { resolveMusicStream } from "../lib/musicStreamResolution";
 import { resolveStreamInfo } from "../lib/streamResolution";
+import { resolveOfficialVideo } from "../lib/officialVideo";
 import { fisherYates } from "../lib/musicShuffle";
 import { useMusicPlayerStore } from "./useMusicPlayerStore";
 import { usePlayerStore } from "./usePlayerStore";
@@ -96,7 +98,7 @@ function breakRepeatOne(
 
 async function resolveCastMediaUrl(
   item: CastQueueItem,
-): Promise<{ contentUrl: string; contentType: string; codec?: string; sourceKind?: string; remuxVideoUrl?: string; remuxAudioUrl?: string }> {
+): Promise<{ contentUrl: string; contentType: string; codec?: string; sourceKind?: string; remuxVideoUrl?: string; remuxAudioUrl?: string; mediaKindOverride?: CastMediaKind }> {
   if (item.mediaKind === "audio") {
     const rawQuality = getSettingValue(SETTINGS.MUSIC_AUDIO_QUALITY);
     const quality: MusicAudioQuality =
@@ -104,7 +106,22 @@ async function resolveCastMediaUrl(
     const info = await resolveMusicStream(item.id, quality, { preferAac: true });
     return selectCastAudioSource(info);
   }
-  const info = await resolveStreamInfo(item.id);
+  let videoId = item.id;
+  if (item.song && videoId === (item.song.videoId ?? item.song.id)) {
+    const resolution = await resolveOfficialVideo(item.song).catch(() => null);
+    if (resolution?.status === "available" && resolution.videoId) {
+      videoId = resolution.videoId;
+    } else if (resolution?.status === "unavailable") {
+      // No official video for this track: honest audio fallback for this
+      // queue item only (album-art on TV), never a silent whole-queue audio cast.
+      const rawQuality = getSettingValue(SETTINGS.MUSIC_AUDIO_QUALITY);
+      const quality: MusicAudioQuality =
+        rawQuality === "High" || rawQuality === "Medium" || rawQuality === "Low" ? rawQuality : "Auto";
+      const audioInfo = await resolveMusicStream(item.song.videoId ?? item.song.id, quality, { preferAac: true });
+      return { ...selectCastAudioSource(audioInfo), mediaKindOverride: "audio" as const };
+    }
+  }
+  const info = await resolveStreamInfo(videoId);
   return selectCastVideoSource(info);
 }
 
@@ -142,6 +159,33 @@ function snapshotLocalPlayback(preferredKind?: CastMediaKind): {
       isShuffle: video.isShuffle,
       repeatMode: video.repeatMode,
       repeatModeBeforeOne: video.repeatModeBeforeOne,
+    };
+  }
+
+  const officialVideoOn =
+    preferredKind !== "audio" &&
+    music.currentTrack !== null &&
+    ((music.videoMode && Boolean(music.officialVideoId)) ||
+      (music.officialVideoAuto && music.officialVideoResolution?.status === "available"));
+  if (officialVideoOn && music.currentTrack) {
+    const rawQueue = music.queue.length > 0 ? music.queue : [music.currentTrack];
+    const idx = Math.max(
+      0,
+      rawQueue.findIndex((s) => (s.videoId ?? s.id) === (music.currentTrack?.videoId ?? music.currentTrack?.id)),
+    );
+    const currentOfficialId =
+      music.officialVideoId ??
+      (music.officialVideoResolution?.status === "available" ? music.officialVideoResolution.videoId : null);
+    return {
+      mediaKind: "video",
+      queue: rawQueue.map((song, i) =>
+        songToCastVideoQueueItem(song, i === idx ? currentOfficialId : null),
+      ),
+      currentIndex: idx,
+      startTimeSeconds: Math.max(0, music.progress),
+      isShuffle: music.isShuffle,
+      repeatMode: music.repeatMode,
+      repeatModeBeforeOne: music.repeatModeBeforeOne,
     };
   }
 
@@ -210,8 +254,8 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     });
 
     try {
-      const { contentUrl, contentType, codec, sourceKind, remuxVideoUrl, remuxAudioUrl } = await resolveCastMediaUrl(item);
-      const metadata = castQueueItemToMetadata(item);
+      const { contentUrl, contentType, codec, sourceKind, remuxVideoUrl, remuxAudioUrl, mediaKindOverride } = await resolveCastMediaUrl(item);
+      const metadata = { ...castQueueItemToMetadata(item), ...(mediaKindOverride ? { mediaKind: mediaKindOverride } : {}) };
       const customState = buildCustomState({ ...get(), currentIndex: index });
       const snapshot = await castApi.load({
         contentUrl,

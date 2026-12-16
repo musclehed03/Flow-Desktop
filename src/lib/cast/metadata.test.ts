@@ -186,7 +186,7 @@ describe("Cast metadata mapping", () => {
     };
     expect(selectCastVideoSource(info)).toEqual({
       contentUrl: "http://127.0.0.1:41001/stream/136",
-      contentType: "application/x-mpegURL",
+      contentType: "video/mp4",
       codec: "avc1+aac-remux",
       sourceKind: "remux-mp4",
       remuxVideoUrl: "http://127.0.0.1:41001/stream/136",

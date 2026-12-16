@@ -40,6 +40,10 @@ vi.mock("../lib/streamResolution", () => ({
   prefetchStreamInfo: vi.fn(),
 }));
 
+vi.mock("../lib/officialVideo", () => ({
+  resolveOfficialVideo: vi.fn(async () => ({ status: "unavailable", videoId: null, video: null, reason: "not_found" })),
+}));
+
 vi.mock("../lib/audio/musicAudioEngine", () => ({
   musicAudioEngine: {
     pause: vi.fn(),
@@ -152,6 +156,10 @@ describe("useCastStore", () => {
       isShuffle: false,
       repeatMode: "none",
       repeatModeBeforeOne: "none",
+      videoMode: false,
+      officialVideoId: null,
+      officialVideoAuto: false,
+      officialVideoResolution: null,
     });
   });
 
@@ -259,6 +267,35 @@ describe("useCastStore", () => {
     expect(seekSpy).toHaveBeenCalledWith(42);
     expect(togglePlaySpy).toHaveBeenCalledTimes(1);
   });
+  it("casts VIDEO remux when Official Video is on in the music player (not audio)", async () => {
+    useMusicPlayerStore.setState({
+      videoMode: true,
+      officialVideoId: "official-vid-1",
+      officialVideoAuto: true,
+    });
+    mockResolveStreamInfo.mockResolvedValue({
+      streamId: "s1",
+      localUrl: "http://127.0.0.1:41001/stream/136",
+      expiresAt: "2026-12-16T00:00:00Z",
+      variants: [{
+        id: "136", localUrl: "http://127.0.0.1:41001/stream/136", qualityLabel: "720p",
+        mimeType: 'video/mp4; codecs="avc1.4D401F"', height: 720, isDefault: false,
+        isPlayable: true, hasAudio: false, isVideoOnly: true, deliveryMethod: "adaptive",
+      }],
+      captions: [],
+      audioTracks: [{ id: "a1", label: "Original", localUrl: "http://127.0.0.1:41001/stream/opus", available: true }],
+    });
+    await useCastStore.getState().startCast(DEVICE);
+    expect(mockResolveStreamInfo).toHaveBeenCalledWith("official-vid-1");
+    expect(mockResolveMusicStream).not.toHaveBeenCalled();
+    expect(useCastStore.getState().mediaKind).toBe("video");
+    expect(mockCastApi.load).toHaveBeenCalledWith(expect.objectContaining({
+      contentType: "video/mp4",
+      sourceKind: "remux-mp4",
+      metadata: expect.objectContaining({ mediaKind: "video", title: "Track 1" }),
+    }));
+  });
+
   it("ignores stop while load/remux pending so it cannot fire after LOAD", async () => {
     await useCastStore.getState().startCast(DEVICE, "audio");
     useCastStore.setState({ isLoading: true });

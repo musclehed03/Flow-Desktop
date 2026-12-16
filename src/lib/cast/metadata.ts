@@ -111,6 +111,22 @@ export function songToCastQueueItem(song: SongItem): CastQueueItem {
   };
 }
 
+/** Music track cast as VIDEO because Official Video is on: id is the
+ * official-video id when known, else the song id (resolved at load time). */
+export function songToCastVideoQueueItem(song: SongItem, officialVideoId?: string | null): CastQueueItem {
+  const meta = mapSongToCastMetadata(song);
+  return {
+    id: officialVideoId?.trim() ? officialVideoId : (song.videoId ?? song.id),
+    mediaKind: "video",
+    title: meta.title,
+    artist: meta.artist,
+    album: meta.album,
+    artworkUrl: meta.artworkUrl,
+    durationSeconds: meta.durationSeconds,
+    song,
+  };
+}
+
 export function videoToCastQueueItem(video: VideoSummary): CastQueueItem {
   const meta = mapVideoToCastMetadata(video);
   return {
@@ -126,7 +142,7 @@ export function videoToCastQueueItem(video: VideoSummary): CastQueueItem {
 }
 
 export function castQueueItemToMetadata(item: CastQueueItem): CastMediaMetadata {
-  if (item.song) return mapSongToCastMetadata(item.song);
+  if (item.song) return { ...mapSongToCastMetadata(item.song), mediaKind: item.mediaKind };
   if (item.video) return mapVideoToCastMetadata(item.video);
   return {
     title: cleanText(item.title, item.mediaKind === "video" ? FALLBACK_VIDEO_TITLE : FALLBACK_TITLE),
