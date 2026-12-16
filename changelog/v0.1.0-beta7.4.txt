@@ -1,0 +1,12 @@
+FLOW DESKTOP CHANGE LOG
+VERSION: 0.1.0-beta7.4
+DATE: 2026-12-15
+STATUS: PRE-RELEASE
+
+ABOUT
+Flow — Dollhouse Deviants Tuned. Privacy-first YouTube and YouTube Music client, no account, no ads, no analytics, no telemetry.
+
+FIXED
+- Google Cast HLS fallback actually plays: segment and variant URLs route through the authenticated LAN relay and local proxy instead of direct googlevideo links the Chromecast could not fetch (905 at 0:00, no sound).
+- HLS master playlists filtered to H.264 + AAC variants at 1080p or below for Chromecast.
+- Cast load logging records codec and source kind; muxed H.264+AAC progressive MP4 remains preferred over HLS.
