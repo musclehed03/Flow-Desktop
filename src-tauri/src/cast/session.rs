@@ -140,6 +140,10 @@ impl Default for CastSessionSnapshot {
 pub struct CastLoadRequest {
     pub content_url: String,
     pub content_type: String,
+    #[serde(default)]
+    pub codec: Option<String>,
+    #[serde(default)]
+    pub source_kind: Option<String>,
     pub metadata: CastMediaMetadata,
     #[serde(default)]
     pub start_time_seconds: f64,
@@ -524,6 +528,8 @@ impl CastSessionManager {
         }
         info!(
             content_type = %request.content_type,
+            codec = request.codec.as_deref().unwrap_or("unknown"),
+            source_kind = request.source_kind.as_deref().unwrap_or("unknown"),
             media_kind = ?request.metadata.media_kind,
             title = %request.metadata.title,
             relay_port = relay.bind_addr().port(),
@@ -849,6 +855,8 @@ mod tests {
                 CastLoadRequest {
                     content_url: "http://127.0.0.1:41234/stream/track1".to_string(),
                     content_type: "audio/mp4".to_string(),
+                    codec: Some("mp4a".to_string()),
+                    source_kind: Some("audio".to_string()),
                     metadata: CastMediaMetadata {
                         title: "Neon Velvet".to_string(),
                         artist: "Dollhouse Deviants".to_string(),

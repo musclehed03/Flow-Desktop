@@ -47,6 +47,8 @@ export interface CastCustomState {
 export interface CastLoadRequest {
   contentUrl: string;
   contentType: string;
+  codec?: string | null;
+  sourceKind?: string | null;
   metadata: CastMediaMetadata;
   startTimeSeconds: number;
   autoplay: boolean;

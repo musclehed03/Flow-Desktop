@@ -89,12 +89,16 @@ describe("Cast metadata mapping", () => {
     expect(selectCastVideoSource({ ...base, hlsManifestUrl: "http://127.0.0.1:41001/hls/v1.m3u8" })).toEqual({
       contentUrl: "http://127.0.0.1:41001/hls/v1.m3u8",
       contentType: "application/x-mpegURL",
+      codec: "hls",
+      sourceKind: "hls",
     });
     expect(
       selectCastVideoSource({ ...base, localUrl: "", hlsManifestUrl: "http://127.0.0.1:41001/hls/v1.m3u8" }),
     ).toEqual({
       contentUrl: "http://127.0.0.1:41001/hls/v1.m3u8",
       contentType: "application/x-mpegURL",
+      codec: "hls",
+      sourceKind: "hls",
     });
     // DASH-only (Opus/AV1 sets) is not Chromecast-safe: staged error, not a TV 905.
     expect(() =>
@@ -103,6 +107,8 @@ describe("Cast metadata mapping", () => {
     expect(selectCastVideoSource(base)).toEqual({
       contentUrl: "http://127.0.0.1:41001/stream/v1",
       contentType: "video/mp4",
+      codec: "unknown",
+      sourceKind: "legacy-progressive",
     });
   });
 
@@ -136,7 +142,14 @@ describe("Cast metadata mapping", () => {
     expect(selectCastVideoSource(info)).toEqual({
       contentUrl: "http://127.0.0.1:41001/stream/22",
       contentType: "video/mp4",
+      codec: "avc1+mp4a",
+      sourceKind: "progressive-mp4",
     });
+    // Muxed avc1+mp4a MP4 beats HLS even when an HLS manifest exists
+    // (beta7.3 Bedroom: HLS manifest fetched, no segments, 905 at 0:00).
+    expect(
+      selectCastVideoSource({ ...info, hlsManifestUrl: "http://127.0.0.1:41001/hls/v.m3u8" }).sourceKind,
+    ).toBe("progressive-mp4");
     // No compatible codec and no HLS: staged load error naming codecs, not a TV 905.
     const incompatible: StreamInfo = {
       ...info,
@@ -148,7 +161,12 @@ describe("Cast metadata mapping", () => {
     // HLS beats incompatible progressive.
     expect(
       selectCastVideoSource({ ...incompatible, hlsManifestUrl: "http://127.0.0.1:41001/hls/v.m3u8" }),
-    ).toEqual({ contentUrl: "http://127.0.0.1:41001/hls/v.m3u8", contentType: "application/x-mpegURL" });
+    ).toEqual({
+      contentUrl: "http://127.0.0.1:41001/hls/v.m3u8",
+      contentType: "application/x-mpegURL",
+      codec: "hls",
+      sourceKind: "hls",
+    });
   });
 
   it("strips codec parameters from audio MIME type for Cast LOAD", () => {

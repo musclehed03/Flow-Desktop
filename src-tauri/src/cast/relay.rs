@@ -119,9 +119,10 @@ impl RelayState {
         )
     }
 
-    fn rewrite_manifest(&self, body: &str) -> String {
-        rewrite_manifest_urls(
+    fn rewrite_manifest(&self, body: &str, inner_path: &str) -> String {
+        rewrite_cast_manifest(
             body,
+            inner_path,
             self.media_port,
             self.image_port,
             &self.origin,
@@ -302,6 +303,157 @@ pub fn rewrite_manifest_urls(
         .replace(&format!("http://localhost:{media_port}/"), &media_target)
         .replace(&format!("http://127.0.0.1:{image_port}/"), &image_target)
         .replace(&format!("http://localhost:{image_port}/"), &image_target)
+}
+
+
+fn percent_encode_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() * 3);
+    for b in raw.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Proxy session token from an inner relay path like
+/// `proxy/<token>?url=<manifest>` (the loopback proxy route the HLS/DASH
+/// manifest URL was registered under).
+fn proxy_token_from_inner_path(inner_path: &str) -> Option<&str> {
+    let rest = inner_path.strip_prefix("proxy/")?;
+    let token = rest.split(['?', '/']).next()?;
+    (!token.is_empty()).then_some(token)
+}
+
+/// Rewrite a manifest for the Chromecast: loopback URLs to the relay origin
+/// (existing), absolute http(s) segment/variant URLs through the loopback
+/// proxy session then the relay, and — for HLS master playlists — keep only
+/// avc1 (+mp4a when an audio codec is named) variants at ≤1080p when any
+/// exist. YouTube HLS segment URLs are absolute googlevideo links; leaving
+/// them direct meant the Bedroom Chromecast fetched the manifest, never
+/// requested a segment through the relay, and died 905 at 0:00 (beta7.3).
+#[must_use]
+pub fn rewrite_cast_manifest(
+    body: &str,
+    inner_path: &str,
+    media_port: u16,
+    image_port: u16,
+    relay_origin: &str,
+    token: &str,
+) -> String {
+    let filtered = filter_hls_master_to_avc1(body);
+    let loopback_rewritten = rewrite_manifest_urls(
+        &filtered,
+        media_port,
+        image_port,
+        relay_origin,
+        token,
+    );
+    let Some(proxy_token) = proxy_token_from_inner_path(inner_path) else {
+        return loopback_rewritten;
+    };
+    let relay_prefix = format!("{relay_origin}/cast/{token}/m/");
+    let mut out = String::with_capacity(loopback_rewritten.len());
+    for line in loopback_rewritten.lines() {
+        let trimmed = line.trim();
+        if (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+            && !trimmed.starts_with(relay_origin)
+        {
+            out.push_str(&format!(
+                "{relay_prefix}proxy/{proxy_token}?url={}",
+                percent_encode_component(trimmed)
+            ));
+        } else if trimmed.starts_with('#') && trimmed.contains("URI=\"http") {
+            out.push_str(&rewrite_uri_attribute(
+                line,
+                &relay_prefix,
+                proxy_token,
+                relay_origin,
+            ));
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn rewrite_uri_attribute(
+    line: &str,
+    relay_prefix: &str,
+    proxy_token: &str,
+    relay_origin: &str,
+) -> String {
+    let Some(start) = line.find("URI=\"") else {
+        return line.to_string();
+    };
+    let uri_start = start + 5;
+    let Some(end_rel) = line[uri_start..].find('"') else {
+        return line.to_string();
+    };
+    let uri = &line[uri_start..uri_start + end_rel];
+    if !(uri.starts_with("https://") || uri.starts_with("http://"))
+        || uri.starts_with(relay_origin)
+    {
+        return line.to_string();
+    }
+    format!(
+        "{}URI=\"{relay_prefix}proxy/{proxy_token}?url={}\"{}",
+        &line[..start],
+        percent_encode_component(uri),
+        &line[uri_start + end_rel + 1..]
+    )
+}
+
+/// Keep only Chromecast-decodable HLS variants (avc1, mp4a audio when named,
+/// height ≤1080) when the master playlist offers any; otherwise unchanged.
+fn filter_hls_master_to_avc1(body: &str) -> String {
+    if !body.contains("#EXT-X-STREAM-INF") {
+        return body.to_string();
+    }
+    let lines: Vec<&str> = body.lines().collect();
+    let mut keep_variant = Vec::new();
+    let mut any_compatible = false;
+    for (i, line) in lines.iter().enumerate() {
+        if line.starts_with("#EXT-X-STREAM-INF") {
+            let upper = line.to_ascii_uppercase();
+            let codecs_ok = upper.contains("AVC1")
+                && (!upper.contains("CODECS=") || !upper.contains("OPUS"))
+                && (!upper.contains("VP9") && !upper.contains("AV01"));
+            let height_ok = resolution_height(line).is_none_or(|h| h <= 1080);
+            let ok = codecs_ok && height_ok;
+            any_compatible |= ok;
+            keep_variant.push((i, ok));
+        }
+    }
+    if !any_compatible {
+        return body.to_string();
+    }
+    let dropped: std::collections::HashSet<usize> = keep_variant
+        .iter()
+        .filter(|(_, ok)| !ok)
+        .flat_map(|(i, _)| [*i, i + 1])
+        .collect();
+    let mut out = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        if dropped.contains(&i) {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+fn resolution_height(stream_inf_line: &str) -> Option<u32> {
+    let idx = stream_inf_line.to_ascii_uppercase().find("RESOLUTION=")?;
+    let rest = &stream_inf_line[idx + "RESOLUTION=".len()..];
+    let dims = rest.split(',').next()?;
+    let height = dims.rsplit('x').next()?;
+    height.trim().parse().ok()
 }
 
 fn has_path_traversal(target: &str) -> bool {
@@ -510,7 +662,7 @@ async fn handle_relay_connection(
             return write_simple_response(&mut socket, 502, "Bad Gateway", "Manifest too large")
                 .await;
         }
-        let rewritten = state.rewrite_manifest(&String::from_utf8_lossy(&raw_bytes));
+        let rewritten = state.rewrite_manifest(&String::from_utf8_lossy(&raw_bytes), inner_path);
         let body_bytes = rewritten.as_bytes();
         let headers = format!(
             "HTTP/1.1 {} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccept-Ranges: {accept_ranges}\r\n{CORS_HEADERS}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
@@ -625,6 +777,41 @@ mod tests {
         assert!(rewritten.contains("http://192.168.1.20:55555/cast/deadbeef/m/sabr/seg2.m4s"));
         assert!(!rewritten.contains("127.0.0.1:41001"));
         assert!(!rewritten.contains("localhost:41001"));
+    }
+
+
+    #[test]
+    fn cast_manifest_rewrites_absolute_hls_segments_through_proxy_and_filters_avc1() {
+        // beta7.3 Bedroom regression: absolute googlevideo segment/variant
+        // URLs must route relay -> loopback proxy session, and only
+        // avc1+mp4a variants survive for the 2nd-gen Chromecast.
+        let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS=\"avc1.42001E,mp4a.40.2\"\nhttps://rr1.googlevideo.com/videoplayback/id/360/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"vp9,opus\"\nhttps://rr1.googlevideo.com/videoplayback/id/720/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\nhttps://rr1.googlevideo.com/videoplayback/id/1080/index.m3u8\n";
+        let rewritten = rewrite_cast_manifest(
+            master,
+            "proxy/hlstoken123?url=https%3A%2F%2Fmanifest",
+            41001,
+            41002,
+            "http://192.168.4.88:55555",
+            "deadbeef",
+        );
+        assert!(rewritten.contains(
+            "http://192.168.4.88:55555/cast/deadbeef/m/proxy/hlstoken123?url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%2Fid%2F360%2Findex.m3u8"
+        ));
+        assert!(rewritten.contains("1080%2Findex.m3u8"));
+        assert!(!rewritten.contains("vp9"), "vp9/opus variant dropped: {rewritten}");
+        assert!(!rewritten.contains("720%2Findex.m3u8"));
+
+        // Media playlist segments rewrite the same way.
+        let media = "#EXTM3U\n#EXTINF:6.0,\nhttps://rr1.googlevideo.com/videoplayback/seg0.ts\n#EXT-X-ENDLIST\n";
+        let rewritten = rewrite_cast_manifest(
+            media,
+            "proxy/hlstoken123?url=x",
+            41001,
+            41002,
+            "http://192.168.4.88:55555",
+            "deadbeef",
+        );
+        assert!(rewritten.contains("/cast/deadbeef/m/proxy/hlstoken123?url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%2Fseg0.ts"));
     }
 
     #[tokio::test]

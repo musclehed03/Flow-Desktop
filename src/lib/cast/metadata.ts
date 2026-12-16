@@ -145,7 +145,15 @@ export function castQueueItemToMetadata(item: CastQueueItem): CastMediaMetadata 
  * first (highest ≤1080p), then HLS (avc1/mp4a segments), then any muxed
  * avc1 variant. Never send a known-incompatible codec; fail staged with the
  * codecs we actually saw instead of a silent 905 on the TV. */
-export function selectCastVideoSource(info: StreamInfo): { contentUrl: string; contentType: string } {
+export interface CastVideoSource {
+  contentUrl: string;
+  contentType: string;
+  /** e.g. "avc1+mp4a" / "hls" — logged by the sender, never a URL. */
+  codec: string;
+  sourceKind: "progressive-mp4" | "hls" | "legacy-progressive";
+}
+
+export function selectCastVideoSource(info: StreamInfo): CastVideoSource {
   const variants = (info.variants ?? []).filter((v) => v.localUrl?.trim() && v.isPlayable !== false);
   const mime = (v: (typeof variants)[number]) => (v.mimeType ?? "").toLowerCase();
   const muxed = variants.filter((v) => v.hasAudio && !v.isVideoOnly);
@@ -155,14 +163,32 @@ export function selectCastVideoSource(info: StreamInfo): { contentUrl: string; c
   );
   const pick = h264Aac[0] ?? byHeightDesc.find((v) => mime(v).includes("avc1"));
   if (pick) {
-    return { contentUrl: pick.localUrl, contentType: "video/mp4" };
+    // Muxed avc1+mp4a progressive MP4 always beats HLS: the Bedroom
+    // Chromecast fetched the HLS manifest then never requested a segment
+    // and died 905 at 0:00 (beta7.3, 2026-12-15). HLS is fallback only.
+    return {
+      contentUrl: pick.localUrl,
+      contentType: "video/mp4",
+      codec: mime(pick).includes("mp4a") ? "avc1+mp4a" : "avc1",
+      sourceKind: "progressive-mp4",
+    };
   }
   if (info.hlsManifestUrl) {
-    return { contentUrl: info.hlsManifestUrl, contentType: "application/x-mpegURL" };
+    return {
+      contentUrl: info.hlsManifestUrl,
+      contentType: "application/x-mpegURL",
+      codec: "hls",
+      sourceKind: "hls",
+    };
   }
   if (variants.length === 0 && info.localUrl?.trim()) {
     // No variant metadata to judge codecs by — legacy progressive path.
-    return { contentUrl: info.localUrl, contentType: "video/mp4" };
+    return {
+      contentUrl: info.localUrl,
+      contentType: "video/mp4",
+      codec: "unknown",
+      sourceKind: "legacy-progressive",
+    };
   }
   const seen = [...new Set(variants.map((v) => v.mimeType ?? "unknown"))].join(" | ");
   throw {
