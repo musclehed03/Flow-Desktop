@@ -1,0 +1,10 @@
+FLOW DESKTOP CHANGE LOG
+VERSION: 0.1.0-beta7.20
+DATE: 2026-12-17
+STATUS: PRE-RELEASE
+
+ABOUT
+Flow — Dollhouse Deviants Tuned. Privacy-first YouTube and YouTube Music client, no account, no ads, no analytics, no telemetry.
+
+FIXED
+- Official Video opens window-sized 16:9 instead of a small box over album art. Fullscreen fills the window (stage presentation + native fullscreen, Escape/restore exits), and pop-out resize snapping near full screen enters real fullscreen instead of bouncing back tiny.

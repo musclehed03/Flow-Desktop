@@ -23,3 +23,14 @@ export function resizePopout(r: Rect, edge: Edge, dx: number, dy: number, vw: nu
 }
 /** Close enough to full screen snaps into it. */
 export const shouldSnapFullscreen = (r: Rect, vw: number, vh: number) => r.width >= vw * 0.92 || r.height >= vh * 0.92;
+
+/** Inline official-video column width: window-sized 16:9 stage, controls reserved below. */
+export const VIDEO_COLUMN_CLASS = "w-full max-w-[min(96vw,calc((100vh-400px)*16/9))]";
+export type StageMode = "inline" | "popout" | "fullscreen";
+/** Fullscreen is a stage presentation (fixed inset-0), not only a window toggle:
+ *  the stage must fill the window even when the native window is already fullscreen. */
+export function stageModeClass(mode: StageMode): string {
+  if (mode === "fullscreen") return "fixed inset-0 z-[70] h-full w-full rounded-none";
+  if (mode === "popout") return "fixed z-50 shadow-2xl ring-2 ring-[var(--color-primary)] rounded-2xl";
+  return "relative h-full w-full rounded-2xl";
+}

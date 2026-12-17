@@ -37,6 +37,7 @@ import { AudioOutputDisplay } from "../../audio/AudioOutputDisplay";
 import { PlayOnButton } from "../../playon/PlayOnButton";
 import { CastButton } from "../../cast/CastButton";
 import { LAYOUT_SPRING, NowPlayingColumn } from "../player/NowPlayingColumn";
+import { VIDEO_COLUMN_CLASS } from "../../../lib/officialVideoPopout";
 import { PlayerSidePane, type SidePaneTab } from "../player/PlayerSidePane";
 import { PlayerTransport } from "../player/PlayerTransport";
 import { GROUP_BUTTON, GROUP_BUTTON_ACTIVE, GroupItem, PlayerButtonGroup } from "../player/PlayerButtonGroup";
@@ -59,6 +60,7 @@ const WIDE_QUERY = "(min-width: 1100px)";
  */
 export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; offsetY: MotionValue<number> }) {
   const currentTrack = useMusicPlayerStore((s) => s.currentTrack);
+  const videoMode = useMusicPlayerStore((s) => s.videoMode);
   const viewState = useMusicPlayerStore((s) => s.viewState);
   const eqEnabled = useEqActive();
   const volume = useMusicPlayerStore((s) => s.volume);
@@ -440,7 +442,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
                     ? viewport.queueLayout === "stacked"
                       ? "w-full shrink-0"
                       : "w-1/2"
-                    : "w-full max-w-2xl"
+                    : videoMode ? VIDEO_COLUMN_CLASS : "w-full max-w-2xl"
               }`}
             >
               <NowPlayingColumn

@@ -7,8 +7,8 @@ import { manifestVideoTracks, pickDashStart, readMeasuredSpeedKbps, recordVideoS
 import { getString } from "../../../lib/i18n/index";
 import { inlinePreviewSource, type InlinePreviewSource } from "../../../lib/inlinePreview";
 import { registerOfficialVideoController } from "../../../lib/officialVideoPlayback";
-import { toggleMusicFullscreen } from "../../../lib/musicPresentation";
-import { defaultPopoutRect, resizePopout, shouldSnapFullscreen, type Edge, type Rect } from "../../../lib/officialVideoPopout";
+import { setMusicFullscreen } from "../../../lib/musicPresentation";
+import { defaultPopoutRect, resizePopout, shouldSnapFullscreen, stageModeClass, type Edge, type Rect } from "../../../lib/officialVideoPopout";
 import { SETTINGS } from "../../../lib/settings/schema";
 import { resolveStreamInfo } from "../../../lib/streamResolution";
 import { useAppSettingsStore } from "../../../store/useAppSettingsStore";
@@ -44,6 +44,15 @@ export function OfficialVideoStage({ videoId, poster, title }: OfficialVideoStag
   const initialPlayingRef = useRef<boolean>(useMusicPlayerStore.getState().isPlaying);
   const appliedStartRef = useRef(false);
   const [popout, setPopout] = useState<Rect | null>(null);
+  const [stageFullscreen, setStageFullscreen] = useState(false);
+  const enterStageFullscreen = () => { setPopout(null); setStageFullscreen(true); void setMusicFullscreen(true); };
+  const exitStageFullscreen = () => { setStageFullscreen(false); void setMusicFullscreen(false); };
+  useEffect(() => {
+    if (!stageFullscreen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") exitStageFullscreen(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stageFullscreen]);
   const dragRef = useRef<{ edge: Edge; x: number; y: number; rect: Rect } | null>(null);
   const startResize = (edge: Edge) => (e: React.PointerEvent) => {
     if (!popout) return; e.preventDefault(); e.stopPropagation();
@@ -53,7 +62,7 @@ export function OfficialVideoStage({ videoId, poster, title }: OfficialVideoStag
   const moveResize = (e: React.PointerEvent) => {
     const d = dragRef.current; if (!d) return;
     const next = resizePopout(d.rect, d.edge, e.clientX - d.x, e.clientY - d.y, window.innerWidth, window.innerHeight);
-    if (shouldSnapFullscreen(next, window.innerWidth, window.innerHeight)) { dragRef.current = null; setPopout(null); void toggleMusicFullscreen(); return; }
+    if (shouldSnapFullscreen(next, window.innerWidth, window.innerHeight)) { dragRef.current = null; enterStageFullscreen(); return; }
     setPopout(next);
   };
 
@@ -198,7 +207,8 @@ export function OfficialVideoStage({ videoId, poster, title }: OfficialVideoStag
   return (
     <div
       data-official-video-stage="true"
-      className={`${popout ? "fixed z-50 shadow-2xl ring-2 ring-[var(--color-primary)]" : "relative h-full w-full"} overflow-hidden rounded-2xl bg-black transition-opacity duration-[625ms]`}
+      data-stage-fullscreen={stageFullscreen ? "true" : undefined}
+      className={`${stageModeClass(stageFullscreen ? "fullscreen" : popout ? "popout" : "inline")} overflow-hidden bg-black transition-opacity duration-[625ms]`}
       style={popout ? { left: popout.x, top: popout.y, width: popout.width, height: popout.height } : undefined}
     >
       <video
@@ -227,9 +237,9 @@ export function OfficialVideoStage({ videoId, poster, title }: OfficialVideoStag
         <button type="button" aria-label={popout ? "Restore player" : "Pop out player"} data-tooltip={popout ? "Restore player" : "Pop out player"}
           onClick={() => setPopout(popout ? null : defaultPopoutRect(window.innerWidth, window.innerHeight))}
           className="rounded-full bg-black/60 p-2.5 text-white">{popout ? <Minimize2 size={20} /> : <PictureInPicture2 size={20} />}</button>
-        <button type="button" aria-label="Fullscreen" data-tooltip="Fullscreen"
-          onClick={() => void toggleMusicFullscreen()}
-          className="rounded-full bg-black/60 p-2.5 text-white"><Maximize2 size={20} /></button>
+        <button type="button" aria-label={stageFullscreen ? "Exit fullscreen" : "Fullscreen"} data-tooltip={stageFullscreen ? "Exit fullscreen" : "Fullscreen"}
+          onClick={() => (stageFullscreen ? exitStageFullscreen() : enterStageFullscreen())}
+          className="rounded-full bg-black/60 p-2.5 text-white">{stageFullscreen ? <Minimize2 size={20} /> : <Maximize2 size={20} />}</button>
       </div>
       {popout && (["n","s","e","w","ne","nw","se","sw"] as Edge[]).map((edge) => (
         <div key={edge} role="separator" aria-label={`Resize pop-out ${edge}`} data-resize-edge={edge}

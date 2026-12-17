@@ -126,7 +126,7 @@ export function NowPlayingColumn({
             layout
             transition={LAYOUT_SPRING}
             className={`relative shrink-0 overflow-hidden rounded-2xl ${videoMode ? "aspect-video w-full max-w-5xl" : "aspect-square"} ${artworkHidden && !videoMode ? "invisible" : ""}`}
-            style={videoMode ? { maxHeight: "62vh" } : { width: artSize, height: artSize }}
+            style={videoMode ? undefined : { width: artSize, height: artSize }}
           >
             {!audioOnly && videoMode && officialVideoId ? (
               <OfficialVideoStage videoId={officialVideoId} poster={track.thumbnail} title={track.title} />
