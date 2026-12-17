@@ -1,0 +1,10 @@
+FLOW DESKTOP CHANGE LOG
+VERSION: 0.1.0-beta7.16
+DATE: 2026-12-16
+STATUS: PRE-RELEASE
+
+ABOUT
+Flow — Dollhouse Deviants Tuned. Privacy-first YouTube and YouTube Music client, no account, no ads, no analytics, no telemetry.
+
+FIXED
+- Cast follows the player: music-player cast buttons no longer force audio. Official Video on casts video, audio-only casts audio with artwork, regular video player casts video. Remote control from Flow via the cast bar (play/pause, seek, volume, next/back, queue, stop).

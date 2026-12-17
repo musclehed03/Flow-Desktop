@@ -19,6 +19,7 @@ const mockCastApi = {
 
 const mockResolveMusicStream = vi.fn();
 const mockResolveStreamInfo = vi.fn();
+const mockOfficialPause = vi.fn();
 
 vi.mock("../lib/cast/api", async () => {
   const actual = await vi.importActual<typeof import("../lib/cast/api")>("../lib/cast/api");
@@ -42,6 +43,11 @@ vi.mock("../lib/streamResolution", () => ({
 
 vi.mock("../lib/officialVideo", () => ({
   resolveOfficialVideo: vi.fn(async () => ({ status: "unavailable", videoId: null, video: null, reason: "not_found" })),
+}));
+
+vi.mock("../lib/officialVideoPlayback", () => ({
+  getOfficialVideoController: () => ({ pause: mockOfficialPause }),
+  getOfficialVideoCurrentTime: () => 0,
 }));
 
 vi.mock("../lib/audio/musicAudioEngine", () => ({
@@ -286,6 +292,8 @@ describe("useCastStore", () => {
       audioTracks: [{ id: "a1", label: "Original", localUrl: "http://127.0.0.1:41001/stream/opus", available: true }],
     });
     await useCastStore.getState().startCast(DEVICE);
+    expect(mockOfficialPause).toHaveBeenCalled();
+    expect(useMusicPlayerStore.getState().isPlaying).toBe(false);
     expect(mockResolveStreamInfo).toHaveBeenCalledWith("official-vid-1");
     expect(mockResolveMusicStream).not.toHaveBeenCalled();
     expect(useCastStore.getState().mediaKind).toBe("video");

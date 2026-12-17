@@ -29,6 +29,7 @@ import { getSettingValue } from "./useAppSettingsStore";
 import { SETTINGS } from "../lib/settings/schema";
 import type { MusicAudioQuality } from "../lib/api/music";
 import { musicAudioEngine } from "../lib/audio/musicAudioEngine";
+import { getOfficialVideoController } from "../lib/officialVideoPlayback";
 
 export type CastRepeatMode = "none" | "one" | "all";
 export type CastConnectionState = "idle" | "connecting" | "connected" | "error";
@@ -227,11 +228,12 @@ function snapshotLocalPlayback(preferredKind?: CastMediaKind): {
 }
 
 function pauseLocalEngines() {
-  const music = useMusicPlayerStore.getState();
-  if (music.isPlaying) {
-    musicAudioEngine.pause();
-    useMusicPlayerStore.setState({ isPlaying: false });
-  }
+  // TV only while casting: pause every local engine unconditionally.
+  // Official-video <video> keeps playing if only the music store flag flips,
+  // which double-played audio on the Bluetooth speaker + TV.
+  musicAudioEngine.pause();
+  getOfficialVideoController()?.pause();
+  useMusicPlayerStore.setState({ isPlaying: false });
   const video = usePlayerStore.getState();
   if (video.isPlaying) {
     video.setIsPlaying(false);
@@ -596,7 +598,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
 
       // Return playback local at the current track and position.
       if (!activeItem) return;
-      if (mediaKind === "audio" && activeItem.song) {
+      if (activeItem.song) {
         const music = useMusicPlayerStore.getState();
         const sameTrack =
           music.currentTrack &&
