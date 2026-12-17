@@ -101,14 +101,19 @@ struct RelayState {
 
 struct RemuxSession {
     dir: std::path::PathBuf,
-    child: std::process::Child,
+    done: Arc<AtomicBool>,
+    pid: u32,
 }
 
 impl Drop for RemuxSession {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
+        if !self.done.load(Ordering::Acquire) && self.pid > 0 {
+            let _ = std::process::Command::new("kill").arg(self.pid.to_string()).status();
+        }
+        // Cache dir kept for instant re-cast; only session dirs removed.
+        if !self.dir.to_string_lossy().contains("flow-cast-cache") {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 }
 
@@ -260,30 +265,36 @@ impl CastLanRelay {
     /// playlist URL. Staged error when ffmpeg is missing or produces no
     /// playlist, instead of a BUFFERING/905 TV screen.
     pub async fn start_remux(&self, video_url: &str, audio_url: &str) -> Result<String, String> {
-        let dir = std::env::temp_dir().join(format!(
-            "flow-cast-remux-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Cast remux temp dir failed: {e}"))?;
-        // beta7.7 Bedroom loop root cause (ffprobe on the live remux dir):
-        // HLS TS segments after seg00000 had no SPS/PPS ("non-existing PPS
-        // 0 referenced") — video-copy from an MP4 adaptive stream keeps
-        // parameter sets in avcC, ffmpeg HLS muxer did not repeat them per
-        // segment, CAF/Shaka decoded ~4s then BUFFERING/looped refetching
-        // seg00021-23. Single muxed MP4 (faststart) sidesteps segment
-        // parameter sets, playlist timing and live-edge entirely; CAF
-        // progressive MP4 + HTTP Range is the robust path.
-        let playlist = dir.join("media.mp4");
-        let child = std::process::Command::new("ffmpeg")
+        let t0 = Instant::now();
+        // Cache per source (query stripped: signed URLs rotate, path stable).
+        let key_src = format!("{}|{}", video_url.split('?').next().unwrap_or(video_url), audio_url.split('?').next().unwrap_or(audio_url));
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(&key_src, &mut hasher);
+        let cache_dir = std::env::temp_dir().join("flow-cast-cache").join(format!("{:x}", std::hash::Hasher::finish(&hasher)));
+        let cached = cache_dir.join("media.mp4");
+        if cache_dir.join(".done").exists() && std::fs::metadata(&cached).map(|m| m.len()).unwrap_or(0) > 100_000 {
+            let done = Arc::new(AtomicBool::new(true));
+            let mut guard = self.state.remux.lock().await;
+            *guard = Some(RemuxSession { dir: cache_dir, done, pid: 0 });
+            info!(elapsed_ms = t0.elapsed().as_millis() as u64, "cast_remux_cache_hit");
+            return Ok(format!("{}/cast/{}/r/media.mp4", self.state.origin, self.state.token));
+        }
+        std::fs::create_dir_all(&cache_dir).map_err(|e| format!("Cast remux temp dir failed: {e}"))?;
+        let playlist = cache_dir.join("media.mp4");
+        let _ = std::fs::remove_file(cache_dir.join(".done"));
+        // Fragmented MP4: moov up front, moof fragments as they encode, so
+        // LOAD can start after ~1MB instead of the full download+remux
+        // (was ~2min for a song, worse for multi-hour shows). Relay streams
+        // the growing file; CAF progressive download consumes fragments.
+        let mut child = std::process::Command::new("ffmpeg")
             .args([
                 "-nostdin", "-hide_banner", "-loglevel", "error",
-                "-i", video_url, "-i", audio_url,
+                "-thread_queue_size", "1024", "-i", video_url,
+                "-thread_queue_size", "1024", "-i", audio_url,
                 "-map", "0:v:0", "-map", "1:a:0",
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2",
-                "-movflags", "+faststart",
+                "-movflags", "+frag_keyframe+empty_moov+default_base_moof+faststart",
+                "-frag_duration", "2000000",
                 "-f", "mp4",
             ])
             .arg(&playlist)
@@ -291,44 +302,34 @@ impl CastLanRelay {
             .stderr(std::process::Stdio::null())
             .spawn()
             .map_err(|e| format!("Cast remux needs ffmpeg on this machine (not found: {e})"))?;
+        let pid = child.id();
+        let done = Arc::new(AtomicBool::new(false));
+        {
+            let done2 = done.clone();
+            let marker = cache_dir.join(".done");
+            std::thread::spawn(move || {
+                let ok = child.wait().map(|st| st.success()).unwrap_or(false);
+                if ok { let _ = std::fs::write(&marker, b"1"); }
+                done2.store(true, Ordering::Release);
+            });
+        }
         {
             let mut guard = self.state.remux.lock().await;
-            *guard = Some(RemuxSession { dir: dir.clone(), child });
+            *guard = Some(RemuxSession { dir: cache_dir.clone(), done: done.clone(), pid });
         }
-        // beta7.6 Bedroom: LOAD after the first 4s segment of a growing
-        // event playlist made CAF/Shaka play ~5s, hit the live edge,
-        // BUFFER, and loop to the start. Remux is video-copy + AAC, so
-        // wait for the FULL VOD playlist (ENDLIST) before LOAD: position
-        // continuity, no live-edge seeking, seekable from the start.
+        // Early LOAD: first fragments enough to start; relay streams rest.
         for _ in 0..3000 {
-            let done = {
-                let mut guard = self.state.remux.lock().await;
-                match guard.as_mut() {
-                    Some(session) => match session.child.try_wait() {
-                        Ok(Some(status)) => Some(status),
-                        Ok(None) => None,
-                        Err(e) => return Err(format!("Cast remux wait failed: {e}")),
-                    },
-                    None => return Err("Cast remux session lost".to_string()),
-                }
-            };
-            if let Some(status) = done {
-                if !status.success() {
-                    return Err(format!("Cast remux ffmpeg failed ({status})"));
-                }
-                let bytes = std::fs::metadata(&playlist).map(|m| m.len()).unwrap_or(0);
-                if bytes < 100_000 {
-                    return Err(format!("Cast remux MP4 too small ({bytes} bytes)"));
-                }
-                info!(bytes, "cast_remux_ready");
-                return Ok(format!(
-                    "{}/cast/{}/r/media.mp4",
-                    self.state.origin, self.state.token
-                ));
+            let bytes = std::fs::metadata(&playlist).map(|m| m.len()).unwrap_or(0);
+            if bytes >= 1_000_000 || (done.load(Ordering::Acquire) && bytes > 100_000) {
+                info!(bytes, elapsed_ms = t0.elapsed().as_millis() as u64, "cast_remux_early_ready");
+                return Ok(format!("{}/cast/{}/r/media.mp4", self.state.origin, self.state.token));
             }
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            if done.load(Ordering::Acquire) {
+                return Err(format!("Cast remux MP4 too small ({bytes} bytes)"));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        Err("Cast remux did not finish within 10 minutes (ffmpeg input stalled)".to_string())
+        Err("Cast remux did not start within 5 minutes (ffmpeg input stalled)".to_string())
     }
 
     /// Revoke the token immediately and stop accepting new relay connections.
@@ -722,9 +723,12 @@ async fn serve_remux_file(
     if name.is_empty() || name.contains('/') || name.contains("..") {
         return write_simple_response(socket, 400, "Bad Request", "Invalid remux file").await;
     }
-    let dir = {
+    let (dir, remux_done) = {
         let guard = state.remux.lock().await;
-        guard.as_ref().map(|r| r.dir.clone())
+        match guard.as_ref() {
+            Some(r) => (Some(r.dir.clone()), r.done.clone()),
+            None => (None, Arc::new(AtomicBool::new(true))),
+        }
     };
     let Some(dir) = dir else {
         return write_simple_response(socket, 404, "Not Found", "No remux session").await;
@@ -738,6 +742,33 @@ async fn serve_remux_file(
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    if !remux_done.load(Ordering::Acquire) && name.ends_with(".mp4") {
+        // Growing fragmented MP4: stream from requested start, waiting for
+        // ffmpeg to append fragments, until done. No Content-Length:
+        // progressive download, connection close ends body.
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let start = parse_byte_range(range, usize::MAX / 2).0 as u64;
+        let mut file = tokio::fs::File::open(&path).await.map_err(|_| std::io::Error::new(std::io::ErrorKind::NotFound, "remux"))?;
+        file.seek(std::io::SeekFrom::Start(start)).await?;
+        info!(target = "remux", file = name, range_start = start, "cast_relay_stream_growing");
+        socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\n{CORS_HEADERS}Cache-Control: no-store\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+        if head_only { return Ok(()); }
+        let mut buf = vec![0u8; 262_144];
+        loop {
+            let n = file.read(&mut buf).await?;
+            if n > 0 {
+                socket.write_all(&buf[..n]).await?;
+            } else if remux_done.load(Ordering::Acquire) {
+                // One last read after done flag (final fragment flush).
+                let n = file.read(&mut buf).await?;
+                if n > 0 { socket.write_all(&buf[..n]).await?; }
+                break;
+            } else {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        }
+        return Ok(());
+    }
     let Ok(body) = tokio::fs::read(&path).await else {
         return write_simple_response(socket, 404, "Not Found", "Remux segment not ready").await;
     };
@@ -748,8 +779,6 @@ async fn serve_remux_file(
     } else {
         "video/MP2T"
     };
-    // Progressive MP4 needs real Range support: CAF seeks/buffers with
-    // byte ranges; ignoring Range (200 full body) stalls some receivers.
     let (start, end) = parse_byte_range(range, body.len());
     let slice = &body[start..=end];
     info!(target = "remux", file = name, bytes = slice.len(), range_start = start, range_end = end, "cast_relay_request");
