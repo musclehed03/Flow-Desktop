@@ -1824,7 +1824,7 @@ dependencies = [
 
 [[package]]
 name = "flow"
-version = "0.1.0-beta7.17"
+version = "0.1.0-beta7.18"
 dependencies = [
  "aes 0.9.3",
  "aes-gcm",
