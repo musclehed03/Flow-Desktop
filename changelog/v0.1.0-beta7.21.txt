@@ -1,0 +1,11 @@
+FLOW DESKTOP CHANGE LOG
+VERSION: 0.1.0-beta7.21
+DATE: 2026-12-17
+STATUS: PRE-RELEASE
+
+ABOUT
+Flow — Dollhouse Deviants Tuned. Privacy-first YouTube and YouTube Music client, no account, no ads, no analytics, no telemetry.
+
+FIXED
+- Official Video stage no longer clips the transport at non-fullscreen window heights: the layout solver now caps the 16:9 stage by measured column height (stage + video slot + reserved controls always fit), and the pre-measure CSS fallback reserves the full toolbar/controls budget.
+- Music audio engine gain ramps no longer throw unhandled rejections when they land after the audio context is torn down (official-video enter path).

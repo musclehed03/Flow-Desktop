@@ -147,5 +147,25 @@ describe("computeNowPlayingLayout", () => {
     const unmeasured = computeNowPlayingLayout(0, 0);
     expect(unmeasured.showArtwork).toBe(true);
     expect(unmeasured.artSize).toBe(PLAYER_DEFAULT_ART);
+    expect(unmeasured.videoStageWidth).toBe(0);
+  });
+
+  it("caps the 16:9 video stage by height so transport never clips at short window heights", () => {
+    // Non-fullscreen window heights where beta7.20 clipped the transport:
+    // stage height + video slot + reserved controls must fit the column height.
+    const slotByDensity = { regular: 52, compact: 42, tight: 38 } as const;
+    for (const h of [560, 620, 700, 760, 860, 1000]) {
+      const layout = computeNowPlayingLayout(1600, h);
+      const stageHeight = layout.videoStageWidth * (9 / 16);
+      expect(layout.videoStageWidth, `width at h=${h}`).toBeGreaterThan(0);
+      expect(layout.videoStageWidth, `width cap at h=${h}`).toBeLessThanOrEqual(1600);
+      expect(
+        stageHeight + slotByDensity[layout.density] + layout.reservedControlsHeight,
+        `vertical budget at h=${h}`,
+      ).toBeLessThanOrEqual(h);
+    }
+    // Fullscreen 1080p-class column keeps a large stage (beta7.20 retest was ~1055px).
+    const full = computeNowPlayingLayout(1920, 1000);
+    expect(full.videoStageWidth).toBeGreaterThanOrEqual(1000);
   });
 });

@@ -24,8 +24,10 @@ export function resizePopout(r: Rect, edge: Edge, dx: number, dy: number, vw: nu
 /** Close enough to full screen snaps into it. */
 export const shouldSnapFullscreen = (r: Rect, vw: number, vh: number) => r.width >= vw * 0.92 || r.height >= vh * 0.92;
 
-/** Inline official-video column width: window-sized 16:9 stage, controls reserved below. */
-export const VIDEO_COLUMN_CLASS = "w-full max-w-[min(96vw,calc((100vh-400px)*16/9))]";
+/** Inline official-video column width: window-sized 16:9 stage, controls reserved below.
+ *  Pre-measure fallback only — the layout solver caps the stage by measured column
+ *  height. Reserve covers toolbar + video slot + controls + padding (480px). */
+export const VIDEO_COLUMN_CLASS = "w-full max-w-[min(96vw,calc((100dvh-480px)*16/9))]";
 export type StageMode = "inline" | "popout" | "fullscreen";
 /** Fullscreen is a stage presentation (fixed inset-0), not only a window toggle:
  *  the stage must fill the window even when the native window is already fullscreen. */

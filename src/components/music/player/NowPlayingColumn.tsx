@@ -60,7 +60,7 @@ export function NowPlayingColumn({
   const columnRef = useRef<HTMLDivElement>(null);
   const { width, height } = useElementSize(columnRef);
   const layout = computeNowPlayingLayout(width, height, { compact, stackedWithQueue });
-  const { density, artSize, showArtwork, transportSize, scrubberStackedTimes, showSecondaryBadges, showOfficialVideoSlot } = layout;
+  const { density, artSize, showArtwork, transportSize, scrubberStackedTimes, showSecondaryBadges, showOfficialVideoSlot, videoStageWidth } = layout;
   const metaBtn = `${META_BTN_BASE} ${density === "tight" ? "h-9 w-9" : "h-11 w-11"}`;
   const titleClass =
     density === "tight"
@@ -126,7 +126,7 @@ export function NowPlayingColumn({
             layout
             transition={LAYOUT_SPRING}
             className={`relative shrink-0 overflow-hidden rounded-2xl ${videoMode ? "aspect-video w-full max-w-5xl" : "aspect-square"} ${artworkHidden && !videoMode ? "invisible" : ""}`}
-            style={videoMode ? undefined : { width: artSize, height: artSize }}
+            style={videoMode ? (videoStageWidth > 0 ? { width: videoStageWidth } : undefined) : { width: artSize, height: artSize }}
           >
             {!audioOnly && videoMode && officialVideoId ? (
               <OfficialVideoStage videoId={officialVideoId} poster={track.thumbnail} title={track.title} />

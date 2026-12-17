@@ -53,6 +53,28 @@ export interface NowPlayingLayout {
   showSecondaryBadges: boolean;
   /** Hide the official-video slot only when stacked below queue on narrow screens. */
   showOfficialVideoSlot: boolean;
+  /**
+   * Width for the 16:9 official-video stage, capped by measured column height so the
+   * stage + video slot + reserved controls always fit without clipping the transport.
+   * 0 when the column size is unmeasured (caller falls back to CSS sizing).
+   */
+  videoStageWidth: number;
+}
+
+/** Vertical space the official-video slot (pill + margins) occupies per density. */
+const VIDEO_SLOT_HEIGHT: Record<PlayerDensity, number> = {
+  regular: 52,
+  compact: 42,
+  tight: 38,
+};
+
+/**
+ * 16:9 stage width that fits `height` once the video slot and reserved controls are
+ * paid for. Never wider than the column, never negative.
+ */
+export function computeVideoStageWidth(width: number, height: number, density: PlayerDensity, reservedControlsHeight: number): number {
+  const availableHeight = Math.max(0, height - reservedControlsHeight - VIDEO_SLOT_HEIGHT[density]);
+  return Math.max(0, Math.floor(Math.min(width, availableHeight * (16 / 9))));
 }
 
 export const PLAYER_MAX_ART = 520;
@@ -164,6 +186,7 @@ export function computeNowPlayingLayout(
       scrubberStackedTimes: hasWidth && safeW < 360,
       showSecondaryBadges: false,
       showOfficialVideoSlot: false,
+      videoStageWidth: 0,
     };
   }
 
@@ -198,6 +221,7 @@ export function computeNowPlayingLayout(
       scrubberStackedTimes,
       showSecondaryBadges,
       showOfficialVideoSlot: true,
+      videoStageWidth: 0,
     };
   }
 
@@ -215,5 +239,6 @@ export function computeNowPlayingLayout(
     scrubberStackedTimes,
     showSecondaryBadges,
     showOfficialVideoSlot: true,
+    videoStageWidth: computeVideoStageWidth(safeW, safeH, density, reservedControlsHeight),
   };
 }

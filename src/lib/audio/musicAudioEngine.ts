@@ -1233,7 +1233,17 @@ export class MusicAudioEngine {
     const vol = (this.muted ? 0 : volumeGain(this.volume) * (this.volumeBoostEnabled ? 1.35 : 1)) * this.fadeLevel;
 
     const t = this.ctx?.currentTime ?? 0;
-    if (this.graphReady && this.volGain) this.volGain.gain.setTargetAtTime(vol, t, RAMP_TIME_CONSTANT);
+    // A param on a closed/torn-down context throws (WebKitGTK InvalidStateError) —
+    // during official-video enter, pause→finishFade→release→restore lands here after
+    // teardown. Gain ramps are best-effort; never surface as unhandled rejections.
+    const ramp = (param: AudioParam, value: number) => {
+      try {
+        param.setTargetAtTime(value, t, RAMP_TIME_CONSTANT);
+      } catch {
+        // Context already closed — nothing audible to ramp.
+      }
+    };
+    if (this.graphReady && this.volGain) ramp(this.volGain.gain, vol);
     // A scheduled crossfade owns the fade gains until it ends; a stepped one moves `slot.fade`.
     const scheduledFade = !!this.fading && !this.fading.cancelSteps;
     const scheduledSolo = this.solo && !this.solo.cancelSteps ? this.solo.slot : null;
@@ -1241,8 +1251,8 @@ export class MusicAudioEngine {
       if (!slot.el) continue;
       const norm = this.normalizationFactor(slot.loudnessDb);
       if (this.routes(slot)) {
-        slot.normGain?.gain.setTargetAtTime(norm, t, RAMP_TIME_CONSTANT);
-        if (!scheduledFade && slot !== scheduledSolo) slot.fadeGain?.gain.setTargetAtTime(slot.fade, t, RAMP_TIME_CONSTANT);
+        if (slot.normGain) ramp(slot.normGain.gain, norm);
+        if (!scheduledFade && slot !== scheduledSolo && slot.fadeGain) ramp(slot.fadeGain.gain, slot.fade);
         slot.el.volume = 1;
         slot.el.muted = false;
       } else {
