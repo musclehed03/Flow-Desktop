@@ -112,7 +112,7 @@ export function ClassicDockBody({ model }: { model: DockModel }) {
           </div>
         )}
 
-        <PlayOnButton className={GHOST_IDLE} />
+        <PlayOnButton className={GHOST_IDLE} dock={{ open: popover === "playOn", onToggle: () => setPopover((p) => (p === "playOn" ? null : "playOn")) }} />
         <CastButton className={GHOST_IDLE} />
 
         {!away && (

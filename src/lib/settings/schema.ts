@@ -3,8 +3,11 @@ import type { StringKey } from "../i18n/index";
 import { IS_LINUX_RUNTIME } from "../platform";
 import { APP_ICON_IDS } from "../appIcons";
 import { MINI_PLAYER_SIZES } from "../miniPlayerSize";
+import { AUTOMATIC_STREAM_CLIENT, STREAM_CLIENTS } from "../player/streamClient";
 import { PLAYER_WHEEL_ACTIONS } from "../player/wheelAction";
 import { CONTROLS_SHADES } from "../player/controlsShade";
+import { CONTROLS_HIDE_DELAYS } from "../playerChrome";
+import { formatPlaybackRate } from "./playerRuntime";
 
 export type SettingValueType = "boolean" | "number" | "string" | "json";
 export type SettingArea =
@@ -55,6 +58,7 @@ export const SETTINGS = {
   SHOW_SCROLLBARS: "show_scrollbars",
   SCROLLBAR_STYLE: "scrollbar_style",
   SCROLLBAR_WIDTH: "scrollbar_width",
+  SCROLLBAR_SIZE: "scrollbar_size",
   CUSTOM_THEMES: "custom_themes",
 
   SENSORY_FOCUS_ENABLED: "sensory_focus_enabled",
@@ -94,6 +98,7 @@ export const SETTINGS = {
   STABLE_VOLUME_ENABLED: "stable_volume_enabled",
   VIDEO_LOUDNESS_NORMALIZATION: "video_loudness_normalization",
   ALLOW_VOLUME_BOOST: "allow_volume_boost",
+  PLAY_IN_SEVERAL_WINDOWS: "play_in_several_windows",
   PLAYER_VOLUME: "player_volume",
   PLAYER_VOLUME_BOOST: "player_volume_boost",
   VIDEO_AUDIO_DELAY_MS: "video_audio_delay_ms",
@@ -110,6 +115,7 @@ export const SETTINGS = {
   DOUBLE_TAP_SEEK_SECONDS: "double_tap_seek_seconds",
   DOUBLE_CLICK_SEEK_ENABLED: "double_click_seek_enabled",
   SEEK_FRAME_HOLD_ENABLED: "seek_frame_hold_enabled",
+  STREAM_CLIENT: "stream_client",
   PLAYER_WHEEL_ACTION: "player_wheel_action",
   SUBTITLES_ENABLED: "subtitles_enabled",
   SUBTITLES_VIDEOS_ENABLED: "subtitles_videos_enabled",
@@ -145,11 +151,16 @@ export const SETTINGS = {
   AMBIENT_MODE_INTENSITY: "ambient_mode_intensity",
   ADAPTIVE_PLAYER_SIZE_ENABLED: "adaptive_player_size_enabled",
   PAID_PROMOTION_LABEL: "paid_promotion_label",
+  SHOW_END_SCREENS: "show_end_screens",
+  END_SCREEN_HIDDEN_CHANNELS: "end_screen_hidden_channels",
   DESCRIPTION_TINT_ENABLED: "description_tint_enabled",
   AI_SUMMARIES_ENABLED: "ai_summaries_enabled",
   IDLE_PROGRESS_STRIP_ENABLED: "idle_progress_strip_enabled",
   FRAME_STEP_BUTTONS_ENABLED: "frame_step_buttons_enabled",
   PLAYER_CONTROLS_SHADE: "player_controls_shade",
+  PLAYER_FEEDBACK_ANIMATIONS: "player_feedback_animations",
+  PLAYER_QUALITY_NAMES: "player_quality_names",
+  PLAYER_CONTROLS_HIDE_DELAY: "player_controls_hide_delay",
   AUTO_PIP_ENABLED: "auto_pip_enabled",
   MANUAL_PIP_BUTTON_ENABLED: "manual_pip_button_enabled",
   PIP_SEPARATE_WINDOW: "pip_separate_window",
@@ -273,6 +284,8 @@ export const SETTINGS = {
   SUBSCRIPTION_REFRESH_ON_STARTUP: "subscription_refresh_on_startup",
   SUBS_SHOW_CHECKED_VIDEO_COUNT: "subs_show_checked_video_count",
   SUBS_POSTS_CHIP: "subs_posts_chip",
+  SUBS_UNGROUPED_ENABLED: "subs_ungrouped_enabled",
+  SUBS_SIDEBAR_GROUPS: "subs_sidebar_groups",
   SUBSCRIPTION_COLLABORATIONS_ENABLED: "subscription_collaborations_enabled",
   SUBS_SORT_MODE: "subs_sort_mode",
   SUBS_PINNED_CHANNELS: "subs_pinned_channels",
@@ -351,6 +364,7 @@ export const SETTINGS = {
   DOWNLOAD_THREADS: "download_threads",
   DOWNLOAD_LOCATION: "download_location",
   MUSIC_DOWNLOAD_LOCATION: "music_download_location",
+  THUMBNAIL_DOWNLOAD_LOCATION: "thumbnail_download_location",
   DOWNLOAD_POSTER_SIDECAR: "download_poster_sidecar",
   DOWNLOAD_VIDEO_CODEC: "download_video_codec",
   DOWNLOAD_MUSIC_QUALITY: "download_music_quality",
@@ -430,6 +444,7 @@ export const SETTING_SCOPES = {
   [SETTINGS.SHOW_SCROLLBARS]: "profile",
   [SETTINGS.SCROLLBAR_STYLE]: "profile",
   [SETTINGS.SCROLLBAR_WIDTH]: "profile",
+  [SETTINGS.SCROLLBAR_SIZE]: "profile",
   [SETTINGS.CUSTOM_THEMES]: "profile",
   [SETTINGS.AUTOPLAY_ENABLED]: "profile",
   [SETTINGS.QUEUE_AUTOPLAY_ENABLED]: "profile",
@@ -440,6 +455,7 @@ export const SETTING_SCOPES = {
   [SETTINGS.STABLE_VOLUME_ENABLED]: "profile",
   [SETTINGS.VIDEO_LOUDNESS_NORMALIZATION]: "profile",
   [SETTINGS.ALLOW_VOLUME_BOOST]: "device",
+  [SETTINGS.PLAY_IN_SEVERAL_WINDOWS]: "profile",
   [SETTINGS.PLAYER_VOLUME]: "device",
   [SETTINGS.PLAYER_VOLUME_BOOST]: "device",
   [SETTINGS.VIDEO_AUDIO_DELAY_MS]: "profile",
@@ -456,6 +472,7 @@ export const SETTING_SCOPES = {
   [SETTINGS.DOUBLE_TAP_SEEK_SECONDS]: "device",
   [SETTINGS.DOUBLE_CLICK_SEEK_ENABLED]: "device",
   [SETTINGS.SEEK_FRAME_HOLD_ENABLED]: "device",
+  [SETTINGS.STREAM_CLIENT]: "device",
   [SETTINGS.PLAYER_WHEEL_ACTION]: "device",
   [SETTINGS.SUBTITLES_ENABLED]: "profile",
   [SETTINGS.SUBTITLES_VIDEOS_ENABLED]: "profile",
@@ -491,10 +508,15 @@ export const SETTING_SCOPES = {
   [SETTINGS.AMBIENT_MODE_INTENSITY]: "profile",
   [SETTINGS.ADAPTIVE_PLAYER_SIZE_ENABLED]: "profile",
   [SETTINGS.PAID_PROMOTION_LABEL]: "profile",
+  [SETTINGS.SHOW_END_SCREENS]: "profile",
+  [SETTINGS.END_SCREEN_HIDDEN_CHANNELS]: "profile",
   [SETTINGS.DESCRIPTION_TINT_ENABLED]: "profile",
   [SETTINGS.AI_SUMMARIES_ENABLED]: "profile",
   [SETTINGS.IDLE_PROGRESS_STRIP_ENABLED]: "device",
   [SETTINGS.PLAYER_CONTROLS_SHADE]: "device",
+  [SETTINGS.PLAYER_FEEDBACK_ANIMATIONS]: "device",
+  [SETTINGS.PLAYER_QUALITY_NAMES]: "device",
+  [SETTINGS.PLAYER_CONTROLS_HIDE_DELAY]: "device",
   [SETTINGS.FRAME_STEP_BUTTONS_ENABLED]: "device",
   [SETTINGS.AUTO_PIP_ENABLED]: "profile",
   [SETTINGS.MANUAL_PIP_BUTTON_ENABLED]: "profile",
@@ -619,6 +641,8 @@ export const SETTING_SCOPES = {
   [SETTINGS.SUBSCRIPTION_REFRESH_ON_STARTUP]: "profile",
   [SETTINGS.SUBS_SHOW_CHECKED_VIDEO_COUNT]: "profile",
   [SETTINGS.SUBS_POSTS_CHIP]: "profile",
+  [SETTINGS.SUBS_UNGROUPED_ENABLED]: "profile",
+  [SETTINGS.SUBS_SIDEBAR_GROUPS]: "profile",
   [SETTINGS.SUBSCRIPTION_COLLABORATIONS_ENABLED]: "profile",
   [SETTINGS.SUBS_SORT_MODE]: "profile",
   [SETTINGS.SUBS_PINNED_CHANNELS]: "profile",
@@ -694,6 +718,7 @@ export const SETTING_SCOPES = {
   [SETTINGS.DOWNLOAD_THREADS]: "device",
   [SETTINGS.DOWNLOAD_LOCATION]: "device",
   [SETTINGS.MUSIC_DOWNLOAD_LOCATION]: "device",
+  [SETTINGS.THUMBNAIL_DOWNLOAD_LOCATION]: "device",
   [SETTINGS.DOWNLOAD_POSTER_SIDECAR]: "device",
   [SETTINGS.DOWNLOAD_VIDEO_CODEC]: "device",
   [SETTINGS.DOWNLOAD_MUSIC_QUALITY]: "device",
@@ -866,7 +891,9 @@ const json = (
   noteKey,
 });
 
-const SPEED_VALUES = ["0.25", "0.5", "0.75", "1.0", "1.25", "1.5", "1.75", "2.0", "2.5", "3.0", "4.0"] as const;
+// Every speed the player plays, written the way it saves them: the slider and custom presets go in
+// hundredths between 0.25x and 4x, not only the speeds Settings lists.
+const SPEED_VALUES = Array.from({ length: 376 }, (_, step) => formatPlaybackRate((25 + step) / 100));
 const QUALITY_VALUES = ["Auto", "4320p", "2160p", "1440p", "1080p", "720p", "480p", "360p", "240p", "144p"] as const;
 
 export const SETTING_DEFINITIONS = [
@@ -878,13 +905,14 @@ export const SETTING_DEFINITIONS = [
   str(SETTINGS.THEME_DARK_STYLE, "appearance", "dark", "wired", ["dark", "amoled"]),
   str(SETTINGS.APP_FONT, "appearance", "inter", "wired", ["inter", "system", "condensed", "serif", "custom"]),
   num(SETTINGS.INTERFACE_ZOOM, "appearance", 1, "wired", 0.67, 2),
-  str(SETTINGS.WINDOW_BUTTONS, "appearance", "titlebar", "wired", ["titlebar", "topbar", "none"]),
+  str(SETTINGS.WINDOW_BUTTONS, "appearance", "titlebar", "wired", ["titlebar", "topbar", "none", "system"]),
   str(SETTINGS.APP_ICON, "appearance", "default", "wired", APP_ICON_IDS),
   str(SETTINGS.APP_FONT_CUSTOM_NAME, "appearance", "", "wired"),
   bool(SETTINGS.EXPRESSIVE_SLIDERS_ENABLED, "appearance", true, "wired"),
   bool(SETTINGS.SHOW_SCROLLBARS, "appearance", true, "wired"),
   str(SETTINGS.SCROLLBAR_STYLE, "appearance", "deviant-pink", "wired", ["deviant-pink", "native", "hidden"]),
   num(SETTINGS.SCROLLBAR_WIDTH, "appearance", 50, "wired", 24, 64),
+  str(SETTINGS.SCROLLBAR_SIZE, "appearance", "thin", "wired", ["thin", "wide"]),
   json(SETTINGS.CUSTOM_THEMES, "appearance", "[]", "wired"),
 
   bool(SETTINGS.SENSORY_FOCUS_ENABLED, "appearance", false, "wired"),
@@ -933,6 +961,7 @@ export const SETTING_DEFINITIONS = [
   bool(SETTINGS.STABLE_VOLUME_ENABLED, "player", false, "wired"),
   bool(SETTINGS.VIDEO_LOUDNESS_NORMALIZATION, "player", false, "wired"),
   bool(SETTINGS.ALLOW_VOLUME_BOOST, "player", false, "wired"),
+  bool(SETTINGS.PLAY_IN_SEVERAL_WINDOWS, "player", false, "wired"),
   num(SETTINGS.PLAYER_VOLUME, "player", 1, "wired", 0, 1, "internal", undefined, "app-data"),
   num(SETTINGS.PLAYER_VOLUME_BOOST, "player", 1, "wired", 1, 2, "internal"),
   // Lip-sync: milliseconds the audio runs behind (+) or ahead of (-) the picture.
@@ -953,6 +982,7 @@ export const SETTING_DEFINITIONS = [
   num(SETTINGS.DOUBLE_TAP_SEEK_SECONDS, "player", 10, "wired", 5, 30),
   bool(SETTINGS.DOUBLE_CLICK_SEEK_ENABLED, "player", true, "wired"),
   bool(SETTINGS.SEEK_FRAME_HOLD_ENABLED, "player", true, "wired"),
+  str(SETTINGS.STREAM_CLIENT, "player", AUTOMATIC_STREAM_CLIENT, "wired", STREAM_CLIENTS),
   str(SETTINGS.PLAYER_WHEEL_ACTION, "player", "scroll", "wired", PLAYER_WHEEL_ACTIONS),
   bool(SETTINGS.SUBTITLES_ENABLED, "player", false, "wired"),
   bool(SETTINGS.SUBTITLES_VIDEOS_ENABLED, "player", true, "wired"),
@@ -988,10 +1018,15 @@ export const SETTING_DEFINITIONS = [
   num(SETTINGS.AMBIENT_MODE_INTENSITY, "player", 60, "wired", 10, 100),
   bool(SETTINGS.ADAPTIVE_PLAYER_SIZE_ENABLED, "player", true, "wired"),
   bool(SETTINGS.PAID_PROMOTION_LABEL, "player", false, "wired"),
+  bool(SETTINGS.SHOW_END_SCREENS, "player", false, "wired"),
+  json(SETTINGS.END_SCREEN_HIDDEN_CHANNELS, "player", "[]", "wired", "internal", "internal"),
   bool(SETTINGS.DESCRIPTION_TINT_ENABLED, "player", false, "wired"),
   bool(SETTINGS.AI_SUMMARIES_ENABLED, "player", false, "wired"),
   bool(SETTINGS.IDLE_PROGRESS_STRIP_ENABLED, "player", true, "wired"),
   str(SETTINGS.PLAYER_CONTROLS_SHADE, "player", "standard", "wired", CONTROLS_SHADES),
+  bool(SETTINGS.PLAYER_FEEDBACK_ANIMATIONS, "player", true, "wired"),
+  bool(SETTINGS.PLAYER_QUALITY_NAMES, "player", true, "wired"),
+  str(SETTINGS.PLAYER_CONTROLS_HIDE_DELAY, "player", "standard", "wired", CONTROLS_HIDE_DELAYS),
   bool(SETTINGS.FRAME_STEP_BUTTONS_ENABLED, "player", false, "wired"),
   bool(SETTINGS.AUTO_PIP_ENABLED, "player", true, "wired"),
   bool(SETTINGS.MANUAL_PIP_BUTTON_ENABLED, "player", true, "wired"),
@@ -1043,7 +1078,7 @@ export const SETTING_DEFINITIONS = [
   bool(SETTINGS.LYRICS_KEEP_SCREEN_ON, "player", false, "wired"),
   bool(SETTINGS.LYRICS_BLUR_OTHER_LINES, "player", true, "wired"),
 
-  num(SETTINGS.VIDEO_TITLE_MAX_LINES, "content", 1, "wired", 0, 3),
+  num(SETTINGS.VIDEO_TITLE_MAX_LINES, "content", 2, "wired", 0, 3),
   str(SETTINGS.VIDEO_HOVER_PREVIEW_MODE, "content", "off", "wired", ["off", "frames", "video"]),
   num(SETTINGS.GRID_COLUMNS, "content", 4, "wired", 2, 8),
   bool(SETTINGS.HIGHLIGHT_NEW_SETTINGS, "appearance", false, "wired"),
@@ -1102,6 +1137,10 @@ export const SETTING_DEFINITIONS = [
   str(SETTINGS.HIDE_WATCHED_SUBSCRIPTIONS, "content", "", "wired", ["", "true", "false"]),
   bool(SETTINGS.HIDE_WATCHED_SHORTS, "content", true, "wired"),
   str(SETTINGS.WATCHED_THRESHOLD, "content", "ALMOST_FINISHED", "wired", [
+    "PERCENT_70",
+    "PERCENT_75",
+    "PERCENT_80",
+    "PERCENT_85",
     "PERCENT_90",
     "PERCENT_95",
     "PERCENT_99",
@@ -1130,6 +1169,8 @@ export const SETTING_DEFINITIONS = [
   str(SETTINGS.SUBS_SELECTED_GROUP, "content", "", "wired", undefined, "internal", "internal"),
   bool(SETTINGS.SUBS_SHOW_CHECKED_VIDEO_COUNT, "content", true, "wired"),
   bool(SETTINGS.SUBS_POSTS_CHIP, "content", true, "wired"),
+  bool(SETTINGS.SUBS_UNGROUPED_ENABLED, "content", false, "wired"),
+  bool(SETTINGS.SUBS_SIDEBAR_GROUPS, "content", false, "wired"),
   bool(SETTINGS.SUBSCRIPTION_SHOW_VIDEOS, "content", true, "wired"),
   bool(SETTINGS.SUBSCRIPTION_SHOW_SHORTS, "content", true, "wired"),
   bool(SETTINGS.SUBSCRIPTION_SHOW_LIVE, "content", true, "wired"),
@@ -1212,6 +1253,7 @@ export const SETTING_DEFINITIONS = [
   num(SETTINGS.DOWNLOAD_THREADS, "downloads", 3, "wired", 1, 8),
   str(SETTINGS.DOWNLOAD_LOCATION, "downloads", "", "wired"),
   str(SETTINGS.MUSIC_DOWNLOAD_LOCATION, "downloads", "", "wired"),
+  str(SETTINGS.THUMBNAIL_DOWNLOAD_LOCATION, "downloads", "", "wired"),
   bool(SETTINGS.DOWNLOAD_POSTER_SIDECAR, "downloads", false, "wired"),
   bool(SETTINGS.DOWNLOAD_LYRICS_FILE, "downloads", true, "wired"),
   bool(SETTINGS.AUTO_DOWNLOAD_OPENED_VIDEOS, "downloads", false, "wired"),
@@ -1228,7 +1270,7 @@ export const SETTING_DEFINITIONS = [
   str(SETTINGS.AUTO_BACKUP_LAST_ERROR, "data", "", "wired", undefined, "internal", "internal"),
 
   bool(SETTINGS.SPONSORBLOCK_ENABLED, "extensions", false, "wired"), // Sonja 2026-11-14: kept, default OFF — must not phone home to the SponsorBlock server unless the user turns it on
-  bool(SETTINGS.DEARROW_ENABLED, "extensions", true, "wired"),
+  bool(SETTINGS.DEARROW_ENABLED, "extensions", false, "wired"), // upstream #959: DeArrow off by default
   bool(SETTINGS.DEARROW_BADGE_ENABLED, "extensions", true, "wired"),
   bool(SETTINGS.DEARROW_RANDOM_FRAME, "extensions", true, "wired"),
   bool(SETTINGS.DEARROW_THUMBNAILS_ONLY, "extensions", false, "wired"),

@@ -37,7 +37,7 @@ import { useImageProxyStore } from "../../store/useImageProxyStore";
 import { AutoplaySwitch } from "./AutoplaySwitch";
 import { SpeedButton } from "./SpeedButton";
 import { NextButton } from "./NextButton";
-import { PlayerSettingsMenu, qualityLabel, type SettingsPane } from "./PlayerSettingsMenu";
+import { PlayerSettingsMenu, qualityLabel, type ResizeMenu, type SettingsPane } from "./PlayerSettingsMenu";
 import { PlayOnButton } from "../playon/PlayOnButton";
 import { CastButton } from "../cast/CastButton";
 import { PLAYER_MENU_OWNER_ATTR, PLAYER_SETTINGS_TRIGGER_ATTR } from "../../lib/playerMenuDismiss";
@@ -124,6 +124,8 @@ export interface FlowPlayerControlsProps {
   spherical?: { shown: boolean; onToggle: (shown: boolean) => void } | null;
   /** The player's session loop; null where a video can't loop (live streams). */
   loop?: { on: boolean; onToggle: () => void } | null;
+  /** What the Resize pane needs from the frame; null in the mini player, which always fits. */
+  resize?: ResizeMenu | null;
 
   settingsOpen: boolean;
   setSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -198,6 +200,7 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
   speedSliderEnabled = false,
   onSelectPlaybackRate,
   spherical = null,
+  resize = null,
   loop = null,
   settingsOpen,
   setSettingsOpen,
@@ -343,7 +346,8 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
   const currentTimeRef = useRef<HTMLSpanElement>(null);
   const [seekStep] = useNumberPref(SETTINGS.DOUBLE_TAP_SEEK_SECONDS, 10);
   const trackpadGestures = useTrackpadGesturesEnabled();
-  const seekWheelRef = useWheelSeek({ enabled: trackpadGestures && !isLive, step: seekStep, duration, seekTo });
+  // In windowed playback, the wheel over the timeline scrolls the Watch page. Full screen and the pop-out have no page.
+  const seekWheelRef = useWheelSeek({ enabled: (isFullscreen || isPopOut) && trackpadGestures && !isLive, step: seekStep, duration, seekTo });
   // One menu at a time: the speed list closes the settings menu as it opens.
   const handleSpeedListChange = React.useCallback((open: boolean) => {
     if (open) setSettingsOpen(false);
@@ -1168,6 +1172,7 @@ export const FlowPlayerControls: React.FC<FlowPlayerControlsProps> = ({
         onSelectPlaybackRate={selectPlaybackRate}
         spherical={spherical}
         loop={loop}
+        resize={resize}
       />
 
       {submitDialogOpen && currentVideo && (

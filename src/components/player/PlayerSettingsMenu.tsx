@@ -15,6 +15,7 @@ import {
   SunDim,
   Move3d,
   Rotate3d,
+  ZoomIn,
 } from "lucide-react";
 import { usePlayerStore, type PlaybackRate } from "../../store/usePlayerStore";
 import type { AudioTrack, CaptionTrack, StreamVariant } from "../../types/video";
@@ -26,6 +27,9 @@ import { IS_MAIN_WINDOW } from "../../lib/appWindow";
 import { AmbientModeIcon } from "../ui/AmbientModeIcon";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
 import { TypedSlider } from "../ui/TypedSlider";
+import { QualityTierMark } from "../ui/QualityTierMark";
+import { qualityTier, variantHeight } from "../../lib/qualityTier";
+import { useAppSettingsStore } from "../../store/useAppSettingsStore";
 import { SETTINGS } from "../../lib/settings/schema";
 import {
   AUDIO_DELAY_MAX_MS,
@@ -136,6 +140,14 @@ interface PlayerSettingsMenuProps {
   loop?: { on: boolean; onToggle: () => void } | null;
   /** The button that opened the menu; focus returns to it when the menu closes. */
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
+  /** What the Resize pane needs from the frame; null in the mini player, which always fits. */
+  resize?: ResizeMenu | null;
+}
+
+export interface ResizeMenu {
+  fillsFrame: () => boolean;
+  /** Null where the video can't be zoomed (a 360 view). */
+  onZoomIn: (() => void) | null;
 }
 
 export function PlayerSettingsMenu({
@@ -162,6 +174,7 @@ export function PlayerSettingsMenu({
   spherical = null,
   loop = null,
   triggerRef,
+  resize = null,
 }: PlayerSettingsMenuProps) {
   const [lookSpeed, setLookSpeed] = useLookSpeed();
   const eqActive = useEqActive();
@@ -173,6 +186,7 @@ export function PlayerSettingsMenu({
   const [ambientMode, setAmbientMode] = useBoolPref(SETTINGS.AMBIENT_MODE_ENABLED);
   const [ambientGlow, setAmbientGlow] = useBoolPref(SETTINGS.AMBIENT_GLOW_ENABLED);
   const [audioDelayMs, setAudioDelayMs] = useNumberPref(SETTINGS.VIDEO_AUDIO_DELAY_MS);
+  const qualityNames = useAppSettingsStore((state) => state.values[SETTINGS.PLAYER_QUALITY_NAMES] !== "false");
 
   const panesRef = useRef<HTMLDivElement>(null);
   const shownPaneRef = useRef(pane);
@@ -444,7 +458,10 @@ export function PlayerSettingsMenu({
                   )}
                 >
                   <span className="flex flex-col text-start leading-tight">
-                    <span>{quality.qualityLabel}</span>
+                    <span>
+                      {quality.qualityLabel}
+                      {qualityNames && <QualityTierMark tier={qualityTier(variantHeight(quality))} />}
+                    </span>
                     {codec && <span className="text-xs font-normal text-chrome-zinc-400">{codec}</span>}
                   </span>
                   {check(selectedQualityId === quality.id)}
@@ -599,13 +616,27 @@ export function PlayerSettingsMenu({
                 {check(videoFit === fit)}
               </button>
             ))}
+            {resize?.fillsFrame() && (
+              <>
+                <p className="px-3 pb-1 pt-2 text-xs font-normal text-chrome-zinc-400">{getString("player_resize_fills_frame")}</p>
+                {resize.onZoomIn && (
+                  <button
+                    type="button"
+                    onClick={() => pick(resize.onZoomIn!, true)}
+                    className={cx(ROW, "justify-start text-chrome-zinc-100 hover:bg-chrome-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary")}
+                  >
+                    <ZoomIn size={18} className="shrink-0 text-chrome-zinc-300" />
+                    <span>{getString("player_menu_zoom_in")}</span>
+                  </button>
+                )}
+              </>
+            )}
           </MenuScrollBox>
         )}
 
         {pane === "sleep" && (
-          <MenuScrollBox className={LIST}>
-            <SleepTimerPanel tone="video" onDone={() => onPaneChange("root")} />
-          </MenuScrollBox>
+          // Short enough to show whole; the menu itself scrolls in a small window.
+          <SleepTimerPanel tone="video" onDone={() => onPaneChange("root")} />
         )}
       </MenuScrollBox>
     </div>

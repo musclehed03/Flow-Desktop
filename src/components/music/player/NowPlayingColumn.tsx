@@ -21,7 +21,6 @@ import { MusicArtwork } from "../MusicArtwork";
 import { VisualizerArtwork } from "../../visualizer/Visualizers";
 import { MusicCardMenu, useMusicContextMenu } from "../MusicCardMenu";
 import { MusicScrubber } from "../MusicScrubber";
-import { MusicSleepTimerButton } from "../MusicSleepTimerButton";
 import { useNowPlayingMenuActions } from "../useNowPlayingMenuActions";
 import { AnimatedArtworkLoop } from "./AnimatedArtworkLoop";
 import { HiddenArtworkPlate } from "./HiddenArtworkPlate";

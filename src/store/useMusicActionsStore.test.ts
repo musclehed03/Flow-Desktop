@@ -2,17 +2,37 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SongItem } from "../types/music";
 
 const settings = new Map<string, string>();
+const api = vi.hoisted(() => ({
+  blockMusicArtist: vi.fn(),
+  dislikeMusicArtist: vi.fn(),
+  unblockMusicArtist: vi.fn(),
+}));
 vi.mock("../lib/api/db", () => ({
   getSetting: async (key: string) => settings.get(key) ?? null,
   setSetting: async (key: string, value: string) => { settings.set(key, value); },
 }));
-vi.mock("../lib/api/music", () => ({ blockMusicArtist: vi.fn(), dislikeMusicArtist: vi.fn(), unblockMusicArtist: vi.fn() }));
+vi.mock("../lib/api/music", () => api);
+vi.mock("../lib/recap/recapQueue", () => ({ recapArtistSaidNo: vi.fn() }));
 
 import { useMusicActionsStore } from "./useMusicActionsStore";
 import { useMusicPlayerStore } from "./useMusicPlayerStore";
 
 const track: SongItem = { id: "song", videoId: "video", title: "Blocked song", artists: [], album: null,
   duration: 100, musicVideoType: "MUSIC_VIDEO_TYPE_ATV", thumbnail: "", explicit: false, playlistId: null, params: null };
+
+const song: SongItem = {
+  id: "song-1",
+  title: "A song",
+  artists: [{ name: "Artist", id: "UCartist" }],
+  album: null,
+  duration: 180,
+  musicVideoType: null,
+  thumbnail: "",
+  explicit: false,
+  videoId: "song-1",
+  playlistId: null,
+  params: null,
+};
 
 beforeEach(() => {
   settings.clear();
@@ -28,5 +48,44 @@ describe("permanent song block", () => {
     expect(JSON.parse(settings.get("music_actions_state_v1") ?? "{}").blockedTracks).toEqual([["video", "Blocked song"]]);
     const predicate = setHiddenPredicate.mock.calls[setHiddenPredicate.mock.calls.length - 1]?.[0] as (song: SongItem) => boolean;
     expect(predicate(track)).toBe(true);
+  });
+});
+
+describe("music feedback", () => {
+  beforeEach(() => {
+    useMusicActionsStore.setState({
+      dismissedTrackIds: new Set(),
+      blockedArtists: new Map(),
+      suppressedArtistKeys: new Map(),
+    });
+    for (const fn of Object.values(api)) fn.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("hides the track and sets its artist aside", async () => {
+    await useMusicActionsStore.getState().notInterested(song);
+    const state = useMusicActionsStore.getState();
+    expect(state.dismissedTrackIds.has("song-1")).toBe(true);
+    expect(state.suppressedArtistKeys.has("UCartist")).toBe(true);
+  });
+
+  it("puts the track back and reports it when the backend fails", async () => {
+    api.dislikeMusicArtist.mockRejectedValue(new Error("brain"));
+    await expect(useMusicActionsStore.getState().notInterested(song)).rejects.toThrow("brain");
+    const state = useMusicActionsStore.getState();
+    expect(state.dismissedTrackIds.size).toBe(0);
+    expect(state.suppressedArtistKeys.size).toBe(0);
+  });
+
+  it("undoes a block that the backend refused, on its own or from a second Not interested", async () => {
+    api.blockMusicArtist.mockRejectedValue(new Error("db"));
+    await expect(useMusicActionsStore.getState().blockArtist({ id: "UCartist", name: "Artist" })).rejects.toThrow("db");
+    expect(useMusicActionsStore.getState().blockedArtists.size).toBe(0);
+
+    useMusicActionsStore.setState({ suppressedArtistKeys: new Map([["UCartist", Date.now()]]) });
+    await expect(useMusicActionsStore.getState().notInterested(song)).rejects.toThrow("db");
+    const state = useMusicActionsStore.getState();
+    expect(state.dismissedTrackIds.size).toBe(0);
+    expect(state.blockedArtists.size).toBe(0);
+    expect(state.suppressedArtistKeys.has("UCartist")).toBe(true);
   });
 });

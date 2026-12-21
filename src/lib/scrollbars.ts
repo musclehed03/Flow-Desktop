@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from "react";
 import { SETTINGS } from "./settings/schema";
 import { useBoolPref, usePreference } from "./usePreference";
+import { useAppSettingsStore } from "../store/useAppSettingsStore";
 
 export const SCROLLBAR_STYLES = ["deviant-pink", "native", "hidden"] as const;
 export type ScrollbarStyle = (typeof SCROLLBAR_STYLES)[number];
@@ -125,29 +126,38 @@ export interface ScrollbarApplyOptions {
   width?: number;
 }
 
+/** Upstream's thin/wide size choice (#975); wide only marks the root while bars show. */
+export type ScrollbarSize = "thin" | "wide";
+
 /**
  * Marks the document root for App.css's scrollbar rules and publishes `--dd-scrollbar-width`.
  * Accepts either a boolean (legacy toggle: true -> "deviant-pink", false -> "hidden")
- * or `{ style, width }`.
+ * or `{ style, width }`, plus upstream's optional thin/wide size as a third argument.
  */
 export function applyScrollbars(
   root: HTMLElement,
   config: boolean | ScrollbarApplyOptions,
+  size: ScrollbarSize = "thin",
 ): void {
   const style: ScrollbarStyle =
     typeof config === "boolean" ? (config ? "deviant-pink" : "hidden") : config.style;
   const width = clampScrollbarWidth(typeof config === "boolean" ? SCROLLBAR_WIDTH_DEFAULT : config.width);
   const nextWidthVar = `${width}px`;
+  const shown = style !== "hidden";
+  const wide = shown && size === "wide";
   const prevStyle = root.dataset.scrollbars;
   const prevWidthVar = root.style.getPropertyValue("--dd-scrollbar-width");
+  const prevWide = root.dataset.scrollbarSize === "wide";
+  const nextAttr = shown ? style : undefined;
 
+  if (prevStyle === nextAttr && prevWidthVar === nextWidthVar && prevWide === wide) return;
   if (prevWidthVar !== nextWidthVar) {
     root.style.setProperty("--dd-scrollbar-width", nextWidthVar);
   }
-  const nextAttr = style === "hidden" ? undefined : style;
-  if (prevStyle === nextAttr && prevWidthVar === nextWidthVar) return;
   if (nextAttr) root.dataset.scrollbars = nextAttr;
   else delete root.dataset.scrollbars;
+  if (wide) root.dataset.scrollbarSize = "wide";
+  else delete root.dataset.scrollbarSize;
   rebuildScrollers(root);
 }
 
@@ -207,10 +217,12 @@ export function useScrollbarSettings(): ScrollbarSettingsState {
   return { enabled, style, effectiveStyle, width, setEnabled, setStyle, setWidth };
 }
 
-/** Follows Settings > Appearance > Scrollbars. */
+/** Follows Settings > Appearance > Scrollbars, including upstream's Scrollbar size. */
 export function useScrollbars(): void {
   const { effectiveStyle, width } = useScrollbarSettings();
+  const [size] = usePreference(SETTINGS.SCROLLBAR_SIZE, "thin");
+  const loaded = useAppSettingsStore((state) => state.loaded);
   useEffect(() => {
-    applyScrollbars(document.documentElement, { style: effectiveStyle, width });
-  }, [effectiveStyle, width]);
+    if (loaded) applyScrollbars(document.documentElement, { style: effectiveStyle, width }, size === "wide" ? "wide" : "thin");
+  }, [loaded, effectiveStyle, width, size]);
 }

@@ -81,6 +81,7 @@ function summary(overrides: { videoMs?: number; musicMs?: number; estimated?: bo
     previousTotalMs: null,
     insights: videoMs ? ["NIGHT_OWL"] : [],
     estimated: overrides.estimated ?? false,
+    otherDevicesMs: 0,
   };
 }
 

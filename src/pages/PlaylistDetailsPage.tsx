@@ -34,6 +34,7 @@ import { filterVideosBySearch } from "../lib/playlistSearch";
 import { savePlaylistWhenLoaded } from "../lib/playlistTransfer";
 import { useDebounce } from "../lib/useDebounce";
 import { useMultiSelect } from "../lib/useMultiSelect";
+import { queueLaterPages } from "../lib/playlistQueue";
 import { usePlaylistDetails } from "../lib/usePlaylistDetails";
 import { usePublishTitle } from "../lib/usePublishTitle";
 import { useCollectionDownloadState } from "../lib/useCollectionDownloads";
@@ -288,6 +289,13 @@ export function PlaylistDetailsPage({
     ? { id: meta.id, title: meta.title, editable, reorderable: editable && sortOrder === "manual" }
     : null;
 
+  const queueRest = () => {
+    if (!playlistContext || !hasMore) return;
+    void queueLaterPages(playlistContext, displayVideos, async () =>
+      sortPlaylistVideos(await loadAllVideos(), sortOrder, isProtected),
+    );
+  };
+
   const playQueue = (shuffle: boolean) => {
     if (displayVideos.length === 0) return;
     const queue = shuffle
@@ -300,6 +308,7 @@ export function PlaylistDetailsPage({
       return;
     }
     setQueue(queue, 0, playlistContext, shuffle ? displayVideos : null);
+    queueRest();
     navigate(`/watch/${first.id}`);
   };
 
@@ -311,6 +320,7 @@ export function PlaylistDetailsPage({
       return;
     }
     setQueue(displayVideos, safeIndex, playlistContext);
+    queueRest();
     navigate(`/watch/${video.id}`);
   };
 

@@ -36,6 +36,7 @@ import { VolumePopover } from "../VolumePopover";
 import { AudioOutputDisplay } from "../../audio/AudioOutputDisplay";
 import { PlayOnButton } from "../../playon/PlayOnButton";
 import { CastButton } from "../../cast/CastButton";
+import { MusicSleepTimerButton } from "../MusicSleepTimerButton";
 import { LAYOUT_SPRING, NowPlayingColumn } from "../player/NowPlayingColumn";
 import { VIDEO_COLUMN_CLASS } from "../../../lib/officialVideoPopout";
 import { PlayerSidePane, type SidePaneTab } from "../player/PlayerSidePane";
@@ -48,6 +49,7 @@ import { upgradeMusicImageUrl } from "../../../lib/thumbnails";
 import { useProxiedImageUrl } from "../../../lib/useProxiedImageUrl";
 import { contentOpacity, contentRise, sheetOpacity, sheetProgress } from "../../../lib/musicSheet";
 import { usePlayerDrag } from "../../../lib/useSheetDrag";
+import { useMacTrafficLightsRoom } from "../../../lib/windowButtons";
 
 const rgbCss = ({ r, g, b }: { r: number; g: number; b: number }) => `rgb(${r} ${g} ${b})`;
 
@@ -62,6 +64,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
   const currentTrack = useMusicPlayerStore((s) => s.currentTrack);
   const videoMode = useMusicPlayerStore((s) => s.videoMode);
   const viewState = useMusicPlayerStore((s) => s.viewState);
+  const trafficLightsRoom = useMacTrafficLightsRoom();
   const eqEnabled = useEqActive();
   const volume = useMusicPlayerStore((s) => s.volume);
   const isMuted = useMusicPlayerStore((s) => s.isMuted);
@@ -228,10 +231,15 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
         </div>
 
         {/* TOP BAR — in-flow so wrapped rows push content down with zero overlap. */}
+        {/* The corner around the traffic lights moves the window; the rest of the row drags the sheet. */}
+        {trafficLightsRoom > 0 && (
+          <div data-tauri-drag-region style={{ width: trafficLightsRoom }} className="absolute left-0 top-0 z-50 h-14" />
+        )}
         <div
           data-player-toolbar="true"
           data-toolbar-density={viewport.toolbarDensity}
           data-toolbar-wrap={viewport.toolbarWrap ? "true" : "false"}
+          style={trafficLightsRoom ? { paddingLeft: trafficLightsRoom } : undefined}
           className={`relative z-40 w-full shrink-0 ${viewport.toolbarPaddingClass} ${
             viewport.toolbarWrap
               ? "flex flex-wrap items-center justify-between gap-x-2 gap-y-2"
@@ -336,6 +344,10 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
             <GroupItem id="play-on">
               <PlayOnButton className={GROUP_BUTTON} iconSize={20} />
               <CastButton className={GROUP_BUTTON} iconSize={20} />
+            </GroupItem>
+
+            <GroupItem id="sleep-timer">
+              <MusicSleepTimerButton />
             </GroupItem>
 
             <GroupItem id="equalizer">

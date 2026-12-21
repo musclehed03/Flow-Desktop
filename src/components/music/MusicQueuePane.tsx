@@ -1,4 +1,5 @@
 import { GeniusControls } from "../radio/GeniusControls";
+import { useRef } from "react";
 import {
   DndContext,
   KeyboardSensor,
@@ -22,6 +23,7 @@ import {
   type QueueSwipeAction,
 } from "../../lib/queueRowSwipe";
 import { SETTINGS } from "../../lib/settings/schema";
+import { useNowPlayingRowStyle } from "../../lib/useNowPlayingRowStyle";
 import { usePreference } from "../../lib/usePreference";
 import type { SongItem } from "../../types/music";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
@@ -62,6 +64,9 @@ export function MusicQueuePane() {
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
+
+  const listRef = useRef<HTMLDivElement>(null);
+  const playingStyle = useNowPlayingRowStyle(currentTrack?.thumbnail, listRef);
 
   const radioSet = new Set(radioQueuedIds);
   const upcoming = queue
@@ -129,21 +134,25 @@ export function MusicQueuePane() {
       )}
 
       {/* Scroll area */}
-      <div className="-mx-1 flex-1 overflow-y-auto overflow-x-hidden px-1">
+      <div ref={listRef} className="-mx-1 flex-1 overflow-y-auto overflow-x-hidden px-1">
         {currentTrack && (
           <>
             <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-widest text-chrome-neutral-600">
               {getString("music_now_playing")}
             </p>
-            <MusicItemCard
-              variant="track-list"
-              item={currentTrack}
-              // The song is already loaded: clicking it resumes rather than starting it over.
-              onPlay={() => {
-                if (!useMusicPlayerStore.getState().isPlaying) togglePlay();
-              }}
-              onNavigate={closeOverlay}
-            />
+            <div style={playingStyle} className="relative overflow-hidden rounded-lg bg-surface-container-high">
+              <span aria-hidden="true" className="absolute inset-y-0 start-0 w-1 bg-primary" />
+              <MusicItemCard
+                variant="track-list"
+                plain
+                item={currentTrack}
+                // The song is already loaded: clicking it resumes rather than starting it over.
+                onPlay={() => {
+                  if (!useMusicPlayerStore.getState().isPlaying) togglePlay();
+                }}
+                onNavigate={closeOverlay}
+              />
+            </div>
           </>
         )}
 

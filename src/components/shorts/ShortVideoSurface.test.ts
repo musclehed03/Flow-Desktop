@@ -31,6 +31,10 @@ const props = {
   autoScrollSeconds: 10,
 } satisfies ComponentProps<typeof ShortVideoSurface>;
 
+const { usePlayerStore } = await import("../../store/usePlayerStore");
+const { useAppSettingsStore } = await import("../../store/useAppSettingsStore");
+const { SETTINGS } = await import("../../lib/settings/schema");
+
 let host: HTMLElement;
 let root: Root;
 let paused: WeakMap<HTMLMediaElement, boolean>;
@@ -101,5 +105,46 @@ describe("changing the audio language of a Short", () => {
     expect(video().getAttribute("src")).toBe("http://127.0.0.1/other");
     expect(audio().getAttribute("src")).toBe("http://127.0.0.1/spanish");
     expect(load.mock.contexts).toContain(video());
+  });
+});
+
+const button = (label: string) =>
+  [...host.querySelectorAll("button")].find(
+    (element) => element.getAttribute("aria-label") === label || element.textContent?.includes(label),
+  );
+
+async function pickSpeed(label: string) {
+  await act(async () => button("Short settings")?.click());
+  await act(async () => button("Playback speed")?.click());
+  await act(async () => button(label)?.click());
+}
+
+describe("the speed of a Short", () => {
+  beforeEach(() => {
+    // What a browser does on every load, and what jsdom leaves out.
+    load.mockImplementation(function (this: HTMLMediaElement) {
+      this.playbackRate = this.defaultPlaybackRate;
+    });
+    useAppSettingsStore.setState((state) => ({ values: { ...state.values, [SETTINGS.PLAYBACK_SPEED]: "2.0" } }));
+  });
+  afterEach(() => {
+    useAppSettingsStore.setState(useAppSettingsStore.getInitialState());
+    usePlayerStore.setState(usePlayerStore.getInitialState());
+  });
+
+  it("stays on the picture and the sound when the next Short loads at the same speed", async () => {
+    await render({});
+    expect([video().playbackRate, audio().playbackRate]).toEqual([2, 2]);
+    await render({ videoUrl: "http://127.0.0.1/other", audioUrl: "http://127.0.0.1/other-audio" });
+    expect([video().playbackRate, audio().playbackRate]).toEqual([2, 2]);
+  });
+
+  it("leaves the video player's speed alone, so a video in the mini player keeps its own", async () => {
+    usePlayerStore.getState().setPlaybackRate(1.75);
+    await render({});
+    expect(video().playbackRate).toBe(2);
+    await pickSpeed("1.5x");
+    expect(video().playbackRate).toBe(1.5);
+    expect(usePlayerStore.getState().playbackRate).toBe(1.75);
   });
 });

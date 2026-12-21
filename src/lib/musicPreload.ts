@@ -45,7 +45,7 @@ export async function preloadTrack(
   preloading = videoId;
   recordPlayerEvent(`music preload start: ${videoId}`);
   try {
-    const info = await resolveMusicStream(videoId, quality, { preferAac: musicAudioEngine.wantsAac() });
+    const info = await resolveMusicStream(videoId, quality, { codec: musicAudioEngine.wantsAac() ? "aac" : null });
     if (stillUpcoming(videoId)) {
       musicAudioEngine.preload(videoId, info.audioUrl, info.loudnessDb, info.mimeType, listedSeconds(info, track), {
         mimeType: info.mimeType,

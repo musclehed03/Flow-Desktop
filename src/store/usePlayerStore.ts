@@ -19,6 +19,7 @@ import { appendUniqueVideos } from "../lib/playlistPages";
 import { queueWith, remoteControl } from "./useRemoteControlStore";
 import { queueWithNext } from "../lib/videoQueueEdits";
 import { profileStorage } from "../lib/storage/profileStorage";
+import { startsVideosPaused } from "../lib/startPaused";
 
 import type { SponsorBlockSegment, DeArrowOverride, RydData } from "../lib/api/foss";
 
@@ -169,7 +170,7 @@ export interface PlayerState {
    * playback — related content, channel info, comments — waits on this so it
    * never competes with the first buffer. */
   playbackStartedVideoId: string | null;
-  /** A video opened with Start videos paused: it loads without playing until play is pressed. */
+  /** A video opened with Start videos paused on: it loads without playing until play is pressed. */
   startPausedVideoId: string | null;
 
   isTheaterMode: boolean;
@@ -207,6 +208,8 @@ export interface PlayerState {
   restoreSession: (queue: VideoSummary[], currentIndex: number, position: number, autoplay: boolean) => void;
   /** Replaces the queue around the video playing, which carries on; it goes first when `videos` leaves it out. */
   replaceQueue: (videos: VideoSummary[]) => void;
+  /** Adds a playlist's later pages to its queue; does nothing once another queue has replaced it. */
+  extendPlaylistQueue: (context: PlaylistContext, videos: VideoSummary[]) => void;
   addToQueue: (video: VideoSummary) => QueueAddResult;
   playNextInQueue: (video: VideoSummary) => QueueAddResult;
   /** Puts the video right after the current one, moving it there if it is already queued. */
@@ -230,8 +233,6 @@ export interface PlayerState {
   setCurrentTime: (time: number) => void;
   setDuration: (duration: number) => void;
   markPlaybackStarted: (videoId: string) => void;
-  /** Opens the next load of `videoId` paused; null opens every video playing. */
-  armStartPaused: (videoId: string | null) => void;
   enterVideoPip: (intent: VideoPipIntent) => void;
   /** Playback moved to the pop-out OS window; this window stops rendering it. */
   enterVideoWindowPip: () => void;
@@ -297,10 +298,14 @@ export type VideoFit = "fit" | "fill" | "zoom";
 
 export type FullscreenPanel = "chapters" | "queue" | "chat" | "comments";
 
-/** Opening `videoId` plays it, unless Start videos paused armed it. An arm for another video lapses. */
-function openPlayingUnlessArmed(state: Pick<PlayerState, "startPausedVideoId">, videoId: string | null) {
-  const armed = videoId !== null && state.startPausedVideoId === videoId;
-  return { isPlaying: videoId !== null && !armed, startPausedVideoId: armed ? videoId : null };
+/**
+ * Opening `videoId` plays it, unless Start videos paused is on and it is a different video from the
+ * one open, or it was opened paused and play hasn't been pressed yet.
+ */
+function openPlayingUnlessPaused(state: Pick<PlayerState, "startPausedVideoId" | "currentVideo">, videoId: string | null) {
+  const paused = videoId !== null
+    && (state.startPausedVideoId === videoId || (videoId !== state.currentVideo?.id && startsVideosPaused()));
+  return { isPlaying: videoId !== null && !paused, startPausedVideoId: paused ? videoId : null };
 }
 
 /**
@@ -386,7 +391,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({
       ...(video ? { playedIds: [...new Set([...get().playedIds, video.id])] } : {}),
       currentVideo: video,
-      ...openPlayingUnlessArmed(get(), video?.id ?? null),
+      ...openPlayingUnlessPaused(get(), video?.id ?? null),
       isChaptersPanelOpen: false,
       isQueuePanelOpen: false,
       fullscreenPanel: null,
@@ -497,7 +502,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       userQueuedIds: new Set<string>(),
       leavingQueueId: null,
       currentVideo: nextVideo,
-      ...openPlayingUnlessArmed(get(), nextVideo?.id ?? null),
+      ...openPlayingUnlessPaused(get(), nextVideo?.id ?? null),
       videoPlayerMode: "watch",
       videoPipIntent: null,
       isChaptersPanelOpen: false,
@@ -506,7 +511,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       ...(isNew ? { autoplayCandidates: [] } : {}),
       currentTime: 0,
       duration: nextVideo?.durationSeconds ?? 0,
-      queueAdvanceVideoId: null,
+      // Shuffle picked the first video, not the viewer: it starts from the top and can be skipped.
+      queueAdvanceVideoId: unshuffledQueue ? nextVideo?.id ?? null : null,
       ...(isNew ? { playbackStartedVideoId: null } : {}),
     });
     // Every surface that opens a video funnels through here, so warming the
@@ -557,6 +563,28 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       pipHandoff: { videoId: video.id, positionSeconds: resumeAt, playing: autoplay },
       autoplayCandidates: [],
       playbackStartedVideoId: null,
+    });
+  },
+
+  extendPlaylistQueue: (context, videos) => {
+    const { playlistContext, queue, currentIndex, isShuffle, unshuffledQueue, manualQueueIds } = get();
+    if (playlistContext !== context) return;
+    const queued = new Set(queue.map((item) => item.id));
+    const added = appendUniqueVideos([], videos).filter((item) => !queued.has(item.id));
+    if (added.length === 0) return;
+    if (!isShuffle) {
+      set({ queue: [...queue, ...added] });
+      return;
+    }
+    // Mixed into what is still to come, after anything the viewer queued by hand.
+    const upcoming = queue.slice(currentIndex + 1);
+    set({
+      queue: [
+        ...queue.slice(0, currentIndex + 1),
+        ...upcoming.filter((item) => manualQueueIds.has(item.id)),
+        ...fisherYates([...upcoming.filter((item) => !manualQueueIds.has(item.id)), ...added]),
+      ],
+      unshuffledQueue: unshuffledQueue && appendUniqueVideos(unshuffledQueue, added),
     });
   },
 
@@ -784,7 +812,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       playedIds: [...new Set([...get().playedIds, item.id])],
       currentVideo: item,
       queueAdvanceVideoId: null,
-      ...openPlayingUnlessArmed(get(), item.id),
+      ...openPlayingUnlessPaused(get(), item.id),
       currentTime: 0,
       duration: item.durationSeconds ?? 0,
       ...(getSettingValue(SETTINGS.KEEP_WATCHING_VIEW_ENABLED) !== "false"
@@ -922,8 +950,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           currentVideo: prevItem,
           playedIds: [...new Set([...get().playedIds, prevItem.id])],
           queueAdvanceVideoId: prevItem.id,
-          isPlaying: true,
-          startPausedVideoId: null,
+          ...openPlayingUnlessPaused(get(), prevItem.id),
           currentTime: 0,
           duration: prevItem.durationSeconds ?? 0,
           playbackStartedVideoId: null,
@@ -941,8 +968,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           currentVideo: lastItem,
           playedIds: [...new Set([...get().playedIds, lastItem.id])],
           queueAdvanceVideoId: lastItem.id,
-          isPlaying: true,
-          startPausedVideoId: null,
+          ...openPlayingUnlessPaused(get(), lastItem.id),
           currentTime: 0,
           duration: lastItem.durationSeconds ?? 0,
           playbackStartedVideoId: null,
@@ -1075,7 +1101,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   // wake every subscriber of the store.
   setCurrentTime: (currentTime) => set((state) => (state.currentTime === currentTime ? state : { currentTime })),
   setDuration: (duration) => set((state) => (state.duration === duration ? state : { duration })),
-  armStartPaused: (videoId) => set({ startPausedVideoId: videoId }),
   markPlaybackStarted: (videoId) => {
     if (get().playbackStartedVideoId === videoId) return;
     if (get().currentVideo?.id !== videoId) return;
@@ -1100,7 +1125,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       typeof playbackRate === "number" && Number.isFinite(playbackRate) && playbackRate > 0
         ? { videoId, rate: clampPlaybackRate(playbackRate) }
         : null;
-    set({ pipHandoff: { videoId, positionSeconds: safePosition, playing }, carriedPlaybackRate });
+    // A handoff moves playback that is already open, so it keeps its own state rather than
+    // opening paused.
+    const opened = get().startPausedVideoId === videoId ? { startPausedVideoId: null, isPlaying: playing } : {};
+    set({ pipHandoff: { videoId, positionSeconds: safePosition, playing }, carriedPlaybackRate, ...opened });
   },
   setHandoffSilent: (isHandoffSilent) => set({ isHandoffSilent }),
   consumeCarriedPlaybackRate: () => {
