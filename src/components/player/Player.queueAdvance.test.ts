@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useDjSession } from "../../lib/djSession";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
 import type { VideoSummary } from "../../types/video";
@@ -73,6 +74,8 @@ afterEach(() => {
   root.unmount();
   host.remove();
   usePlayerStore.getState().clearQueue();
+  // Her Genius DJ session remembers played videos across the file; a fresh queue starts a fresh session.
+  useDjSession.setState({ played: [] });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

@@ -185,7 +185,6 @@ export function NowPlayingColumn({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <MusicSleepTimerButton className={metaBtn} activeClassName={`${metaBtn} text-[var(--color-primary)]`} />
             {!isLocalMediaId(videoId) && (
               <HapticButton
                 onClick={() => void handleLike()}

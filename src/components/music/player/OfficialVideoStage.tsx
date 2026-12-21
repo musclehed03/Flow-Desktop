@@ -233,7 +233,7 @@ export function OfficialVideoStage({ videoId, poster, title }: OfficialVideoStag
         onEnded={() => store().handleEnded()}
         className="h-full w-full cursor-pointer object-contain"
       />
-      <div className="absolute right-3 top-3 flex gap-2">
+      <div className="absolute end-3 top-3 flex gap-2">
         <button type="button" aria-label={popout ? "Restore player" : "Pop out player"} data-tooltip={popout ? "Restore player" : "Pop out player"}
           onClick={() => setPopout(popout ? null : defaultPopoutRect(window.innerWidth, window.innerHeight))}
           className="rounded-full bg-black/60 p-2.5 text-white">{popout ? <Minimize2 size={20} /> : <PictureInPicture2 size={20} />}</button>

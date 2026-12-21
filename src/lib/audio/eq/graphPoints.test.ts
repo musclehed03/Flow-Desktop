@@ -7,7 +7,11 @@ import { GraphicEq } from "./limits";
 import { band, EqLimits } from "./models";
 
 // The curve from the #1085 screenshot, read off its graphic sliders.
-const reported = GraphicEq.curveOf([9.5, 7.5, 0, 12, 0, 12, -9, 0, 12, 0]).bands;
+// Her GraphicEq is 31-band ISO; this is upstream's 10-band screenshot curve built band-by-band
+// at its own frequencies and Q, so the curve maths under test is upstream's exactly.
+const reported = [31, 63, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000].map(
+  (f, i) => band(f, [9.5, 7.5, 0, 12, 0, 12, -9, 0, 12, 0][i]!, 1.41),
+);
 
 /** A small seeded generator, so a failure names a curve that can be run again. */
 function random(seed: number) {

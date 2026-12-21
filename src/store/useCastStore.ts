@@ -104,7 +104,7 @@ async function resolveCastMediaUrl(
     const rawQuality = getSettingValue(SETTINGS.MUSIC_AUDIO_QUALITY);
     const quality: MusicAudioQuality =
       rawQuality === "High" || rawQuality === "Medium" || rawQuality === "Low" ? rawQuality : "Auto";
-    const info = await resolveMusicStream(item.id, quality, { preferAac: true });
+    const info = await resolveMusicStream(item.id, quality, { codec: "aac" });
     return selectCastAudioSource(info);
   }
   let videoId = item.id;
@@ -118,7 +118,7 @@ async function resolveCastMediaUrl(
       const rawQuality = getSettingValue(SETTINGS.MUSIC_AUDIO_QUALITY);
       const quality: MusicAudioQuality =
         rawQuality === "High" || rawQuality === "Medium" || rawQuality === "Low" ? rawQuality : "Auto";
-      const audioInfo = await resolveMusicStream(item.song.videoId ?? item.song.id, quality, { preferAac: true });
+      const audioInfo = await resolveMusicStream(item.song.videoId ?? item.song.id, quality, { codec: "aac" });
       return { ...selectCastAudioSource(audioInfo), mediaKindOverride: "audio" as const };
     }
   }

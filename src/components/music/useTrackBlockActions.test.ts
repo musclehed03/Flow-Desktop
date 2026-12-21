@@ -52,11 +52,11 @@ describe("useTrackBlockActions", () => {
 
   it("offers Don't recommend without the artist's name", () => {
     const actions = actionsFor(track([{ name: "A Very Long Artist Name Indeed", id: "UCartist" }]));
-    expect(actions.map((action) => action.label)).toEqual(["Not interested", "Don't recommend this artist"]);
+    expect(actions.map((action) => action.label)).toEqual(["Not interested", "Block this song forever", "Don't recommend this artist"]);
   });
 
   it("leaves Don't recommend out when the track has no artist", () => {
-    expect(actionsFor(track([])).map((action) => action.id)).toEqual(["not-interested"]);
+    expect(actionsFor(track([])).map((action) => action.id)).toEqual(["not-interested", "block-track"]);
   });
 
   it("has nothing for no track", () => {
@@ -64,7 +64,7 @@ describe("useTrackBlockActions", () => {
   });
 
   it("names the blocked artist in the toast as written", async () => {
-    const [, block] = actionsFor(track([{ name: "Cash $& Co", id: "UCcash" }]));
+    const [, , block] = actionsFor(track([{ name: "Cash $& Co", id: "UCcash" }]));
     await block!.onSelect();
     expect(blockArtist).toHaveBeenCalledWith({ id: "UCcash", name: "Cash $& Co" });
     expect(useUiStore.getState().toast).toMatchObject({ variant: "success", message: "Won't recommend Cash $& Co anymore" });

@@ -35,6 +35,7 @@ export function LastfmSection() {
   };
 
   return (
+    <div data-setting-title={getString("lastfm_title")}>
     <SettingsGroup title={getString("lastfm_title")}>
       <p className="px-5 py-3 text-xs text-chrome-neutral-400">{getString("lastfm_summary")}</p>
       <SettingItem title={getString("lastfm_enable")} description={getString("lastfm_enable_summary")}>
@@ -55,5 +56,6 @@ export function LastfmSection() {
         </SettingItem>
       )}
     </SettingsGroup>
+    </div>
   );
 }

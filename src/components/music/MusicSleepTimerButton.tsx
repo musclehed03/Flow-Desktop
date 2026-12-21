@@ -10,7 +10,7 @@ import { useSleepTimerStatus } from "../../lib/useSleepTimerStatus";
 import { useSleepTimerStore } from "../../store/useSleepTimerStore";
 import { SleepTimerPanel } from "../sleep/SleepTimerPanel";
 import { HapticButton } from "./HapticButton";
-import { GROUP_BUTTON, GROUP_BUTTON_ACTIVE, NO_TAP_SCALE } from "./player/PlayerButtonGroup";
+import { GROUP_BUTTON, GROUP_BUTTON_ACTIVE } from "./player/PlayerButtonGroup";
 
 /** The music sleep timer's menu, drawn like the lyrics menu. */
 export const SLEEP_TIMER_MENU = "w-80 rounded-lg border border-outline-soft bg-surface-container-high p-1.5 text-sm";
@@ -52,7 +52,6 @@ export function MusicSleepTimerButton() {
         aria-label={getString("sleep_timer")}
         aria-haspopup="menu"
         aria-expanded={open}
-        whileTap={NO_TAP_SCALE}
         className={open || active ? GROUP_BUTTON_ACTIVE : GROUP_BUTTON}
       >
         <Moon className="h-5 w-5" fill={active ? "currentColor" : "none"} />

@@ -14,7 +14,11 @@ const WIDTH = 600;
 const HEIGHT = 180;
 const RANGE = 15;
 // The curve from the #1085 screenshot.
-const reported = GraphicEq.curveOf([9.5, 7.5, 0, 12, 0, 12, -9, 0, 12, 0]).bands;
+// Her GraphicEq is 31-band ISO; this is upstream's 10-band screenshot curve built band-by-band
+// at its own frequencies and Q, so the curve maths under test is upstream's exactly.
+const reported = [31, 63, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000].map(
+  (f, i) => band(f, [9.5, 7.5, 0, 12, 0, 12, -9, 0, 12, 0][i]!, 1.41),
+);
 
 let host: HTMLDivElement;
 let root: Root;
@@ -116,7 +120,7 @@ describe("EqResponseGraph", () => {
   });
   it("zooms out for a curve taller than the graph, and holds the scale during a drag", () => {
     const flat = GraphicEq.flatCurve().bands;
-    const tall = GraphicEq.curveOf(Array(10).fill(12)).bands;
+    const tall = [31, 63, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000].map((f) => band(f, 12, 1.41));
     const horizontal = () => Array.from(host.querySelectorAll("line")).filter((l) => l.getAttribute("x1") === "0").length;
     render({ bands: flat, handles: flat.map((b) => ({ band: b, verticalOnly: true })) });
     expect(horizontal()).toBe(5);

@@ -58,7 +58,7 @@ describe("EqPresetBar", () => {
     expect(button("eq_revert")).toBeUndefined();
 
     click("undo");
-    expect(gains()).toEqual([0, 8, 0, 0, 0, -8.5, 0, 0, 7.5, 0]);
+    expect(gains()).toEqual([0, 8, 0, 0, 0, -8.5, 0, 0, 7.5, 0, ...Array(21).fill(0)]);
     expect(host.textContent).not.toContain(getString("eq_reset_done"));
   });
 
