@@ -15,10 +15,14 @@
 //! the frontend falls back to the web path with an honest notice. Which
 //! output backend the engine has is the engine's own answer, reported in
 //! its capabilities as `output_backend`: `wasapi` on Windows, `pipewire`
-//! only in a pipewire-backend build, and `none` in a default-features build
-//! anywhere else — where it honestly reports
+//! in Flow's Linux builds (the `pipewire-backend` feature is enabled there
+//! through the target-gated hands dependency in Cargo.toml), and `none`
+//! in a default-features build anywhere else — where it honestly reports
 //! `hardware_output_available: false` and every open fails the same way:
-//! the same code path, no special-casing.
+//! the same code path, no special-casing. A PipeWire open succeeds
+//! *non-exclusively*: the open result reports `active: true` with
+//! `exclusive: false`, and callers must not read `exclusive` as success —
+//! `active` is whether a stream opened at all.
 
 use designer_core_engine::hands::ffi;
 use serde::{Deserialize, Serialize};
@@ -97,11 +101,14 @@ pub struct NativeAudioCapabilities {
     pub stream: NativeAudioStreamStatus,
 }
 
-/// The result of an exclusive-open attempt. A failure is data, not an error:
-/// `exclusive` is false and `error` carries the engine's reason, so the
-/// caller can fall back honestly instead of guessing.
+/// The result of an open attempt. A failure is data, not an error:
+/// `active` is false and `error` carries the engine's reason, so the
+/// caller can fall back honestly instead of guessing. `exclusive` says
+/// only whether the opened stream holds the device exclusively (WASAPI);
+/// a PipeWire stream opens with `active: true, exclusive: false`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NativeAudioOpenResult {
+    pub active: bool,
     pub exclusive: bool,
     pub format: Option<NativeAudioFormat>,
     pub error: Option<String>,
@@ -210,11 +217,12 @@ impl NativeAudioState {
         serde_json::from_str(&text).map_err(|e| e.to_string())
     }
 
-    /// Opens an exclusive stream on `device_id` (`None` = the default
-    /// endpoint) at `sample_rate` / `channels`. The engine negotiates the
-    /// container representation; the rate and channels never change. Never
-    /// opens a shared stream: on failure the result carries `exclusive: false`
-    /// and the engine's reason.
+    /// Opens a stream on `device_id` (`None` = the default endpoint) at
+    /// `sample_rate` / `channels`. The engine negotiates the container
+    /// representation; the rate and channels never change. Never opens a
+    /// shared stream: on failure the result carries `active: false` and
+    /// the engine's reason. A successful PipeWire open is not exclusive
+    /// and says so (`exclusive: false`); only WASAPI opens exclusively.
     pub fn open(
         &self,
         device_id: Option<&str>,
@@ -246,6 +254,7 @@ impl NativeAudioState {
         };
         if code != 0 {
             return Ok(NativeAudioOpenResult {
+                active: false,
                 exclusive: false,
                 format: None,
                 error: Some(last_error()),
@@ -253,6 +262,7 @@ impl NativeAudioState {
         }
         let status = Self::capabilities_json(id)?.stream;
         Ok(NativeAudioOpenResult {
+            active: status.active,
             exclusive: status.active && status.exclusive,
             format: status.format,
             error: status.error,
@@ -380,23 +390,40 @@ mod tests {
         assert!(state.feed(&[], 48000, 2).is_err());
     }
 
-    // On a default-features build the Designer hands have an output backend
-    // only on Windows (WASAPI): every other platform must get the honest
-    // "not available" answer with backend `none`, never a faked stream.
+    // Off Windows the Designer hands have whichever backend this build
+    // enabled: `none` for a default-features build, `pipewire` for Flow's
+    // Linux builds. Flow's crate cannot cfg on the hands' feature, so this
+    // test branches on the backend the engine actually reports and holds
+    // each answer to its own truth — never a faked stream either way.
     #[cfg(not(windows))]
     #[test]
-    fn unsupported_platform_is_honest() {
+    fn non_windows_build_is_honest_about_its_backend() {
         let state = NativeAudioState::default();
         let caps = state.capabilities().unwrap();
-        assert!(!caps.hardware_output_available);
-        assert_eq!(caps.output_backend, "none");
-        assert_eq!(NativeAudioState::devices().unwrap(), Vec::new());
-        let opened = state.open(None, 48000, 2).unwrap();
-        assert!(!opened.exclusive);
-        assert!(opened.format.is_none());
-        let reason = opened.error.unwrap();
-        assert!(reason.contains("Windows"), "{reason}");
-        assert!(reason.contains("no shared stream"), "{reason}");
+        match caps.output_backend.as_str() {
+            "none" => {
+                assert!(!caps.hardware_output_available);
+                assert_eq!(NativeAudioState::devices().unwrap(), Vec::new());
+                let opened = state.open(None, 48000, 2).unwrap();
+                assert!(!opened.active);
+                assert!(!opened.exclusive);
+                assert!(opened.format.is_none());
+                let reason = opened.error.unwrap();
+                assert!(reason.contains("Windows"), "{reason}");
+                assert!(reason.contains("no shared stream"), "{reason}");
+            }
+            "pipewire" => {
+                // The backend exists and says so. Whether a stream can
+                // actually open needs a running PipeWire daemon, so that
+                // is exercised by the Toshiba dynamic test, not here; what
+                // must hold in every environment is that nothing claims a
+                // stream — or exclusivity — before one opens.
+                assert!(caps.hardware_output_available);
+                assert!(!caps.stream.active);
+                assert!(!caps.stream.exclusive);
+            }
+            other => panic!("unexpected output_backend from the engine: {other}"),
+        }
     }
 
     #[cfg(not(windows))]

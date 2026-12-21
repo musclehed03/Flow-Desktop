@@ -12,7 +12,15 @@ import {
 } from "./nativeAudio";
 
 const OPEN_RESULT = {
+  active: true,
   exclusive: true,
+  format: { sample_rate: 48000, channels: 2, container_bits: 32, valid_bits: 24, float: false },
+  error: null,
+};
+
+const PIPEWIRE_OPEN_RESULT = {
+  active: true,
+  exclusive: false,
   format: { sample_rate: 48000, channels: 2, container_bits: 32, valid_bits: 24, float: false },
   error: null,
 };
@@ -93,7 +101,7 @@ describe("nativeAudio client", () => {
 
   it("a successful open engages the stream and clears any earlier error", async () => {
     invokeBackend
-      .mockResolvedValueOnce({ exclusive: false, format: null, error: "device busy" })
+      .mockResolvedValueOnce({ active: false, exclusive: false, format: null, error: "device busy" })
       .mockResolvedValueOnce(OPEN_RESULT);
     await nativeAudio.open(48000, 2);
     expect(nativeAudio.getState()).toMatchObject({ engaged: false, error: "device busy" });
@@ -106,8 +114,41 @@ describe("nativeAudio client", () => {
     });
   });
 
+  it("a successful PipeWire open engages the stream without claiming exclusive", async () => {
+    invokeBackend.mockResolvedValueOnce(PIPEWIRE_OPEN_RESULT);
+    await nativeAudio.open(48000, 2);
+    expect(nativeAudio.getState()).toMatchObject({
+      engaged: true,
+      exclusive: false,
+      error: null,
+      format: PIPEWIRE_OPEN_RESULT.format,
+    });
+    expect(nativeAudioOutputEngine.isAvailable()).toBe(true);
+    const caps = nativeAudioOutputEngine.capabilities();
+    expect(caps.exclusiveMode).toBe(false);
+    expect(caps.bitPerfect).toBe(false);
+    expect(caps.path).toContain("Native device");
+    expect(caps.path).toContain("48000");
+  });
+
+  it("a feed on a live non-exclusive stream keeps the engagement", async () => {
+    invokeBackend.mockResolvedValueOnce(PIPEWIRE_OPEN_RESULT);
+    await nativeAudio.open(48000, 2);
+    invokeBackend.mockResolvedValueOnce({
+      active: true,
+      exclusive: false,
+      format: PIPEWIRE_OPEN_RESULT.format,
+      error: null,
+      underrun_frames: 0,
+      queued_frames: 10,
+      pending_device_frames: 0,
+    });
+    await nativeAudio.feed(new Uint8Array([0, 0, 0, 0]), 48000, 2);
+    expect(nativeAudio.getState()).toMatchObject({ engaged: true, exclusive: false, error: null });
+  });
+
   it("close releases the stream but keeps the failure reason until the next open", async () => {
-    invokeBackend.mockResolvedValueOnce({ exclusive: false, format: null, error: "device busy" });
+    invokeBackend.mockResolvedValueOnce({ active: false, exclusive: false, format: null, error: "device busy" });
     await nativeAudio.open(48000, 2);
     invokeBackend.mockResolvedValueOnce(undefined);
     await nativeAudio.close();
@@ -143,7 +184,7 @@ describe("nativeAudioOutputEngine registry object", () => {
   });
 
   it("reports the failure reason while idle, never exclusive", async () => {
-    invokeBackend.mockResolvedValueOnce({ exclusive: false, format: null, error: "device busy" });
+    invokeBackend.mockResolvedValueOnce({ active: false, exclusive: false, format: null, error: "device busy" });
     await nativeAudio.open(48000, 2);
     expect(nativeAudioOutputEngine.isAvailable()).toBe(false);
     const caps = nativeAudioOutputEngine.capabilities();

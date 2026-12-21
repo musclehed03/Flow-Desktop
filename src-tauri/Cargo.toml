@@ -132,6 +132,9 @@ encoding_rs = "0.8"
 # rev bb8863b) + Deviant Multimedia Engine™ (hands, rev 1aacba3). Flow calls
 # the hands' `ffi` module (the `dae_*` functions) directly as Rust functions
 # via `designer_core_engine::hands::ffi`. Static linking: no DLL to ship or find.
+# On Linux the hands' PipeWire backend is enabled through the target-gated
+# direct dependency in the Linux table below (the assembly forwards no
+# features); every other platform builds the hands with default features.
 designer-core-engine = { git = "https://github.com/musclehed03/Designer-Core-Engine", rev = "ec6b99b4bed186d50fe31fec2c50f83eb6ef9d53" }
 # Movies & TV extension host (src/media_ext). Extensions are JS run on embedded QuickJS without
 # the std/os modules; parsing, decoding and crypto are Rust host calls.
@@ -214,6 +217,17 @@ gtk = "=0.18.2"
 libloading = "0.9"
 # setrlimit, to lift the open-file limit the web process inherits (src/linux_open_files.rs).
 libc = "0.2"
+# Designer Core-Engine™ hands, Linux only: turn on the PipeWire output
+# backend. The assembly crate forwards no features, so the feature is
+# switched on through this direct dependency on the hands at the SAME
+# revision the assembly pins — Cargo unifies features across the graph, so
+# the single shared crate instance the assembly re-exports gains the
+# backend. This revision must always match the assembly's hands pin
+# (Designer-Core-Engine PINS.md); Flow code still calls the engine only via
+# `designer_core_engine::hands`. Building with the feature on needs
+# libpipewire-0.3-dev, libspa-0.2-dev and clang (the release workflow's
+# Linux jobs install them).
+deviant-audio-engine = { git = "https://github.com/musclehed03/Deviant-Multimedia-Engine", rev = "1aacba3246f3a053a815edbd5ab534c28b2c58ed", features = ["pipewire-backend"] }
 
 [profile.release]
 # Keep production binaries compact without sacrificing the normal release optimizer.

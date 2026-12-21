@@ -6,10 +6,13 @@
  * Designer Core-Engine™, linked into the Rust backend through the
  * designer-core-engine assembly pin. Which output backend it has is the
  * engine's own answer, reported in its capabilities (`output_backend`):
- * WASAPI on Windows, PipeWire only in a pipewire-backend build, and no
- * backend (`"none"`) in a default-features build anywhere else — where it
- * honestly reports unavailable and every open fails without ever opening
- * a shared stream. Nothing here claims bit-perfect: `capabilities()`
+ * WASAPI on Windows, PipeWire on Linux (Flow's Linux builds enable the
+ * hands' `pipewire-backend` feature), and no backend (`"none"`) in a
+ * default-features build anywhere else — where it honestly reports
+ * unavailable and every open fails without ever opening a shared stream.
+ * A PipeWire stream is real native playback but never exclusive: the
+ * session counts it as engaged (it is what is playing) while
+ * `exclusiveMode` keeps reporting false for it. Nothing here claims bit-perfect: `capabilities()`
  * reports `bitPerfect: false` always, and `exclusiveMode` only while a
  * stream is actually open and exclusive. When an open or feed fails, the
  * state keeps the engine's reason so the badge can say so instead of
@@ -51,8 +54,14 @@ export interface NativeAudioCapabilities {
   stream: NativeAudioStreamStatus;
 }
 
-/** An exclusive-open attempt. A failure is data: `exclusive` false, `error` the engine's reason. */
+/**
+ * An open attempt. A failure is data: `active` false, `error` the engine's
+ * reason. `exclusive` says only whether the opened stream holds the device
+ * exclusively (WASAPI); a PipeWire stream opens `active: true,
+ * exclusive: false`.
+ */
 export interface NativeAudioOpenResult {
+  active: boolean;
   exclusive: boolean;
   format: NativeAudioFormat | null;
   error: string | null;
@@ -60,8 +69,9 @@ export interface NativeAudioOpenResult {
 
 /** What the badge and the options UI read. */
 export interface NativeAudioState {
-  /** A native stream is open and holding the device exclusively. */
+  /** A native stream is open and carrying audio — the native path is what is playing. */
   engaged: boolean;
+  /** Whether that stream holds the device exclusively (WASAPI only; always false on PipeWire). */
   exclusive: boolean;
   format: NativeAudioFormat | null;
   /** Why the last open or feed failed; kept until the next open succeeds. */
@@ -187,14 +197,17 @@ class NativeAudioSession {
 
   async open(sampleRate: number, channels: number): Promise<NativeAudioOpenResult> {
     const result = await openNativeAudio(this.deviceId, sampleRate, channels);
-    if (result.exclusive && result.format) {
-      this.setState({ engaged: true, exclusive: true, format: result.format, error: null });
+    if (result.active && result.format) {
+      // Opened and carrying audio: that is engagement, whether the stream
+      // is exclusive (WASAPI) or not (PipeWire). Exclusivity is tracked
+      // alongside, never as the success test.
+      this.setState({ engaged: true, exclusive: result.exclusive, format: result.format, error: null });
     } else {
       this.setState({
         engaged: false,
         exclusive: false,
         format: null,
-        error: result.error ?? "exclusive open failed",
+        error: result.error ?? "native open failed",
       });
     }
     return result;
@@ -202,17 +215,19 @@ class NativeAudioSession {
 
   async feed(pcm: Uint8Array, sampleRate: number, channels: number): Promise<NativeAudioStreamStatus> {
     const status = await feedNativeAudio(pcm, sampleRate, channels);
-    if (!status.active || !status.exclusive) {
+    if (!status.active) {
       this.setState({
         engaged: false,
         exclusive: false,
         error: status.error ?? "native stream ended",
       });
+    } else if (status.exclusive !== this.state.exclusive) {
+      this.setState({ exclusive: status.exclusive });
     }
     return status;
   }
 
-  /** Releases exclusive control. A failure reason from the last open or feed stays until the next open succeeds. */
+  /** Releases the stream. A failure reason from the last open or feed stays until the next open succeeds. */
   async close(): Promise<void> {
     try {
       await closeNativeAudio();
@@ -240,8 +255,10 @@ export const nativeAudioSink: NativeAudioSink = {
 /**
  * The `native` output engine. Registered in `outputEngines` — that is the
  * attach point. `isAvailable` answers the registry's question, "what is
- * playing sound right now": true only while a native stream is open and
- * exclusive. The "can this machine do it at all" question is the probe
+ * playing sound right now": true while a native stream is open and
+ * carrying audio, exclusive (WASAPI) or not (PipeWire) — exclusivity is a
+ * separate capability, reported in `capabilities()`, never the activity
+ * test. The "can this machine do it at all" question is the probe
  * (`nativeAudio.isSupported()`), not this.
  */
 export const nativeAudioOutputEngine: AudioOutputEngine = {

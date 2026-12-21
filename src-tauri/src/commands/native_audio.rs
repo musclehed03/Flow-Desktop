@@ -1,9 +1,9 @@
 //! Tauri commands for Designer Core-Engine™ (native output).
 //!
 //! Thin wrappers over `services::native_audio`: the frontend's native output
-//! path probes availability, lists devices, opens an exclusive stream, feeds
-//! it decoded PCM, and closes it. An exclusive open that fails is data, not
-//! an error — the result carries `exclusive: false` and the engine's reason,
+//! path probes availability, lists devices, opens a stream, feeds
+//! it decoded PCM, and closes it. An open that fails is data, not
+//! an error — the result carries `active: false` and the engine's reason,
 //! so the frontend falls back to the web path with an honest notice instead
 //! of guessing. Only unexpected engine failures (invalid handle, poisoned
 //! state) surface as command errors.
@@ -36,10 +36,11 @@ pub fn native_audio_devices() -> Result<Vec<NativeAudioDevice>, ErrorResponse> {
     })
 }
 
-/// Opens an exclusive stream on `device_id` (`None` = the default endpoint)
+/// Opens a stream on `device_id` (`None` = the default endpoint)
 /// at `sample_rate` / `channels`. The engine negotiates the container
 /// representation; the rate and channels never change. Never opens a shared
-/// stream.
+/// stream. The stream is exclusive only on WASAPI; a PipeWire stream opens
+/// with `active: true, exclusive: false`.
 #[tauri::command]
 pub fn native_audio_open(
     state: State<'_, NativeAudioState>,

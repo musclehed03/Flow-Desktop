@@ -105,6 +105,7 @@ async function freshEngine() {
 }
 
 function mockSink(openResult: NativeAudioOpenResult = {
+  active: true,
   exclusive: true,
   format: { sample_rate: 48000, channels: 2, container_bits: 32, valid_bits: 24, float: false },
   error: null,
@@ -170,6 +171,34 @@ describe("musicAudioEngine native output (Deviant Audio Engine)", () => {
     await engine.dispose();
   });
 
+  it("engages a PipeWire stream: playing natively, exclusive stays false", async () => {
+    const engine = await freshEngine();
+    const pair = elements();
+    engine.attach(pair);
+    engine.setDirectMode(true);
+    engine.setSourceSampleRate(48_000, OPUS);
+    const sink = mockSink({
+      active: true,
+      exclusive: false,
+      format: { sample_rate: 48000, channels: 2, container_bits: 32, valid_bits: 24, float: false },
+      error: null,
+    });
+    sink.feed.mockResolvedValue({
+      active: true, exclusive: false,
+      format: { sample_rate: 48000, channels: 2, container_bits: 32, valid_bits: 24, float: false },
+      error: null, underrun_frames: 0, queued_frames: 0, pending_device_frames: 0,
+    });
+    engine.setNativeSink(sink);
+    await engine.play();
+    expect(sink.open).toHaveBeenCalledWith(48000, 2);
+    expect(engine.getNativeState()).toMatchObject({ engaged: true, exclusive: false, error: null });
+    // The tap still feeds it: the source feeds the tap, not the mixer.
+    const tap = workletNodes[0]!;
+    tap.port.onmessage?.({ data: { type: "pcm", samples: new Float32Array([0.25, -0.25]) } });
+    await vi.waitFor(() => expect(sink.feed).toHaveBeenCalledTimes(1));
+    await engine.dispose();
+  });
+
   it("feeds tapped samples to the engine as bytes", async () => {
     const { engine, sink } = await setupDirect();
     const tap = workletNodes[0]!;
@@ -219,7 +248,7 @@ describe("musicAudioEngine native output (Deviant Audio Engine)", () => {
     engine.attach(pair);
     engine.setDirectMode(true);
     engine.setSourceSampleRate(48_000, OPUS);
-    const sink = mockSink({ exclusive: false, format: null, error: "device busy" });
+    const sink = mockSink({ active: false, exclusive: false, format: null, error: "device busy" });
     engine.setNativeSink(sink);
     await engine.play();
     expect(pair[0].play).toHaveBeenCalled();

@@ -53,23 +53,36 @@ surface unchanged:
 | Linux with the `pipewire-backend` feature | `pipewire` | true |
 | Anything else (including Flow's current Linux build) | `none` | false |
 
-Flow's current builds do **not** enable `pipewire-backend`, so on Linux
-the Designer stack honestly reports no backend: every open fails with the
-engine's reason and nothing ever opens a shared stream. Enabling the
-PipeWire backend is a separate, later step.
+Flow's Linux builds **do** enable `pipewire-backend`. The assembly crate
+forwards no features, so the feature is switched on through a
+target-gated direct dependency on the hands in `src-tauri/Cargo.toml` at
+the same revision the assembly pins — Cargo feature unification turns it
+on for the single shared crate instance the assembly re-exports. Other
+platforms build the hands with default features, so a default-features
+build anywhere still honestly reports no backend: every open fails with
+the engine's reason and nothing ever opens a shared stream. Building the
+Linux feature needs `libpipewire-0.3-dev`, `libspa-0.2-dev` and clang;
+the release and acceptance workflows install them. Enabled-in-build is
+not the same as proven-on-device: the shipped AppImage counts as proven
+only after the Toshiba null-sink dynamic test and founder listen
+(bolt-on Step F) — until then, do not describe PipeWire output as a
+proven shipped feature.
 
-One honesty predicate to know before that step: the registry counts the
-native engine as *playing* only while a stream is open **and exclusive**
-(`nativeAudio.getState().engaged`). PipeWire output is never exclusive —
-the engine reports `exclusive: false` for it by design. Making a
-PipeWire stream count as active therefore needs a deliberate predicate
-change that keeps `exclusiveMode` reported separately and truthfully;
-it rides with the PipeWire step, not with routine reporting updates.
+The registry's activity predicate, decided with the PipeWire step: the
+native engine counts as *playing* while its stream is open and carrying
+audio (`nativeAudio.getState().engaged`), exclusive or not. PipeWire
+output is never exclusive — the engine reports `exclusive: false` for it
+by design — so `exclusiveMode` is reported separately and truthfully
+alongside, and a PipeWire stream never borrows the WASAPI "exclusive"
+claim. The open result carries `active` (a stream opened at all) as its
+own field precisely so success is never read off `exclusive`.
 
 ## Not built yet (do not describe as current)
 
-- PipeWire output in Flow's builds (backend exists in the hands behind a
-  non-default feature; Flow does not enable it yet).
+- PipeWire output *proof* on a shipped build: the backend is enabled in
+  Flow's Linux builds, but the Toshiba null-sink dynamic test on an
+  installed AppImage (bolt-on Step F) is the proof gate, and it has not
+  run yet.
 - Native EQ routing through the hands, brain-verified EQ, and the
   measured quality seal (today the seal reads stream-format metadata
   only, and EQ on every path is Flow's WebAudio chain).

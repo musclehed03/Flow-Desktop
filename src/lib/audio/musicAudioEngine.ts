@@ -780,7 +780,7 @@ export class MusicAudioEngine {
     for (const listener of this.nativeStateListeners) listener(snapshot);
   }
 
-  /** Direct mode can hand this track to the native engine: the mode is on, a sink is set, this machine can open exclusive, and the track is Opus at 48 kHz. */
+  /** Direct mode can hand this track to the native engine: the mode is on, a sink is set, this machine has a native output backend, and the track is Opus at 48 kHz. */
   private shouldUseNative(): boolean {
     return (
       this.directMode &&
@@ -790,7 +790,7 @@ export class MusicAudioEngine {
     );
   }
 
-  /** Builds the tap graph and opens the exclusive stream (one in-flight attempt at a time). A failure anywhere leaves the element playing through the OS mixer with the reason recorded — never silence. */
+  /** Builds the tap graph and opens the native stream (one in-flight attempt at a time). A failure anywhere leaves the element playing through the OS mixer with the reason recorded — never silence. */
   private engageNative(): Promise<void> {
     if (!this.nativeEngagePromise) {
       this.nativeEngagePromise = (async () => {
@@ -902,14 +902,14 @@ export class MusicAudioEngine {
     return src === "" ? null : src;
   }
 
-  /** Opens the exclusive stream for the track now playing, unless the same stream is already open for it. A failure detaches the tap to the mixer and records the engine's reason — the track still plays. */
+  /** Opens the native stream for the track now playing, unless the same stream is already open for it. A failure detaches the tap to the mixer and records the engine's reason — the track still plays. */
   private async openNativeForActive(): Promise<void> {
     const sink = this.nativeSink;
     if (!sink || !this.shouldUseNative()) return;
     const key = this.nativeOpenKeyFor();
     if (key === null) return;
     if (this.nativeActive && this.nativeOpenKey === key) return;
-    // No tap, no stream: opening exclusive with nothing feeding it would hold
+    // No tap, no stream: opening a stream with nothing feeding it would hold
     // the device while the sound came from the mixer. Re-attach first when
     // the graph is live but the tap was detached after a failure.
     if (!this.graphReady) return;
@@ -920,16 +920,18 @@ export class MusicAudioEngine {
     const rate = this.active.format?.sampleRate ?? 48_000;
     try {
       const result = await sink.open(rate, 2);
-      if (!result.exclusive || !result.format) {
+      if (!result.active || !result.format) {
         this.nativeActive = false;
         this.nativeOpenKey = null;
-        this.setNativeState({ engaged: false, exclusive: false, error: result.error ?? "exclusive open failed" });
+        this.setNativeState({ engaged: false, exclusive: false, error: result.error ?? "native open failed" });
         this.detachNativeToMixer();
         return;
       }
+      // Opened and carrying audio: engaged, whether the stream is exclusive
+      // (WASAPI) or not (PipeWire) — exclusivity rides along as its own fact.
       this.nativeActive = true;
       this.nativeOpenKey = key;
-      this.setNativeState({ engaged: true, exclusive: true, format: result.format, error: null });
+      this.setNativeState({ engaged: true, exclusive: result.exclusive, format: result.format, error: null });
       if (this.graphReady && !this.nativeTap) this.attachNativeTap();
     } catch (err) {
       this.nativeActive = false;
@@ -939,7 +941,7 @@ export class MusicAudioEngine {
     }
   }
 
-  /** Closes the native stream, releasing exclusive control. A failure reason from the last open or feed stays until the next open succeeds. */
+  /** Closes the native stream, releasing the device. A failure reason from the last open or feed stays until the next open succeeds. */
   private async closeNativeStream(): Promise<void> {
     if (!this.nativeActive && this.nativeOpenKey === null) return;
     this.nativeActive = false;
@@ -1083,7 +1085,7 @@ export class MusicAudioEngine {
     this.quickFadeIn = false;
     this.endSolo();
     this.active.el?.pause();
-    // Holding exclusive while paused would lock the device for nothing; the next play re-opens.
+    // Holding the native stream open while paused would sit on the device for nothing; the next play re-opens.
     void this.closeNativeStream();
   }
 

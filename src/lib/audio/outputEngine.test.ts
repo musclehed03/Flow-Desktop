@@ -36,6 +36,7 @@ describe('outputEngine seam (Deviant Audio Engine attached)', () => {
 
   it('the native engine becomes active when its stream opens, and never claims bit-perfect', async () => {
     invokeBackend.mockResolvedValue({
+      active: true,
       exclusive: true,
       format: { sample_rate: 48000, channels: 2, container_bits: 32, valid_bits: 24, float: false },
       error: null,
@@ -48,8 +49,23 @@ describe('outputEngine seam (Deviant Audio Engine attached)', () => {
     expect(caps.path).toContain('48000');
   });
 
+  it('a PipeWire stream counts as the active engine while exclusiveMode stays false', async () => {
+    invokeBackend.mockResolvedValue({
+      active: true,
+      exclusive: false,
+      format: { sample_rate: 48000, channels: 2, container_bits: 32, valid_bits: 24, float: false },
+      error: null,
+    });
+    await nativeAudio.open(48000, 2);
+    expect(activeOutputEngine()).toBe(nativeAudioOutputEngine);
+    const caps = nativeAudioOutputEngine.capabilities();
+    expect(caps.exclusiveMode).toBe(false);
+    expect(caps.bitPerfect).toBe(false);
+    expect(caps.path).toContain('Native device');
+  });
+
   it('the active engine stays the web engine when the native open fails', async () => {
-    invokeBackend.mockResolvedValue({ exclusive: false, format: null, error: 'device busy' });
+    invokeBackend.mockResolvedValue({ active: false, exclusive: false, format: null, error: 'device busy' });
     await nativeAudio.open(48000, 2);
     expect(activeOutputEngine()).toBe(webAudioOutputEngine);
   });

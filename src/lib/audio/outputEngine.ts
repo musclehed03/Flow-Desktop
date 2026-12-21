@@ -62,7 +62,7 @@ export const outputEngines: Record<OutputEngineId, AudioOutputEngine | null> = {
   native: nativeAudioOutputEngine,
 };
 
-/** The engine actually playing sound right now. `native` only while its stream is open and exclusive; otherwise `web`. */
+/** The engine actually playing sound right now. `native` while its stream is open and carrying audio — exclusive (WASAPI) or not (PipeWire); `exclusiveMode` is reported separately in its capabilities. Otherwise `web`. */
 export function activeOutputEngine(): AudioOutputEngine {
   const native = outputEngines.native;
   return native && native.isAvailable() ? native : webAudioOutputEngine;
