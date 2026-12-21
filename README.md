@@ -27,6 +27,41 @@ Upstream: [Flow-Tube / Flow-Desktop](https://github.com/Flow-Tube/Flow-Desktop).
 
 A local cut for long nights with music videos. The video Watch player and audio music player remain separate. Synced with upstream nightly; everything below is shipped on `deviants-tuned`.
 
+### What's new — upstream sync, 2026-12-21
+
+Landed on `deviants-tuned` at `05c439761` (verified by ls-remote from the VM and Pro 7). No version bump in this sync (still 0.1.0-beta7.21), no tag, no release.
+
+**Added**
+
+- Shorts get their own speed setting — Shorts can start at a different speed than regular videos, and a speed you pick on a Short is remembered
+- Movies & TV, Music, and Home category bars stay pinned while you scroll
+- Subscription groups can now nest — groups inside groups, shown as a tree in the sidebar and in Manage Groups
+- Play or shuffle a whole playlist in one tap
+- Your own lyrics: write them, keep them per profile, search by a title and artist you type, and sync them line by line while the song plays
+- Browser history import — bring YouTube visits in from your browser history on the import page
+- Web playback improvements: choose the client videos are asked from, on-device stream-signature solving, every quality on web streams with automatic step-down when they stall, and simultaneous playback in separate windows
+- Video end-screen cards (off by default) with a Hide and Show toggle, and a list of the videos and links mentioned in a description
+- Live streams sit at the top of the subscription feed, plus an optional Ungrouped chip for channels in no group
+- Explore grows: Podcasts, Shopping, Courses, and YouTube Originals sections
+- Equalizer: revert a custom curve, with undo
+- Queue numbers with the playing video highlighted; sleep timer can stop after a set number of songs; more "Mark as watched" steps (85/80/75/70%); F11 for whole-window fullscreen; 8K/4K/HD labels next to qualities; player-control hide timing and seek/play animation switches; save a video's thumbnail from downloads; watch time on linked devices counts in Recap and Digital wellbeing
+
+**Fixed**
+
+- Shorts speed no longer leaks into the regular video player, and Shorts/titles now play at the chosen speed; any speed from 0.25x to 4x is remembered
+- Web streams keep playing and stay seekable when YouTube refuses or changes them
+- A shuffled first video that can't play is skipped, and a finished video no longer restarts when the queue moves on
+- Songs that won't decode are retried with the other codec (Opus preferred at High), including on Retry
+- Equalizer curve points draw and drag correctly, and the auto preamp measures narrow and shelf filters correctly
+- Settings search now finds hidden/behind-a-switch settings and marks section titles and About rows
+- Thumbnails no longer come back blank after scrolling, and the download dialog shows the real thumbnail when no large size exists
+- Linux fixes: video rendering without the GL sink on NVIDIA shared memory, and even page height under Wayland with the system title bar
+- DeArrow now defaults to off
+
+**Coming soon**
+
+- Designer Core-Engine™ — powered by Deviant NomosLock™ and Deviant Multimedia Engine™ (DME™) — is not bolted on yet. It moves to Just Added only after the bolt-on verifies on the Toshiba, with counts verified before/after.
+
 - **Platform display names:** Windows uses **Flow-Tube: Dollhouse Deviants Tuned (Desktop)**; Linux uses **Flow-Tube: Dollhouse Deviants Tuned (Linux)**. Tauri forbids colons in `productName`, so package/installer names use **Flow-Tube - Dollhouse Deviants Tuned (Desktop)** / **(Linux)**; window titles and About retain the colon wording. Bundle identifier `io.github.aedev.flow.desktop` remains unchanged.
 - **Music videos first:** enabled by default in Player settings. Video songs open Watch with the queue; ATV/audio starts retain the music player. Turn it off for upstream routing and candidate filtering.
 - **Keep watching view:** enabled by default in Player settings. Queue advances retain the watching layout and recover automatic PiP; manual PiP remains under your control. The auto-PiP toggle also uses the schema's `true` default. The continue-watching prompt is dismissible.
