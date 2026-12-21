@@ -11,6 +11,7 @@ import { REFERENCE_SAMPLE_RATE } from "./eq/filterMath";
 import { graphChangesSound, graphSpec } from "./eq/graphPlan";
 import { changesSound } from "./eq/stateOps";
 import { musicAudioEngine } from "./musicAudioEngine";
+import { pushAutoEqConfig } from "./autoEq";
 import { bindMutePause } from "./musicMutePause";
 import { parseVisualizerConfig } from "./visualizer";
 
@@ -79,17 +80,24 @@ export function bindMusicAudioSettings(): void {
   const applyVisualizer = () => {
     musicAudioEngine.setVisualizerEnabled(parseVisualizerConfig(getSettingValue(SETTINGS.VISUALIZER_CONFIG)).enabled);
   };
+  // Step E-Auto: the Auto EQ setting + profile data ride to the Rust
+  // generator as one config push (routine — never a takeover).
+  const applyAutoEq = () => {
+    void pushAutoEqConfig(false);
+  };
 
   applyNormalization();
   applySpeed();
   applyCrossfade();
   applyVisualizer();
+  applyAutoEq();
   useAppSettingsStore.subscribe((state, previous) => {
     if (state.values === previous.values) return;
     applyNormalization();
     applySpeed();
     applyCrossfade();
     applyVisualizer();
+    applyAutoEq();
   });
   useCrossfadePauseStore.subscribe(applyCrossfade);
 

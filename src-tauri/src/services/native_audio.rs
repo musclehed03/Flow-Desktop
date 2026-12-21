@@ -283,7 +283,7 @@ impl NativeAudioState {
             // next explicit set_eq instead of failing this open).
             if let Ok(mut eq) = self.eq.lock() {
                 eq.reset_track();
-                if let Some(curve) = eq.curve_source().current_curve() {
+                if let Some(curve) = eq.current_curve() {
                     let _ = Self::apply_eq_json(id, &curve.engine_json());
                 }
             }
@@ -318,6 +318,21 @@ impl NativeAudioState {
             .lock()
             .map_err(|_| "native EQ state poisoned".to_string())?;
         eq.set_curve(curve, |json| Self::apply_eq_json(id, json))
+    }
+
+    /// Step E-Auto: store the Auto EQ configuration (setting + taste /
+    /// device profile data). Transitions that change who owns the EQ
+    /// re-apply the newly owning curve through the same engine call.
+    pub fn set_auto_eq_config(
+        &self,
+        config: crate::services::auto_eq::AutoEqConfig,
+    ) -> Result<crate::services::auto_eq::AutoEqStatus, String> {
+        let id = self.handle()?;
+        let mut eq = self
+            .eq
+            .lock()
+            .map_err(|_| "native EQ state poisoned".to_string())?;
+        eq.set_auto_config(config, |json| Self::apply_eq_json(id, json))
     }
 
     /// The Step E snapshot: the EQ verdict so far and the measured
@@ -360,9 +375,21 @@ impl NativeAudioState {
         }
         // The samples the engine just accepted are the ones playing:
         // the brain's EQ-verification windows and the seal's quality
-        // measurement observe exactly those, nothing else.
-        if let Ok(mut eq) = self.eq.lock() {
-            eq.observe(&samples, sample_rate, channels);
+        // measurement observe exactly those, nothing else. When this
+        // chunk matures a track's measurement, the EQ service hands
+        // back a freshly generated Auto EQ curve to apply — a refusal
+        // is reported back so the status never claims it landed.
+        let pending_auto = if let Ok(mut eq) = self.eq.lock() {
+            eq.observe(&samples, sample_rate, channels)
+        } else {
+            None
+        };
+        if let Some(json) = pending_auto {
+            if let Err(error) = Self::apply_eq_json(id, &json) {
+                if let Ok(mut eq) = self.eq.lock() {
+                    eq.note_auto_apply_failed(error);
+                }
+            }
         }
         Ok(Self::capabilities_json(id)?.stream)
     }

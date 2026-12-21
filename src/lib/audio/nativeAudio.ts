@@ -20,7 +20,10 @@
  */
 import { invokeBackend } from "../api/errors";
 import {
+  EMPTY_AUTO_EQ_STATUS,
   EMPTY_EQ_VERIFICATION,
+  type AutoEqConfig,
+  type AutoEqStatus,
   type EqVerification,
   type MeasuredQuality,
   type NativeEqCurve,
@@ -93,6 +96,8 @@ export interface NativeAudioState {
   eqVerification: EqVerification;
   /** Step E: the brain's measured quality of the playing track (the seal's measured input). */
   measuredQuality: MeasuredQuality | null;
+  /** Step E-Auto: where Auto EQ stands, which inputs it used, and the curve it generated. */
+  autoEq: AutoEqStatus;
 }
 
 export const emptyNativeAudioState = (): NativeAudioState => ({
@@ -105,6 +110,7 @@ export const emptyNativeAudioState = (): NativeAudioState => ({
   engine: null,
   eqVerification: EMPTY_EQ_VERIFICATION,
   measuredQuality: null,
+  autoEq: EMPTY_AUTO_EQ_STATUS,
 });
 
 export async function fetchNativeAudioStatus(): Promise<NativeAudioCapabilities> {
@@ -151,6 +157,10 @@ export async function fetchNativeEqStatus(): Promise<NativeEqStatus> {
   return invokeBackend<NativeEqStatus>("native_audio_eq_status");
 }
 
+export async function setNativeAutoEqConfig(config: AutoEqConfig): Promise<AutoEqStatus> {
+  return invokeBackend<AutoEqStatus>("native_audio_set_auto_eq_config", { config });
+}
+
 /** The sink `MusicAudioEngine` feeds: the native path behind a mockable seam. */
 export interface NativeAudioSink {
   /** Whether the engine reports hardware output here (cached probe, false until probed). */
@@ -162,6 +172,8 @@ export interface NativeAudioSink {
   setEq(curve: NativeEqCurve | null): Promise<EqVerification>;
   /** Step E: the current EQ verdict + measured track quality. */
   eqStatus(): Promise<NativeEqStatus>;
+  /** Step E-Auto: store the Auto EQ config (setting + taste/device profile data). */
+  setAutoEqConfig(config: AutoEqConfig): Promise<AutoEqStatus>;
 }
 
 class NativeAudioSession {
@@ -229,6 +241,7 @@ class NativeAudioSession {
       // is exclusive (WASAPI) or not (PipeWire). Exclusivity is tracked
       // alongside, never as the success test.
       this.setState({ engaged: true, exclusive: result.exclusive, format: result.format, error: null });
+      notifyNativeAudioEngaged();
     } else {
       this.setState({
         engaged: false,
@@ -269,10 +282,21 @@ class NativeAudioSession {
     return verification;
   }
 
-  /** Reads the Step E snapshot (verdict + measured quality) into the session state. */
+  /** Reads the Step E snapshot (verdict + measured quality + Auto EQ) into the session state. */
   async eqStatus(): Promise<NativeEqStatus> {
     const status = await fetchNativeEqStatus();
-    this.setState({ eqVerification: status.eqVerification, measuredQuality: status.measuredQuality });
+    this.setState({
+      eqVerification: status.eqVerification,
+      measuredQuality: status.measuredQuality,
+      autoEq: status.autoEq,
+    });
+    return status;
+  }
+
+  /** Stores the Step E-Auto config and records the standing it returns. */
+  async setAutoEqConfig(config: AutoEqConfig): Promise<AutoEqStatus> {
+    const status = await setNativeAutoEqConfig(config);
+    this.setState({ autoEq: status });
     return status;
   }
 
@@ -297,6 +321,22 @@ class NativeAudioSession {
 
 export const nativeAudio = new NativeAudioSession();
 
+/**
+ * Step E-Auto seam: notified whenever a native stream opens. The Auto
+ * EQ module registers here (from `autoEq.ts`, loaded by the settings
+ * wiring) to refresh its device profile now the output is known —
+ * kept as a registration so this client layer never imports the
+ * config builder, and test doubles of the sink never trigger it.
+ */
+const engagedListeners = new Set<() => void>();
+export function onNativeAudioEngaged(listener: () => void): () => void {
+  engagedListeners.add(listener);
+  return () => engagedListeners.delete(listener);
+}
+function notifyNativeAudioEngaged(): void {
+  for (const listener of engagedListeners) listener();
+}
+
 /** Starts the one-time backend probe; call at startup so the answer is cached by first play. */
 export function probeNativeAudio(): Promise<boolean> {
   return nativeAudio.probe();
@@ -309,6 +349,7 @@ export const nativeAudioSink: NativeAudioSink = {
   close: () => nativeAudio.close(),
   setEq: (curve) => nativeAudio.setEq(curve),
   eqStatus: () => nativeAudio.eqStatus(),
+  setAutoEqConfig: (config) => nativeAudio.setAutoEqConfig(config),
 };
 
 /**

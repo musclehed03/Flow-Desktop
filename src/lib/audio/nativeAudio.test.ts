@@ -229,11 +229,43 @@ describe("nativeAudio Step E (verified EQ + measured quality)", () => {
         originClass: "mp3_128_or_below",
         confidence: 0.9,
       },
+      autoEq: {
+        state: "applied",
+        inputsUsed: ["track", "taste"],
+        deviceProfileId: null,
+        curve: { preampDb: -2, bands: [] },
+        detail: null,
+      },
     });
     const status = await fresh.eqStatus();
     expect(invokeBackend).toHaveBeenCalledWith("native_audio_eq_status");
     expect(status.measuredQuality?.lossyOrigin).toBe(true);
     expect(fresh.getState().eqVerification).toMatchObject({ status: "verified", verified: true });
     expect(fresh.getState().measuredQuality).toMatchObject({ spectralCeilingHz: 16000, originClass: "mp3_128_or_below" });
+    // Step E-Auto rides the same snapshot: state + the inputs it used.
+    expect(fresh.getState().autoEq).toMatchObject({ state: "applied", inputsUsed: ["track", "taste"] });
+  });
+
+  it("setAutoEqConfig invokes the backend and records the standing it returns", async () => {
+    vi.resetModules();
+    const { nativeAudio: fresh } = await import("./nativeAudio");
+    const config = {
+      enabled: true,
+      takeover: true,
+      tasteGainsDb: new Array(31).fill(0),
+      deviceGainsDb: null,
+      deviceProfileId: null,
+    };
+    invokeBackend.mockResolvedValueOnce({
+      state: "pending",
+      inputsUsed: [],
+      deviceProfileId: null,
+      curve: null,
+      detail: null,
+    });
+    const status = await fresh.setAutoEqConfig(config);
+    expect(invokeBackend).toHaveBeenCalledWith("native_audio_set_auto_eq_config", { config });
+    expect(status.state).toBe("pending");
+    expect(fresh.getState().autoEq.state).toBe("pending");
   });
 });

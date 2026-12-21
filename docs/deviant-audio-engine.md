@@ -28,7 +28,8 @@ revision constants, so it cannot drift from the pin.
   find, or version-skew against. Seven thin Tauri commands
   (`native_audio_status`, `native_audio_devices`, `native_audio_open`,
   `native_audio_feed`, `native_audio_close`, plus Step E's
-  `native_audio_set_eq` and `native_audio_eq_status`) expose it to the
+  `native_audio_set_eq` and `native_audio_eq_status`, plus Step
+  E-Auto's `native_audio_set_auto_eq_config`) expose it to the
   frontend.
 - The brain is called by `src-tauri/src/services/track_analysis.rs`
   (bolt-on Step D): it measures per-track tempo and key into the
@@ -159,16 +160,60 @@ EasyEffects on the Toshiba — is a bolt-on Step F gate and has **not**
 run yet; do not describe native EQ as proven better than EasyEffects
 until it has.
 
+## Auto EQ (Step E-Auto)
+
+Sonja's step, built on Step E's seam exactly as designed: a second
+`EqCurveSource` (`src-tauri/src/services/auto_eq.rs`), not a second EQ
+path. While the native path carries the audio and Auto EQ is on (the
+`eq_auto_enabled` setting, default on), the brain generates a
+corrective curve for each track from three inputs, and the EQ screen
+says which ones were used:
+
+- **Track** — the brain's own `suggest_auto_eq` over the same
+  `SpectrumAnalyzer` window Step E's quality tracker already feeds
+  (no second analyzer): the track's measured 31-band spectrum,
+  corrected toward the brain's documented perceptual target, inside
+  the brain's own limits (±12 dB per band, 3 dB adjacent steps).
+- **Taste** — her target anchor (Sonja Mix lineage: a warm, gentle
+  tilt), defined as editable anchor data in
+  `src/lib/audio/autoEqProfiles.ts` and interpolated onto the 31
+  bands by `src/lib/audio/autoEq.ts`.
+- **Equipment** — a per-device compensation profile from the same data
+  file, matched against the output device the native path is playing
+  through (headphone/DAC class ~flat; laptop-speaker class with her
+  harmonic fake-bass shape — sub-bass cut, 120–500 Hz lifted;
+  Bluetooth-speaker and TV classes). An unmatched device contributes
+  nothing, and the status never claims a device input that was not
+  applied.
+
+The combined gains become one peak per brain band center (Q ≈ 4.48,
+the bands' own tiling) plus an auto preamp that takes back exactly the
+largest boost, and the curve goes through Step E's apply + verify like
+any other — a generated curve that fails verification surfaces as
+rejected, not silently kept. Ownership follows the one-owner rule:
+her manual curve wins the moment she sets one (the Auto status reads
+`manual_override`), clearing it hands the EQ back, and her explicit
+"let Auto EQ take over again" in the EQ panel hands it back at any
+time via the config's takeover flag. Below the brain's confidence
+floor the generator abstains — status `not_measured`, no curve, no
+guess. Generation is per track, once the measurement window holds
+~6 s, and never blocks playback.
+
+Wired and tested on this branch (Rust generator + service gates:
+caps/step limits, generate-and-verify on dense content, sparse
+abstention, manual-wins/takeover, disable-reverts; TS gates: profile
+matching incl. the CM01 near-flat and laptop harmonic shapes,
+interpolation, config honesty for unknown devices). The founder A/B —
+Auto EQ on/off, same track, on the Toshiba — is a bolt-on Step F gate
+and has **not** run yet; do not describe Auto EQ as proven on-device
+until it has.
+
 ## Not built yet (do not describe as current)
 
 - PipeWire output *proof* on a shipped build: the backend is enabled in
   Flow's Linux builds, but the Toshiba null-sink dynamic test on an
   installed AppImage (bolt-on Step F) is the proof gate, and it has not
   run yet.
-- Auto EQ (Step E-Auto): brain-generated corrective curves. The
-  curve-source seam exists (`EqCurveSource` in
-  `services/native_eq.rs`, today fed only by the user's own curve);
-  the generator itself is not built.
 - Native decode of stream sources (no such API exists in the hands for
   Flow's sources).
 

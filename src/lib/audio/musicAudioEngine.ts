@@ -15,7 +15,7 @@ import {
   type NativeAudioSink,
   type NativeAudioState,
 } from "./nativeAudio";
-import { EMPTY_EQ_VERIFICATION, eqGraphSpecToNativeCurve } from "./nativeEq";
+import { EMPTY_AUTO_EQ_STATUS, EMPTY_EQ_VERIFICATION, eqGraphSpecToNativeCurve } from "./nativeEq";
 
 /**
  * One of the two <audio> elements. While one plays, the other can hold the next
@@ -978,6 +978,7 @@ export class MusicAudioEngine {
       format: null,
       eqVerification: EMPTY_EQ_VERIFICATION,
       measuredQuality: null,
+      autoEq: EMPTY_AUTO_EQ_STATUS,
     });
   }
 
@@ -1378,6 +1379,7 @@ export class MusicAudioEngine {
         this.setNativeState({
           eqVerification: status.eqVerification,
           measuredQuality: status.measuredQuality,
+          autoEq: status.autoEq,
         }),
       )
       .catch(() => {

@@ -80,10 +80,59 @@ export interface MeasuredQuality {
   confidence: number;
 }
 
+/**
+ * Step E-Auto: where Auto EQ stands (Rust: `AutoEqState`). `manual_override`
+ * is not an error — her curve is in charge and Auto is standing by.
+ */
+export type AutoEqStateName =
+  | "disabled"
+  | "pending"
+  | "applied"
+  | "not_measured"
+  | "manual_override"
+  | "failed";
+
+/** The inputs an Auto EQ curve can be built from — surfaced, never implied. */
+export type AutoEqInput = "track" | "taste" | "device";
+
+/** Step E-Auto's snapshot (Rust: `AutoEqStatus`). */
+export interface AutoEqStatus {
+  state: AutoEqStateName;
+  /** Exactly the inputs the current curve was built from; `device` appears only when a profile matched. */
+  inputsUsed: AutoEqInput[];
+  deviceProfileId: string | null;
+  /** The generated curve, so the EQ screen can draw what Auto is doing. */
+  curve: NativeEqCurve | null;
+  detail: string | null;
+}
+
+export const EMPTY_AUTO_EQ_STATUS: AutoEqStatus = {
+  state: "pending",
+  inputsUsed: [],
+  deviceProfileId: null,
+  curve: null,
+  detail: null,
+};
+
+/**
+ * The config the frontend pushes to the Rust generator (Rust:
+ * `AutoEqConfig`): the persisted setting, her taste anchor and the
+ * matched device profile as per-band gains over the brain's 31 bands.
+ * `takeover` is set only by her explicit hand-back action.
+ */
+export interface AutoEqConfig {
+  enabled: boolean;
+  takeover: boolean;
+  tasteGainsDb: number[];
+  deviceGainsDb: number[] | null;
+  deviceProfileId: string | null;
+}
+
 /** The Step E snapshot the native state carries (Rust: `NativeEqStatus`). */
 export interface NativeEqStatus {
   eqVerification: EqVerification;
   measuredQuality: MeasuredQuality | null;
+  autoEq: AutoEqStatus;
 }
 
 export const EMPTY_EQ_VERIFICATION: EqVerification = {

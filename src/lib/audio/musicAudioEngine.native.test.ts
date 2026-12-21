@@ -135,6 +135,20 @@ function mockSink(openResult: NativeAudioOpenResult = {
         reasons: ["verification pending — measuring the applied curve"],
       },
       measuredQuality: null,
+      autoEq: {
+        state: "pending" as const,
+        inputsUsed: [],
+        deviceProfileId: null,
+        curve: null,
+        detail: null,
+      },
+    })),
+    setAutoEqConfig: vi.fn(async () => ({
+      state: "pending" as const,
+      inputsUsed: [],
+      deviceProfileId: null,
+      curve: null,
+      detail: null,
     })),
   };
 }

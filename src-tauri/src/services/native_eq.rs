@@ -35,14 +35,19 @@
 //! - A measured quality is reported with its confidence; the seal only
 //!   lets it cap the tier at or above the same confidence threshold.
 //!
-//! The curve arrives through an [`EqCurveSource`]: today the only
-//! source is the user's own curve ([`ManualCurveSource`]). A future
-//! source (Step E-Auto's brain-generated corrective curve) feeds the
-//! same apply + verify path through the same trait — there is no second
-//! EQ path to build.
+//! The curve arrives through an [`EqCurveSource`]: the user's own
+//! curve ([`ManualCurveSource`]), or Step E-Auto's brain-generated
+//! corrective curve (`services::auto_eq`), which feeds the same apply
+//! + verify path through the same trait — there is no second EQ path.
+//! Exactly one source owns the EQ at a time (see [`CurveOwner`]):
+//! manual wins the moment she sets a real curve, Auto resumes when
+//! she clears it or hands control back.
 
 use std::sync::Mutex;
 
+use super::auto_eq::{
+    AUTO_EQ_MIN_SECONDS, AutoCurveSource, AutoEqConfig, AutoEqState, AutoEqStatus, generate,
+};
 use designer_core_engine::brain::input::PcmBlock;
 use designer_core_engine::brain::spectrum::{
     EqCurve, MIN_QUALITY_CONFIDENCE, OriginClass, QualityReport, SpectrumAnalyzer,
@@ -223,9 +228,10 @@ fn biquad_mag_db(c: &Coefs, freq_hz: f64, sample_rate: u32) -> f64 {
     10.0 * (num / den).log10()
 }
 
-/// Where the applied curve comes from. Today: the user's own curve.
-/// Step E-Auto's brain-generated source implements this same trait and
-/// reuses the one apply + verify path below — no second EQ path.
+/// Where the applied curve comes from: the user's own curve
+/// ([`ManualCurveSource`]), or Step E-Auto's brain-generated source
+/// (`services::auto_eq::AutoCurveSource`). Both reuse the one apply +
+/// verify path below — no second EQ path exists.
 pub trait EqCurveSource: Send {
     /// The curve to apply, or `None` for no curve (flat).
     fn current_curve(&self) -> Option<NativeEqCurve>;
@@ -346,19 +352,30 @@ impl EqVerifier {
     }
 
     /// Start verifying `curve`: the accumulated before-window is
-    /// snapshotted and reset, and the after-window starts empty.
+    /// snapshotted and reset, and the after-window starts empty. If
+    /// the before-window is too young to mean anything (a curve change
+    /// landing right after another change consumed the window — Auto
+    /// EQ generating, then her hand on a band a second later), the
+    /// before report is read live at resolve time instead, like the
+    /// track-reset case: a nearly-empty snapshot would abstain
+    /// forever on content that is perfectly measurable.
     fn begin(&mut self, curve: &NativeEqCurve) {
-        let before = self.before.quality_report();
-        self.before = SpectrumAnalyzer::new();
-        self.before_cursor = 0.0;
         if curve.is_flat() {
             self.pending = None;
             self.last = EqVerification::not_measured("EQ is flat — nothing to verify");
             return;
         }
+        let before = if self.before_cursor >= VERIFY_MIN_SECONDS {
+            let snapshot = self.before.quality_report();
+            self.before = SpectrumAnalyzer::new();
+            self.before_cursor = 0.0;
+            Some(snapshot)
+        } else {
+            None
+        };
         self.pending = Some(PendingVerify {
             curve: curve.clone(),
-            before: Some(before),
+            before,
             after: SpectrumAnalyzer::new(),
             after_cursor: 0.0,
             after_seconds: 0.0,
@@ -561,18 +578,56 @@ impl QualityTracker {
         ))
     }
 
+    /// Step E-Auto's input: the brain's own auto-EQ suggestion from
+    /// this same analyzer (no second analyzer exists), plus the raw
+    /// report so the caller can apply the brain's confidence floor.
+    /// `None` until the window holds enough of the track to suggest
+    /// from at all.
+    fn auto_eq_input(
+        &self,
+    ) -> Option<(
+        designer_core_engine::brain::spectrum::EqCurve,
+        QualityReport,
+    )> {
+        if self.fed_seconds < AUTO_EQ_MIN_SECONDS {
+            return None;
+        }
+        Some((
+            self.analyzer.suggest_auto_eq(),
+            self.analyzer.quality_report(),
+        ))
+    }
+
+    fn fed_seconds(&self) -> f64 {
+        self.fed_seconds
+    }
+
     fn reset(&mut self) {
         *self = Self::new();
     }
 }
 
 /// The native-state snapshot Step E adds: the EQ verdict and the
-/// measured quality of what's playing.
+/// measured quality of what's playing. Step E-Auto adds its own
+/// snapshot beside them.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeEqStatus {
     pub eq_verification: EqVerification,
     pub measured_quality: Option<MeasuredQuality>,
+    pub auto_eq: AutoEqStatus,
+}
+
+/// Which curve source owns the EQ right now. Exactly one owner at a
+/// time is the double-EQ guard's rule, extended to sources: the user's
+/// manual curve, or Auto EQ's generated one — never a blend, never
+/// both. Manual wins the moment she sets a real curve; Auto takes over
+/// again only when she clears it or explicitly hands control back
+/// (Step E-Auto's takeover flag).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CurveOwner {
+    Manual,
+    Auto,
 }
 
 /// The Step E service: curve source + verifier + quality tracker. The
@@ -581,6 +636,13 @@ pub struct NativeEqStatus {
 /// harness-testable exactly like `services::track_analysis`.
 pub struct NativeEqService {
     source: ManualCurveSource,
+    auto_source: AutoCurveSource,
+    auto_config: AutoEqConfig,
+    owner: CurveOwner,
+    /// Whether this track's Auto curve has been generated (or honestly
+    /// abstained on) — generation is per track, never per feed chunk.
+    auto_generated: bool,
+    auto_status: AutoEqStatus,
     verifier: EqVerifier,
     quality: QualityTracker,
 }
@@ -595,19 +657,25 @@ impl NativeEqService {
     pub fn new() -> Self {
         Self {
             source: ManualCurveSource::default(),
+            auto_source: AutoCurveSource::default(),
+            auto_config: AutoEqConfig::default(),
+            // Automatic-first: with no manual curve set, Auto owns the
+            // (empty) EQ until a track's measurement matures.
+            owner: CurveOwner::Auto,
+            auto_generated: false,
+            auto_status: AutoEqStatus::new(AutoEqState::Pending),
             verifier: EqVerifier::new(),
             quality: QualityTracker::new(),
         }
     }
 
-    /// The curve source the apply path reads (the E-Auto seam).
-    pub fn curve_source(&self) -> &dyn EqCurveSource {
-        &self.source
-    }
-
-    /// The curve currently set, if any.
+    /// The curve the owning source currently holds, if any — what a
+    /// fresh stream open re-applies.
     pub fn current_curve(&self) -> Option<NativeEqCurve> {
-        self.source.current_curve()
+        match self.owner {
+            CurveOwner::Manual => self.source.current_curve(),
+            CurveOwner::Auto => self.auto_source.current_curve(),
+        }
     }
 
     /// Set a new curve from the manual source: validate it, hand its
@@ -623,18 +691,124 @@ impl NativeEqService {
         let effective = curve.clone().unwrap_or_default();
         effective.validate()?;
         apply(&effective.engine_json())?;
-        self.source.set(curve);
+        self.source.set(curve.clone());
+        // Step E-Auto ownership: a real manual curve takes the EQ over
+        // the moment it lands — manual always wins. Clearing it (or
+        // setting it flat) hands the EQ back to Auto when Auto is on.
+        if curve.as_ref().is_some_and(|c| !c.is_flat()) {
+            self.owner = CurveOwner::Manual;
+            if self.auto_config.enabled {
+                self.auto_status = AutoEqStatus::new(AutoEqState::ManualOverride);
+            }
+        } else if self.auto_config.enabled {
+            self.owner = CurveOwner::Auto;
+            self.auto_generated = false;
+            self.auto_status = AutoEqStatus::new(AutoEqState::Pending);
+        } else {
+            self.owner = CurveOwner::Manual;
+        }
         self.verifier.begin(&effective);
         Ok(self.verifier.last.clone())
     }
 
+    /// Step E-Auto: store a new Auto EQ configuration (the persisted
+    /// setting plus the frontend's taste/device profile data) and act
+    /// on the transitions it implies:
+    /// - turning Auto **off** while it owns the EQ re-applies her
+    ///   manual curve (or flat) through `apply`, so the engine never
+    ///   keeps running a curve nobody owns;
+    /// - a **takeover** push, or enabling with no manual curve in
+    ///   charge, hands the EQ to Auto and restarts generation for this
+    ///   track;
+    /// - a routine push while her manual curve is in charge changes
+    ///   nothing audible — manual keeps winning until she hands back.
+    pub fn set_auto_config(
+        &mut self,
+        config: AutoEqConfig,
+        apply: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result<AutoEqStatus, String> {
+        let manual_in_charge = self.owner == CurveOwner::Manual
+            && self.source.current_curve().is_some_and(|c| !c.is_flat());
+        if !config.enabled {
+            if self.owner == CurveOwner::Auto {
+                let manual = self.source.current_curve().unwrap_or_default();
+                manual.validate()?;
+                apply(&manual.engine_json())?;
+                self.owner = CurveOwner::Manual;
+                self.auto_source.set(None);
+                self.verifier.begin(&manual);
+            }
+            self.auto_status = AutoEqStatus::new(AutoEqState::Disabled);
+        } else if config.takeover || !manual_in_charge {
+            self.owner = CurveOwner::Auto;
+            self.auto_generated = false;
+            self.auto_status = AutoEqStatus::new(AutoEqState::Pending);
+        } else {
+            self.auto_status = AutoEqStatus::new(AutoEqState::ManualOverride);
+        }
+        self.auto_config = config;
+        Ok(self.auto_status.clone())
+    }
+
+    /// The engine refused a generated curve the feed path tried to
+    /// apply: the status says so, and generation is not retried for
+    /// this track (a fresh track or a config change re-arms it).
+    pub fn note_auto_apply_failed(&mut self, reason: String) {
+        self.auto_generated = true;
+        self.auto_source.set(None);
+        let mut status = AutoEqStatus::new(AutoEqState::Failed);
+        status.detail = Some(reason);
+        self.auto_status = status;
+    }
+
     /// One fed chunk of raw input, as the native feed path delivers it:
     /// the quality tracker and the verifier's windows all see the same
-    /// samples the engine received.
-    pub fn observe(&mut self, samples: &[f32], sample_rate: u32, channels: u16) {
+    /// samples the engine received. Returns the engine JSON of a
+    /// freshly generated Auto EQ curve when this chunk matured the
+    /// track's measurement — the caller applies it (the FFI lives
+    /// there), and reports a refusal back through
+    /// [`Self::note_auto_apply_failed`].
+    pub fn observe(&mut self, samples: &[f32], sample_rate: u32, channels: u16) -> Option<String> {
         self.quality.observe(samples, sample_rate, channels);
         self.verifier.observe_before(samples, sample_rate, channels);
         self.verifier.observe_after(samples, sample_rate, channels);
+        self.maybe_generate_auto()
+    }
+
+    /// Auto EQ generation, once per track: when the quality window has
+    /// enough of the track, the brain's suggestion becomes a curve —
+    /// but only at or above the brain's own confidence floor. Below it,
+    /// generation waits until the give-up horizon and then abstains
+    /// (`not_measured`, no curve, no guess), exactly like the verifier.
+    fn maybe_generate_auto(&mut self) -> Option<String> {
+        if !self.auto_config.enabled || self.owner != CurveOwner::Auto || self.auto_generated {
+            return None;
+        }
+        let (suggested, report) = self.quality.auto_eq_input()?;
+        if report.confidence.meets(MIN_QUALITY_CONFIDENCE) {
+            let (curve, inputs) = generate(&suggested, &self.auto_config);
+            self.auto_generated = true;
+            self.auto_source.set(Some(curve.clone()));
+            self.verifier.begin(&curve);
+            let mut status = AutoEqStatus::new(AutoEqState::Applied);
+            status.inputs_used = inputs;
+            status.device_profile_id = if status.inputs_used.iter().any(|i| i == "device") {
+                self.auto_config.device_profile_id.clone()
+            } else {
+                None
+            };
+            status.curve = Some(curve.clone());
+            self.auto_status = status;
+            return Some(curve.engine_json());
+        }
+        if self.quality.fed_seconds() >= VERIFY_GIVE_UP_SECONDS {
+            self.auto_generated = true;
+            let mut status = AutoEqStatus::new(AutoEqState::NotMeasured);
+            status.detail =
+                Some("not measured — the content is too sparse for a confident reading".into());
+            self.auto_status = status;
+        }
+        None
     }
 
     /// A new track (or a closed stream): measurement windows restart;
@@ -643,6 +817,17 @@ impl NativeEqService {
     pub fn reset_track(&mut self) {
         self.quality.reset();
         self.verifier.reset();
+        if self.owner == CurveOwner::Auto {
+            // The generated curve belonged to the old track: it does
+            // not carry over. Generation re-arms for the new track.
+            self.auto_source.set(None);
+            self.auto_generated = false;
+            self.auto_status = if self.auto_config.enabled {
+                AutoEqStatus::new(AutoEqState::Pending)
+            } else {
+                AutoEqStatus::new(AutoEqState::Disabled)
+            };
+        }
         // Re-begin so the verdict describes this track's content, not
         // the previous track's.
         if let Some(curve) = self.current_curve() {
@@ -651,9 +836,16 @@ impl NativeEqService {
     }
 
     pub fn status(&self) -> NativeEqStatus {
+        let mut auto_eq = self.auto_status.clone();
+        if !self.auto_config.enabled {
+            // The setting is the ground truth: off reads as off,
+            // whatever transition left the phase behind.
+            auto_eq.state = AutoEqState::Disabled;
+        }
         NativeEqStatus {
             eq_verification: self.verifier.last.clone(),
             measured_quality: self.quality.report(),
+            auto_eq,
         }
     }
 }
@@ -849,6 +1041,114 @@ mod tests {
             status.eq_verification.reasons
         );
         assert!(!status.eq_verification.verified);
+    }
+
+    // --- Step E-Auto: generation through the one apply+verify path ---
+
+    fn auto_config() -> AutoEqConfig {
+        AutoEqConfig::default()
+    }
+
+    #[test]
+    fn auto_curve_generates_from_a_dense_track_and_verifies() {
+        let mut service = NativeEqService::new();
+        service.set_auto_config(auto_config(), |_| Ok(())).unwrap();
+        // Dense content matures the measurement: a curve is generated
+        // and handed back for the caller to apply.
+        let mut handed_back = None;
+        let rate = 48_000usize;
+        let samples = noise(rate * 7, 0x2222_3333_4444_5555);
+        for chunk in samples.chunks(4096 * 2) {
+            if let Some(json) = service.observe(chunk, rate as u32, 2) {
+                handed_back = Some(json);
+            }
+        }
+        assert!(handed_back.is_some(), "a dense track must generate a curve");
+        let status = service.status();
+        assert_eq!(status.auto_eq.state, AutoEqState::Applied);
+        // No taste anchor, no device profile in the default config:
+        // the track is the only input, and the status says so.
+        assert_eq!(status.auto_eq.inputs_used, vec!["track".to_string()]);
+        assert!(status.auto_eq.curve.is_some());
+        assert!(service.current_curve().is_some());
+        // The generated curve then verifies like any other wet curve.
+        feed_seconds(&mut service, 7.0, 0x6666_7777_8888_9999);
+        let status = service.status();
+        assert!(
+            status.eq_verification.verified,
+            "generated curve must verify: {:?}",
+            status.eq_verification.reasons
+        );
+    }
+
+    #[test]
+    fn auto_abstains_on_sparse_content_and_generates_nothing() {
+        let mut service = NativeEqService::new();
+        service.set_auto_config(auto_config(), |_| Ok(())).unwrap();
+        let rate = 48_000u32;
+        let sine: Vec<f32> = (0..rate as usize * 14)
+            .flat_map(|i| {
+                let s = (2.0 * std::f64::consts::PI * 440.0 * i as f64 / f64::from(rate)).sin()
+                    as f32
+                    * 0.2;
+                [s, s]
+            })
+            .collect();
+        for chunk in sine.chunks(4096 * 2) {
+            assert!(service.observe(chunk, rate, 2).is_none());
+        }
+        let status = service.status();
+        assert_eq!(status.auto_eq.state, AutoEqState::NotMeasured);
+        assert_eq!(service.current_curve(), None);
+    }
+
+    #[test]
+    fn manual_curve_wins_until_she_hands_auto_back() {
+        let mut service = NativeEqService::new();
+        service.set_auto_config(auto_config(), |_| Ok(())).unwrap();
+        feed_seconds(&mut service, 7.0, 0x1111_aaaa_bbbb_cccc);
+        assert_eq!(service.status().auto_eq.state, AutoEqState::Applied);
+
+        // Her hand on the curve: manual owns it from this moment.
+        service.set_curve(Some(peak_curve()), |_| Ok(())).unwrap();
+        assert_eq!(service.current_curve(), Some(peak_curve()));
+        assert_eq!(service.status().auto_eq.state, AutoEqState::ManualOverride);
+
+        // A routine config push does NOT take it back…
+        service.set_auto_config(auto_config(), |_| Ok(())).unwrap();
+        assert_eq!(service.current_curve(), Some(peak_curve()));
+        assert_eq!(service.status().auto_eq.state, AutoEqState::ManualOverride);
+
+        // …her explicit takeover does, and generation re-arms.
+        let mut cfg = auto_config();
+        cfg.takeover = true;
+        service.set_auto_config(cfg, |_| Ok(())).unwrap();
+        assert_eq!(service.status().auto_eq.state, AutoEqState::Pending);
+        feed_seconds(&mut service, 2.0, 0x2222_bbbb_cccc_dddd);
+        assert_eq!(service.status().auto_eq.state, AutoEqState::Applied);
+    }
+
+    #[test]
+    fn turning_auto_off_reverts_to_the_manual_curve() {
+        let mut service = NativeEqService::new();
+        service.set_auto_config(auto_config(), |_| Ok(())).unwrap();
+        feed_seconds(&mut service, 7.0, 0x3333_cccc_dddd_eeee);
+        assert_eq!(service.status().auto_eq.state, AutoEqState::Applied);
+
+        let mut applied: Vec<String> = Vec::new();
+        let mut cfg = auto_config();
+        cfg.enabled = false;
+        service
+            .set_auto_config(cfg, |json| {
+                applied.push(json.to_string());
+                Ok(())
+            })
+            .unwrap();
+        // No manual curve was ever set: the engine is handed the flat
+        // document, so nothing of Auto's stays running.
+        assert_eq!(applied.len(), 1);
+        assert_eq!(service.current_curve(), None);
+        assert_eq!(service.status().auto_eq.state, AutoEqState::Disabled);
     }
 
     #[test]

@@ -94,6 +94,21 @@ pub fn native_audio_set_eq(
         .map_err(|error| AppError::Internal(format!("Native audio EQ set failed: {error}")).into())
 }
 
+/// Step E-Auto: store the Auto EQ configuration — the persisted
+/// on/off setting, her taste anchor as per-band gains, and the matched
+/// output-device profile's gains when the device is known. `takeover`
+/// is her explicit hand-back; a routine push never steals the EQ from
+/// a manual curve in charge.
+#[tauri::command]
+pub fn native_audio_set_auto_eq_config(
+    state: State<'_, NativeAudioState>,
+    config: crate::services::auto_eq::AutoEqConfig,
+) -> Result<crate::services::auto_eq::AutoEqStatus, ErrorResponse> {
+    state.set_auto_eq_config(config).map_err(|error| {
+        AppError::Internal(format!("Native audio Auto EQ config failed: {error}")).into()
+    })
+}
+
 /// The Step E snapshot: the EQ verification verdict so far, plus the
 /// brain's measured quality of the playing track (the seal's measured
 /// input; `null` until audio has been fed).

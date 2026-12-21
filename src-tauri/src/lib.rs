@@ -1126,6 +1126,8 @@ pub fn run() {
             // Designer Core-Engine (verified EQ + measured seal, Step E): set curve, read verdict/quality.
             commands::native_audio::native_audio_set_eq,
             commands::native_audio::native_audio_eq_status,
+            // Designer Core-Engine (Auto EQ, Step E-Auto): setting + taste/device profile config.
+            commands::native_audio::native_audio_set_auto_eq_config,
             // Designer Core-Engine (brain transitions, Step D): session begin/feed/finish + cache.
             commands::track_analysis::track_analysis_cached,
             commands::track_analysis::track_analysis_begin,

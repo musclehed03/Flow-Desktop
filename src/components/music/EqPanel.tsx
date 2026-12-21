@@ -6,6 +6,8 @@ import { useDismissOnOutsideInteraction } from "../../lib/useDismissOnOutsideInt
 
 import { EqLimits } from "../../lib/audio/eq/models";
 import { withBassBoost } from "../../lib/audio/eq/stateOps";
+import { autoCurveToDrawnBands, pushAutoEqConfig } from "../../lib/audio/autoEq";
+import { DEVICE_EQ_PROFILES } from "../../lib/audio/autoEqProfiles";
 import { pickEqPreset, restoreCustomEq, useEqualizer, useMusicEqAvailable } from "../../lib/audio/eq/useEqualizer";
 import type { AudioProcessingConfig } from "../../lib/audio/eqConfig";
 import { currentOutputDevice, parseOutputDeviceProfiles } from "../../lib/audio/outputDeviceProfiles";
@@ -73,6 +75,23 @@ export function EqPanel({
   const [stableVolume, setStableVolume] = useBoolPref(SETTINGS.STABLE_VOLUME_ENABLED, false);
   const [skipSilence, setSkipSilence] = useBoolPref(SETTINGS.SKIP_SILENCE_ENABLED, false);
   const [volumeBoost, setVolumeBoost] = useBoolPref(SETTINGS.ALLOW_VOLUME_BOOST, false);
+
+  // Step E-Auto: Auto EQ's standing, straight from the native state —
+  // which inputs built the curve is stated, never implied.
+  const [autoEqEnabled, setAutoEqEnabled] = useBoolPref(SETTINGS.EQ_AUTO_ENABLED, true);
+  const nativeState = useMusicPlayerStore((s) => s.nativeState);
+  const autoEq = nativeState.autoEq;
+  const autoProfileLabel =
+    DEVICE_EQ_PROFILES.find((profile) => profile.id === autoEq.deviceProfileId)?.label ?? autoEq.deviceProfileId ?? "";
+  const autoInputsText = autoEq.inputsUsed
+    .map((input) =>
+      input === "track"
+        ? getString("eq_auto_input_track")
+        : input === "taste"
+          ? getString("eq_auto_input_taste")
+          : getString("eq_auto_input_device", autoProfileLabel),
+    )
+    .join(" · ");
 
   const saveDevice = async () => {
     const profiles = parseOutputDeviceProfiles(getSettingValue(SETTINGS.MUSIC_OUTPUT_PROFILES));
@@ -201,6 +220,61 @@ export function EqPanel({
             <SlidersHorizontal className="h-4 w-4" />
             {getString("eq_edit")}
           </button>
+
+          {/* Designer Core-Engine™ Auto EQ (Step E-Auto): the brain reads each track and */}
+          {/* shapes the sound toward her taste + this output device. Her curve always wins. */}
+          <section className="mt-4 space-y-3 border-t border-chrome-neutral-800 pt-3">
+            <div
+              className="flex items-center justify-between gap-3"
+              data-tooltip-detail={getString("eq_auto_desc")}
+            >
+              <div>
+                <span className="text-sm text-chrome-neutral-200">{getString("eq_auto")}</span>
+                <p id="eq_auto-desc" className="text-xs text-chrome-neutral-500">{getString("eq_auto_desc")}</p>
+              </div>
+              <ToggleSwitch
+                checked={autoEqEnabled}
+                onChange={setAutoEqEnabled}
+                label={getString("eq_auto")}
+                ariaDescribedBy="eq_auto-desc"
+              />
+            </div>
+            {autoEqEnabled && (
+              <div className="space-y-2">
+                <p className="text-xs text-chrome-neutral-400">
+                  {!nativeState.engaged
+                    ? getString("eq_auto_state_unavailable")
+                    : autoEq.state === "applied"
+                      ? getString("eq_auto_state_applied")
+                      : autoEq.state === "manual_override"
+                        ? getString("eq_auto_state_manual")
+                        : autoEq.state === "not_measured"
+                          ? getString("eq_auto_state_not_measured")
+                          : autoEq.state === "failed"
+                            ? getString("eq_auto_state_failed")
+                            : getString("eq_auto_state_pending")}
+                </p>
+                {nativeState.engaged && autoEq.state === "applied" && autoInputsText && (
+                  <p className="text-xs text-chrome-neutral-500">{getString("eq_auto_inputs", autoInputsText)}</p>
+                )}
+                {nativeState.engaged && autoEq.state === "applied" && autoEq.curve && (
+                  <div className="rounded-lg border border-chrome-neutral-800 bg-surface-container-low">
+                    <EqResponseGraph
+                      bands={autoCurveToDrawnBands(autoEq.curve)}
+                      height={48}
+                      rangeDb={15}
+                      ariaLabel={getString("eq_auto_graph_label")}
+                    />
+                  </div>
+                )}
+                {nativeState.engaged && autoEq.state === "manual_override" && (
+                  <Button variant="secondary" onClick={() => void pushAutoEqConfig(true)}>
+                    {getString("eq_auto_takeover")}
+                  </Button>
+                )}
+              </div>
+            )}
+          </section>
 
           {/* Deviants dynamics stage: preamp, balance, compressor and limiter, applied by the */}
           {/* engine after the EQ chain. Kept in the quick panel so it stays one tap away. */}

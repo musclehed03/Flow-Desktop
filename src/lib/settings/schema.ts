@@ -336,6 +336,7 @@ export const SETTINGS = {
   MUSIC_LOUDNESS_NORMALIZATION: "music_loudness_normalization",
   EQ_STATE_JSON: "eq_state_json",
   EQ_INPUT_MODE: "eq_input_mode",
+  EQ_AUTO_ENABLED: "eq_auto_enabled",
   MUSIC_PLAYBACK_SPEED: "music_playback_speed",
   MUSIC_CROSSFADE_ENABLED: "music_crossfade_enabled",
   MUSIC_CROSSFADE_SECONDS: "music_crossfade_seconds",
@@ -692,6 +693,7 @@ export const SETTING_SCOPES = {
   [SETTINGS.MUSIC_LOUDNESS_NORMALIZATION]: "profile",
   [SETTINGS.EQ_STATE_JSON]: "profile",
   [SETTINGS.EQ_INPUT_MODE]: "profile",
+  [SETTINGS.EQ_AUTO_ENABLED]: "profile",
   [SETTINGS.MUSIC_PLAYBACK_SPEED]: "profile",
   [SETTINGS.MUSIC_CROSSFADE_ENABLED]: "profile",
   [SETTINGS.MUSIC_CROSSFADE_SECONDS]: "profile",
@@ -1222,6 +1224,10 @@ export const SETTING_DEFINITIONS = [
   json(SETTINGS.EQ_STATE_JSON, "player", "{}", "wired"),
   // How EQ values are changed: type the value, step it, or drag it — one way at a time.
   str(SETTINGS.EQ_INPUT_MODE, "player", "text", "wired", ["text", "stepper", "slider"]),
+  // Designer Core-Engine™ Auto EQ (Step E-Auto): automatic first, on unless she turns it off.
+  // Her manual curve overrides it the moment she sets one; this key only adds a default,
+  // every existing setting keeps its stored value.
+  bool(SETTINGS.EQ_AUTO_ENABLED, "player", true, "wired"),
   num(SETTINGS.MUSIC_PLAYBACK_SPEED, "player", 1, "wired", 0.5, 2),
   bool(SETTINGS.MUSIC_CROSSFADE_ENABLED, "player", false, "wired"),
   num(SETTINGS.MUSIC_CROSSFADE_SECONDS, "player", 3, "wired", 0.25, 12),
