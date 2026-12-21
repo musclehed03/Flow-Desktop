@@ -1,17 +1,24 @@
-//! Deviant Audio Engine — native output, Windows-first WASAPI exclusive.
+//! Designer Core-Engine™ — native output (Deviant Multimedia Engine™ hands).
 //!
 //! Flow's Rust backend calls the engine's `dae_*` functions directly as Rust
-//! functions: the engine crate is consumed as a Cargo git dependency (rlib
-//! path), and its `ffi` module is public. Its `windows` module is private,
-//! so this is the only usable surface — there is no separate DLL to ship, find,
-//! or version-skew against; the engine links statically into the app.
+//! functions: the engine arrives as the `hands` half of the
+//! `designer-core-engine` assembly crate (Cargo git dependency, rlib path),
+//! and its `ffi` module is public. Its backend modules are private, so this
+//! is the only usable surface — there is no separate DLL to ship, find, or
+//! version-skew against; the engine links statically into the app. The
+//! assembly's other half, the Deviant NomosLock™ brain, is linked by the
+//! same pin but not called from this service yet.
 //!
 //! One engine handle per process, held in Tauri managed state
 //! (`NativeAudioState`). The engine never opens a shared stream: an exclusive
 //! open that fails reports `exclusive: false` with the engine's reason, and
-//! the frontend falls back to the web path with an honest notice. On
-//! non-Windows the engine honestly reports `hardware_output_available: false`
-//! and every open fails the same way — the same code path, no special-casing.
+//! the frontend falls back to the web path with an honest notice. Which
+//! output backend the engine has is the engine's own answer, reported in
+//! its capabilities as `output_backend`: `wasapi` on Windows, `pipewire`
+//! only in a pipewire-backend build, and `none` in a default-features build
+//! anywhere else — where it honestly reports
+//! `hardware_output_available: false` and every open fails the same way:
+//! the same code path, no special-casing.
 
 use designer_core_engine::hands::ffi;
 use serde::{Deserialize, Serialize};
@@ -54,10 +61,38 @@ pub struct NativeAudioStreamStatus {
     pub pending_device_frames: usize,
 }
 
+/// Attribution for the engine stack linked into this build, built from the
+/// Designer assembly's own pinned-revision constants so it cannot drift
+/// from the Cargo pin.
+fn engine_attribution() -> String {
+    fn short(rev: &str) -> &str {
+        rev.get(..7).unwrap_or(rev)
+    }
+    format!(
+        "Designer Core-Engine (hands {}, brain {})",
+        short(designer_core_engine::DEVIANT_MULTIMEDIA_ENGINE_REV),
+        short(designer_core_engine::NOMOSLOCK_REV),
+    )
+}
+
+/// The fallback when an engine build predates backend reporting: it claims
+/// no output backend.
+fn default_output_backend() -> String {
+    "none".to_string()
+}
+
 /// What the engine can do on this machine, plus the current stream state.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct NativeAudioCapabilities {
     pub hardware_output_available: bool,
+    /// The output backend the engine itself reports for this build:
+    /// `wasapi`, `pipewire`, or `none`.
+    #[serde(default = "default_output_backend")]
+    pub output_backend: String,
+    /// Which engine stack is linked in (the Designer assembly and its
+    /// pinned half revisions).
+    #[serde(default = "engine_attribution")]
+    pub engine: String,
     pub supported_decoders: Vec<String>,
     pub stream: NativeAudioStreamStatus,
 }
@@ -122,6 +157,8 @@ fn last_error() -> String {
 struct CapabilitiesJson {
     #[serde(default)]
     hardware_output_available: bool,
+    #[serde(default = "default_output_backend")]
+    output_backend: String,
     #[serde(default)]
     supported_decoders: Vec<String>,
     #[serde(default)]
@@ -151,6 +188,8 @@ impl NativeAudioState {
         let parsed: CapabilitiesJson = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         Ok(NativeAudioCapabilities {
             hardware_output_available: parsed.hardware_output_available,
+            output_backend: parsed.output_backend,
+            engine: engine_attribution(),
             supported_decoders: parsed.supported_decoders,
             stream: parsed.stream,
         })
@@ -162,8 +201,9 @@ impl NativeAudioState {
         Self::capabilities_json(id)
     }
 
-    /// The active render endpoints. Empty off Windows. Device enumeration
-    /// needs no engine handle — `dae_devices_json` is standalone.
+    /// The active render endpoints. Empty when the engine has no output
+    /// backend on this platform. Device enumeration needs no engine
+    /// handle — `dae_devices_json` is standalone.
     pub fn devices() -> Result<Vec<NativeAudioDevice>, String> {
         let text = abi_string(|p, n| unsafe { ffi::dae_devices_json(p, n) })
             .map_err(|e| format!("{e}: {}", last_error()))?;
@@ -301,7 +341,7 @@ mod tests {
     #[test]
     fn capabilities_json_parses_honest_status() {
         let parsed: NativeAudioCapabilities = serde_json::from_str(
-            r#"{"abi_version":1,"hardware_output_available":true,
+            r#"{"abi_version":1,"hardware_output_available":true,"output_backend":"wasapi",
             "supported_decoders":["aac-lc","flac"],
             "stream":{"active":true,"exclusive":true,
             "format":{"sample_rate":48000,"channels":2,"container_bits":32,"valid_bits":24,"float":false},
@@ -309,6 +349,8 @@ mod tests {
         )
         .unwrap();
         assert!(parsed.hardware_output_available);
+        assert_eq!(parsed.output_backend, "wasapi");
+        assert!(parsed.engine.contains("Designer Core-Engine"), "{}", parsed.engine);
         assert!(parsed.stream.active);
         assert!(parsed.stream.exclusive);
         assert_eq!(parsed.stream.format.unwrap().valid_bits, 24);
@@ -338,14 +380,16 @@ mod tests {
         assert!(state.feed(&[], 48000, 2).is_err());
     }
 
-    // WASAPI exists only on Windows: every other platform must get the honest
-    // "not available" answer, never a faked stream.
+    // On a default-features build the Designer hands have an output backend
+    // only on Windows (WASAPI): every other platform must get the honest
+    // "not available" answer with backend `none`, never a faked stream.
     #[cfg(not(windows))]
     #[test]
     fn unsupported_platform_is_honest() {
         let state = NativeAudioState::default();
         let caps = state.capabilities().unwrap();
         assert!(!caps.hardware_output_available);
+        assert_eq!(caps.output_backend, "none");
         assert_eq!(NativeAudioState::devices().unwrap(), Vec::new());
         let opened = state.open(None, 48000, 2).unwrap();
         assert!(!opened.exclusive);

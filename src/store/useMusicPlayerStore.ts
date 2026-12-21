@@ -332,7 +332,7 @@ interface MusicPlayerState {
    */
   directActive: boolean;
   /**
-   * The native output state for the track now playing (Deviant Audio Engine):
+   * The native output state for the track now playing (Designer Core-Engine™):
    * engaged/exclusive, or the reason it fell back to the OS mixer. Updated
    * live by the engine's state listener, not only at load.
    */

@@ -1,13 +1,19 @@
 /**
- * Frontend side of the Deviant Audio Engine attach: Tauri command client,
+ * Frontend side of the Designer Core-Engine™ attach: Tauri command client,
  * session state, and the `native` output-engine registration.
  *
- * The engine holds the device exclusively on Windows; everywhere else it
- * honestly reports unavailable and every open fails without ever opening a
- * shared stream. Nothing here claims bit-perfect: `capabilities()` reports
- * `bitPerfect: false` always, and `exclusiveMode` only while a stream is
- * actually open and exclusive. When an open or feed fails, the state keeps
- * the engine's reason so the badge can say so instead of passing as Direct.
+ * The native engine is the Deviant Multimedia Engine™ (DME™) hands of
+ * Designer Core-Engine™, linked into the Rust backend through the
+ * designer-core-engine assembly pin. Which output backend it has is the
+ * engine's own answer, reported in its capabilities (`output_backend`):
+ * WASAPI on Windows, PipeWire only in a pipewire-backend build, and no
+ * backend (`"none"`) in a default-features build anywhere else — where it
+ * honestly reports unavailable and every open fails without ever opening
+ * a shared stream. Nothing here claims bit-perfect: `capabilities()`
+ * reports `bitPerfect: false` always, and `exclusiveMode` only while a
+ * stream is actually open and exclusive. When an open or feed fails, the
+ * state keeps the engine's reason so the badge can say so instead of
+ * passing as Direct.
  */
 import { invokeBackend } from "../api/errors";
 import type { AudioOutputEngine, OutputEngineCapabilities } from "./outputEngine";
@@ -37,6 +43,10 @@ export interface NativeAudioStreamStatus {
 
 export interface NativeAudioCapabilities {
   hardware_output_available: boolean;
+  /** The output backend the engine itself reports: "wasapi" | "pipewire" | "none". */
+  output_backend: string;
+  /** Attribution for the linked engine stack (Designer assembly + pinned half revisions). */
+  engine: string;
   supported_decoders: string[];
   stream: NativeAudioStreamStatus;
 }
@@ -56,8 +66,12 @@ export interface NativeAudioState {
   format: NativeAudioFormat | null;
   /** Why the last open or feed failed; kept until the next open succeeds. */
   error: string | null;
-  /** Whether this machine can open exclusive at all (Windows + engine). */
+  /** Whether the linked engine reports a hardware output backend on this machine. */
   supported: boolean;
+  /** The engine-reported output backend ("wasapi" | "pipewire" | "none"); null until probed. */
+  outputBackend: string | null;
+  /** Attribution for the linked engine stack; null until probed. */
+  engine: string | null;
 }
 
 export const emptyNativeAudioState = (): NativeAudioState => ({
@@ -66,6 +80,8 @@ export const emptyNativeAudioState = (): NativeAudioState => ({
   format: null,
   error: null,
   supported: false,
+  outputBackend: null,
+  engine: null,
 });
 
 export async function fetchNativeAudioStatus(): Promise<NativeAudioCapabilities> {
@@ -106,7 +122,7 @@ export async function closeNativeAudio(): Promise<void> {
 
 /** The sink `MusicAudioEngine` feeds: the native path behind a mockable seam. */
 export interface NativeAudioSink {
-  /** Whether this machine can open exclusive (cached probe, false until probed). */
+  /** Whether the engine reports hardware output here (cached probe, false until probed). */
   isAvailable(): boolean;
   open(sampleRate: number, channels: number): Promise<NativeAudioOpenResult>;
   feed(pcm: Uint8Array, sampleRate: number, channels: number): Promise<NativeAudioStreamStatus>;
@@ -136,12 +152,16 @@ class NativeAudioSession {
     for (const listener of this.listeners) listener(snapshot);
   }
 
-  /** Probes the backend once; true when exclusive output is possible here. */
+  /** Probes the backend once; true when the engine reports hardware output here. */
   probe(): Promise<boolean> {
     if (!this.probePromise) {
       this.probePromise = fetchNativeAudioStatus()
         .then((caps) => {
-          this.setState({ supported: caps.hardware_output_available });
+          this.setState({
+            supported: caps.hardware_output_available,
+            outputBackend: caps.output_backend,
+            engine: caps.engine,
+          });
           return caps.hardware_output_available;
         })
         .catch(() => {
@@ -226,7 +246,7 @@ export const nativeAudioSink: NativeAudioSink = {
  */
 export const nativeAudioOutputEngine: AudioOutputEngine = {
   id: "native",
-  label: "Deviant Audio Engine",
+  label: "Designer Core-Engine™",
   isAvailable: () => nativeAudio.getState().engaged,
   capabilities: (): OutputEngineCapabilities => {
     const state = nativeAudio.getState();
@@ -237,10 +257,14 @@ export const nativeAudioOutputEngine: AudioOutputEngine = {
       bitPerfect: false,
       path:
         state.engaged && state.format
-          ? `Exclusive device · ${state.format.sample_rate} Hz · ${state.format.valid_bits}-bit`
+          ? state.exclusive
+            ? `Exclusive device · ${state.format.sample_rate} Hz · ${state.format.valid_bits}-bit`
+            : `Native device · ${state.format.sample_rate} Hz · ${state.format.valid_bits}-bit`
           : state.error
-            ? `Exclusive unavailable — ${state.error}`
-            : "Native engine idle",
+            ? `Native output unavailable — ${state.error}`
+            : state.outputBackend === "none"
+              ? "Native engine idle — no output backend in this build"
+              : "Native engine idle",
     };
   },
 };

@@ -70,7 +70,7 @@ export function GlobalMusicAudio() {
     // Direct mode is decided before the first graph build of the session; the
     // toggle says restart to switch, so this is read once at mount.
     musicAudioEngine.setDirectMode(getSettingValue(SETTINGS.MUSIC_DIRECT_MODE) === "true");
-    // Native output (Deviant Audio Engine): the sink is set once, the probe
+    // Native output (Designer Core-Engine™): the sink is set once, the probe
     // runs in the background so the answer is cached by first play, and the
     // badge follows the engine's live state (engaged, or why it fell back).
     musicAudioEngine.setNativeSink(nativeAudioSink);

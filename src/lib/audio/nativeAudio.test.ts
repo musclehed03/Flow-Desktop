@@ -49,6 +49,8 @@ describe("nativeAudio client", () => {
     const { nativeAudio: fresh } = await import("./nativeAudio");
     invokeBackend.mockResolvedValue({
       hardware_output_available: true,
+      output_backend: "wasapi",
+      engine: "Designer Core-Engine (hands 1aacba3, brain bb8863b)",
       supported_decoders: ["aac-lc"],
       stream: { active: false, exclusive: false },
     });
@@ -56,6 +58,29 @@ describe("nativeAudio client", () => {
     await expect(fresh.probe()).resolves.toBe(true);
     expect(invokeBackend).toHaveBeenCalledTimes(1);
     expect(fresh.isSupported()).toBe(true);
+    expect(fresh.getState()).toMatchObject({
+      outputBackend: "wasapi",
+      engine: "Designer Core-Engine (hands 1aacba3, brain bb8863b)",
+    });
+  });
+
+  it("carries the engine-reported backend through the probe: none means no backend in this build", async () => {
+    vi.resetModules();
+    const { nativeAudio: fresh, nativeAudioOutputEngine: freshEngine } = await import("./nativeAudio");
+    invokeBackend.mockResolvedValue({
+      hardware_output_available: false,
+      output_backend: "none",
+      engine: "Designer Core-Engine (hands 1aacba3, brain bb8863b)",
+      supported_decoders: ["aac-lc"],
+      stream: { active: false, exclusive: false },
+    });
+    await expect(fresh.probe()).resolves.toBe(false);
+    expect(fresh.getState().outputBackend).toBe("none");
+    expect(freshEngine.label).toBe("Designer Core-Engine™");
+    const caps = freshEngine.capabilities();
+    expect(caps.exclusiveMode).toBe(false);
+    expect(caps.bitPerfect).toBe(false);
+    expect(caps.path).toContain("no output backend in this build");
   });
 
   it("a failed probe means unsupported, not an exception", async () => {

@@ -1,4 +1,4 @@
-//! Tauri commands for the Deviant Audio Engine (native output).
+//! Tauri commands for Designer Core-Engine™ (native output).
 //!
 //! Thin wrappers over `services::native_audio`: the frontend's native output
 //! path probes availability, lists devices, opens an exclusive stream, feeds
@@ -26,8 +26,9 @@ pub fn native_audio_status(
         .map_err(|error| AppError::Internal(format!("Native audio status failed: {error}")).into())
 }
 
-/// The active render endpoints. Empty off Windows. Needs no engine state —
-/// device enumeration is a standalone engine call.
+/// The active render endpoints. Empty when the engine has no output
+/// backend on this platform. Needs no engine state — device enumeration
+/// is a standalone engine call.
 #[tauri::command]
 pub fn native_audio_devices() -> Result<Vec<NativeAudioDevice>, ErrorResponse> {
     NativeAudioState::devices().map_err(|error| {

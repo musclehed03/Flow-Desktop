@@ -8,7 +8,7 @@ Source: this file lives at the repo root (`ROADMAP.md`) on `deviants-tuned` in `
 
 ## Being built
 
-- **Attach the native Deviant Audio Engine** — exclusive WASAPI + native decode into Flow as the native audio path. Hardware test passed 2026-11-14 on the CM01 (exclusive mode confirmed, test tones heard). Engine repo `musclehed03/Deviant-Audio-Engine`, main at `8df460f2`. Honesty rule: quality seals reflect what's actually playing, never what's selected.
+- **Attach Designer Core-Engine™ as the native audio path** — the engine is now the Designer Core-Engine™ assembly (Deviant Multimedia Engine™ hands `1aacba3`, Deviant NomosLock™ brain `bb8863b`, assembly `ec6b99b`), pinned in `src-tauri/Cargo.toml` on the bolt-on branch since 2026-12-21; the seam reports the engine's own `output_backend` (WASAPI on Windows; no backend in the current Linux build, reported honestly). The 2026-11-14 WASAPI hardware test on the CM01 (exclusive mode confirmed, test tones heard) stands for the Windows path. Still on this branch, in order: PipeWire backend on Linux, brain-fed crossfade transitions, verified native EQ + measured quality seal. There is no native decode yet. Honesty rule: quality seals reflect what's actually playing, never what's selected.
 - **Upstream catch-up** — merge sync draft `sync/nightly-2026-11-14` (168 upstream commits, 64 conflicts drafted; gates 1 vitest failure left: upstream's new `direction.test.ts`, 15-file RTL pass).
 - **SponsorBlock: keep, default off** — branch `sponsorblock-default-off`, decided 2026-11-14; fold into the sync merge.
 

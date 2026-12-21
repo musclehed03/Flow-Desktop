@@ -128,7 +128,7 @@ export class MusicAudioEngine {
    * `isDirect`); anything else falls back to Standard for that track.
    */
   private directMode = false;
-  /** The native output sink (the Deviant Audio Engine), set once at startup; null in tests and where the engine cannot run. */
+  /** The native output sink (Designer Core-Engine™), set once at startup; null in tests and where the engine cannot run. */
   private nativeSink: NativeAudioSink | null = null;
   /** The native stream is open for the track now playing. */
   private nativeActive = false;
@@ -755,7 +755,7 @@ export class MusicAudioEngine {
     this.directMode = enabled;
   }
 
-  // --- native output (Deviant Audio Engine) --------------------------------
+  // --- native output (Designer Core-Engine™) --------------------------------
 
   /** The native output sink the engine feeds when Direct mode can use it. */
   setNativeSink(sink: NativeAudioSink | null): void {

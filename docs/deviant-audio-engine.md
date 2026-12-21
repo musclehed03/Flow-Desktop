@@ -1,51 +1,94 @@
-# Deviant Audio Engine — coming, do not code over it
+# Designer Core-Engine™ — the native engine attach
 
-Status: **in build, separate repo** — https://github.com/musclehed03/Deviant-Audio-Engine
-(Public, GPLv3, created 2026-11-12. Codex is building it there.)
+Status: **attached, as a pinned dependency** — the native engine is
+Designer Core-Engine™, the assembly crate at
+https://github.com/musclehed03/Designer-Core-Engine. Flow does not build
+the engine; it pins the assembly by exact revision in
+`src-tauri/Cargo.toml` and links it statically.
 
-## What it is
+## What the assembly is
 
-A standalone native audio engine for Flow-Tube. Windows-first **WASAPI
-exclusive-mode output** — the app takes the output device and nothing else
-touches the stream — plus native decode and sample-rate handling, so Flow
-stops decoding through the browser. A clean FFI surface Flow's Tauri side
-calls later. Linux (ALSA / PipeWire exclusive) plugs into the same interface
-afterwards; it is designed for that, not rewritten for it.
+Designer Core-Engine™ contains no feature code of its own. It pins two
+halves under one dependency:
 
-Honesty rule, same as Direct mode: the engine reports what the device and
-the track actually support. Nothing is labelled bit-perfect that cannot be
-proven. Lossy sources stay lossy, and the badge says so.
-
-## Why it lives in its own repo
-
-It is a multi-week per-OS build with licensing questions (native decode).
-Building it inside Flow would block everything else. It attaches later, once
-it actually plays sound. Flow keeps shipping on Direct mode in the meantime.
-
-## The seams (reserved — build against these, not around them)
-
-| Seam | File | What it is |
+| Half | Role | Pinned revision |
 |---|---|---|
-| Output-engine registry | `src/lib/audio/outputEngine.ts` | `AudioOutputEngine` interface + `outputEngines` registry. Today only `web` is registered. The native engine registers itself as `native` when it lands. Nothing else in the app should pick an output path. |
-| Music engine (output stage) | `src/lib/audio/musicAudioEngine.ts` | `MusicAudioEngine` singleton. The native engine replaces what happens *inside* the output stage; the queue, routing and station code above it does not change. |
-| AudioContext creation | `src/lib/audio/audioContext.ts` | `createAudioContext()`. Only the web engine creates one. The native engine never goes through here. |
-| Output device profiles | `src/lib/audio/outputDeviceProfiles.ts` | `OutputDeviceProfile`, `currentOutputDevice()`. Device identity lives here; the native engine reads it, it does not invent its own device list. |
-| Direct mode setting | `music_direct_mode` (fixes/batch-1, merges later) | The user-facing toggle the native engine takes over. Direct mode today means "Flow touches nothing"; with the engine it will mean "the engine owns the device". Do not add a second output-mode toggle. |
+| Deviant Multimedia Engine™ (DME™) — the *hands* | EQ/gain application, crossfade and tempo execution, resampling, output | `1aacba3` |
+| Deviant NomosLock™ — the *brain* | Analysis, measurement, decisions (tempo, key, spectrum, quality) | `bb8863b` (its v1.0.0 freeze) |
 
-## Do NOT build in Flow while the engine is in progress
+The assembly pin Flow carries is `ec6b99b` (Designer Core-Engine™ v0.1.0).
+The attribution Flow reports at runtime is built from the assembly's own
+revision constants, so it cannot drift from the pin.
 
-- No second output path, no other exclusive-mode attempt, no WASAPI code in
-  this repo — that is the engine repo's job.
-- No relabelling anything bit-perfect. Direct mode's verdict stands: true
-  bit-perfect is unachievable on the current stack (lossy sources, browser
-  decode, OS mixer).
-- No bypassing Direct mode. If a feature needs untouched audio, it goes
-  through Direct mode until the engine lands.
+## How Flow consumes it
 
-## Attach plan (when the engine is ready)
+- `src-tauri/src/services/native_audio.rs` calls the hands'
+  `dae_*` FFI functions directly as Rust functions via
+  `designer_core_engine::hands::ffi` — the rlib path, no DLL to ship,
+  find, or version-skew against. Five thin Tauri commands
+  (`native_audio_status`, `native_audio_devices`, `native_audio_open`,
+  `native_audio_feed`, `native_audio_close`) expose it to the frontend.
+- The brain is linked by the same pin but **not called yet**. Brain-fed
+  crossfade transitions and the measured quality seal are later bolt-on
+  steps, not current behavior.
+- The frontend seam is unchanged from the original attach: the
+  `outputEngines` registry (`src/lib/audio/outputEngine.ts`) is the only
+  place an output path is picked, and `src/lib/audio/nativeAudio.ts`
+  holds the session state and the `native` registration.
 
-1. The engine exposes its FFI surface; Flow's Tauri side calls it.
-2. `native` registers itself in `outputEngines` (one place, this file).
-3. `music_direct_mode` routes to the native engine when available, with the
-   same honest capability badge per track.
-4. No changes to queue, routing, stations, or settings UI beyond that.
+## What the native path is today
+
+An output swap, not a native decode path. On Windows the hands open the
+device WASAPI-exclusive and Flow feeds them PCM tapped from the WebAudio
+graph (`nativeTapProcessor.ts`); the audio is still browser-decoded.
+There is no native decode of Flow's stream sources.
+
+Which backend the engine has is the engine's own answer, reported in its
+capabilities as `output_backend` and carried through Flow's status
+surface unchanged:
+
+| Build | `output_backend` | `hardware_output_available` |
+|---|---|---|
+| Windows | `wasapi` | true |
+| Linux with the `pipewire-backend` feature | `pipewire` | true |
+| Anything else (including Flow's current Linux build) | `none` | false |
+
+Flow's current builds do **not** enable `pipewire-backend`, so on Linux
+the Designer stack honestly reports no backend: every open fails with the
+engine's reason and nothing ever opens a shared stream. Enabling the
+PipeWire backend is a separate, later step.
+
+One honesty predicate to know before that step: the registry counts the
+native engine as *playing* only while a stream is open **and exclusive**
+(`nativeAudio.getState().engaged`). PipeWire output is never exclusive —
+the engine reports `exclusive: false` for it by design. Making a
+PipeWire stream count as active therefore needs a deliberate predicate
+change that keeps `exclusiveMode` reported separately and truthfully;
+it rides with the PipeWire step, not with routine reporting updates.
+
+## Not built yet (do not describe as current)
+
+- PipeWire output in Flow's builds (backend exists in the hands behind a
+  non-default feature; Flow does not enable it yet).
+- Native EQ routing through the hands, brain-verified EQ, and the
+  measured quality seal (today the seal reads stream-format metadata
+  only, and EQ on every path is Flow's WebAudio chain).
+- Brain-fed beat/key crossfade transitions (the crossfade planner's
+  phrase/key logic exists; nothing populates its per-track transition
+  metadata yet).
+- Native decode of stream sources (no such API exists in the hands for
+  Flow's sources).
+
+## Rules that still stand
+
+- No second output path, in Flow or anywhere else: the registry is the
+  attach point.
+- No relabelling anything bit-perfect. The engine reports what the
+  device and the track actually support; lossy sources stay lossy, and
+  the badge says so.
+- Pin discipline: exact revisions only. Flow-shaped fixes live in Flow's
+  service layer; the engine repos do not take Flow-shaped patches, and
+  feature work belongs in the halves' home repos, never in the assembly.
+- The assembly's crates appear in Settings > About > Open source notices
+  (`src/lib/about/thirdPartyNotices.json`, regenerated by
+  `scripts/generate-notices.mjs` after dependency changes).
