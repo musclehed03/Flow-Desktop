@@ -48,6 +48,7 @@ pub mod title_lists;
 pub mod title_local_matches;
 pub mod title_tracker;
 pub mod titles;
+pub mod track_analysis;
 pub mod tray;
 pub mod window;
 pub mod youtube;

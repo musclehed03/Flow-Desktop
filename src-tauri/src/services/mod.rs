@@ -25,6 +25,7 @@ pub mod subscription_feed;
 pub mod system_output;
 pub mod taste_service;
 pub mod theme_file;
+pub mod track_analysis;
 pub mod upcoming_reminders;
 #[cfg(windows)]
 pub mod win_mixer;

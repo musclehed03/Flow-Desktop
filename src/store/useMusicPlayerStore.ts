@@ -1,4 +1,11 @@
 import { planCrossfade, crossfadeSeconds, shouldCrossfade } from "../lib/audio/crossfade";
+import {
+  attachCachedTransition,
+  feedStreamAnalysisPcm,
+  onTrackTransitionResolved,
+  requestDownloadTransition,
+  setStreamAnalysisTrack,
+} from "../lib/audio/trackAnalysis";
 import { sessionPlayed, rememberPlayed, allowReplay } from "../lib/djSession";
 import { fetchStationPage, expandStationCandidates, rankStationBatch, stationFallback, geniusEnabled, geniusLaneFor, targetNovelty, trackStation, multiArtistStation, recallMultiArtistSeeds, discoveryLevel, type MusicStation } from "../lib/musicStation";
 import { recallArtist, audioMusicOnly } from "../lib/musicRecall";
@@ -277,8 +284,11 @@ const waitingStationTracks = (s: Pick<MusicPlayerState, "queue" | "currentIndex"
 const freshQueue = (queue: SongItem[], unshuffled: SongItem[] | null) => {
   undoSnapshot = null;
   return {
-    queue,
-    unshuffledQueue: unshuffled,
+    // Brain-analyzed transitions (Step D) ride the queue items from the
+    // cache; items without a known answer keep `transition` unset and
+    // crossfade plainly until their analysis resolves and patches them.
+    queue: queue.map(attachCachedTransition),
+    unshuffledQueue: unshuffled?.map(attachCachedTransition) ?? null,
     radioQueuedIds: [],
     radioLoading: false,
     radioExhausted: false,
@@ -588,10 +598,11 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     // A paused restore warms nothing until it is played, like a queue
     // restored at launch (see the subscribe at the end of this file).
     awaitingFirstPlay = !autoplay;
+    const restoredQueue = queue.map(attachCachedTransition);
     set({
-      queue,
+      queue: restoredQueue,
       currentIndex: index,
-      currentTrack: track,
+      currentTrack: restoredQueue[index]!,
       progress: Math.max(0, position),
       duration: track.duration ?? 0,
       isPlaying: false,
@@ -731,6 +742,18 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     if (!options?.automatic) transportGeneration++;
     const track = get().queue[index];
     if (!track) return;
+    // Brain transition analysis (Step D), fire-and-forget: downloads and
+    // local media analyze whole-track from their on-disk copy; anything
+    // else is tap-fed while it plays. The current track and the next one
+    // are warmed so both sides of the upcoming crossfade can be known.
+    setStreamAnalysisTrack(videoIdOf(track));
+    for (const candidate of [track, get().queue[nextMusicIndex(get())]]) {
+      if (!candidate) continue;
+      const candidateId = videoIdOf(candidate);
+      if (findDownloadedRecord(candidateId, "audio") || isLocalMediaId(candidateId)) {
+        void requestDownloadTransition(candidateId);
+      }
+    }
     set({ restoredPaused: false });
     const outgoing = get().currentTrack;
     if (!options?.automatic && options?.resumeAt === undefined && (!outgoing || videoIdOf(track) !== videoIdOf(outgoing))) {
@@ -1781,5 +1804,32 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
 useMusicPlayerStore.subscribe((state, previous) => {
   if (state.queue !== previous.queue && state.currentTrack && state.loadingStreamId === null && !awaitingFirstPlay) {
     state._prefetchUpcoming();
+  }
+});
+
+// Brain transition analysis (Step D): the native tap's PCM also feeds the
+// streaming analysis route, and a finished analysis patches the transition
+// onto every queue copy of that track (queue, unshuffled order, current)
+// so the crossfade planner sees it at fade time. An abstention patches
+// nothing — the item keeps no transition and fades plainly.
+musicAudioEngine.tapPcmObserver = (samples, sampleRate, channels) => {
+  feedStreamAnalysisPcm(samples, sampleRate, channels);
+};
+onTrackTransitionResolved((videoId, result) => {
+  if (!result) return;
+  const state = useMusicPlayerStore.getState();
+  let changed = false;
+  const patch = (track: SongItem): SongItem => {
+    if (videoIdOf(track) === videoId && !track.transition) {
+      changed = true;
+      return { ...track, transition: result };
+    }
+    return track;
+  };
+  const queue = state.queue.map(patch);
+  const unshuffledQueue = state.unshuffledQueue?.map(patch) ?? null;
+  const currentTrack = state.currentTrack ? patch(state.currentTrack) : null;
+  if (changed) {
+    useMusicPlayerStore.setState({ queue, unshuffledQueue, currentTrack });
   }
 });

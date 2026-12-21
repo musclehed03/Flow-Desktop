@@ -130,6 +130,13 @@ export class MusicAudioEngine {
   private directMode = false;
   /** The native output sink (Designer Core-Engine™), set once at startup; null in tests and where the engine cannot run. */
   private nativeSink: NativeAudioSink | null = null;
+  /**
+   * Optional observer for tap PCM (brain track analysis, Step D route 2),
+   * registered by the player store. Called with each tap chunk while the
+   * native path carries audio; must be fire-and-forget — exceptions are
+   * swallowed so analysis can never disturb playback.
+   */
+  tapPcmObserver: ((samples: Float32Array, sampleRate: number, channels: number) => void) | null = null;
   /** The native stream is open for the track now playing. */
   private nativeActive = false;
   /** The element URL the native stream was opened for; a new track re-opens, flushing the old queue. */
@@ -964,6 +971,16 @@ export class MusicAudioEngine {
     const data = event.data as { type?: unknown; samples?: unknown } | null;
     if (!data || data.type !== "pcm" || !(data.samples instanceof Float32Array)) return;
     if (!this.nativeActive || !this.active.el || this.active.el.paused) return;
+    // A copy of the tap PCM also feeds brain track analysis (Step D,
+    // route 2) when the player store has registered an observer. The
+    // observer is fire-and-forget; it can never stall or fail the feed.
+    if (this.tapPcmObserver) {
+      try {
+        this.tapPcmObserver(data.samples, this.active.format?.sampleRate ?? 48_000, 2);
+      } catch {
+        // Analysis observes playback; it never disturbs it.
+      }
+    }
     const rate = this.active.format?.sampleRate ?? 48_000;
     const bytes = new Uint8Array(data.samples.buffer, data.samples.byteOffset, data.samples.byteLength);
     void this.feedNative(bytes, rate, 2);

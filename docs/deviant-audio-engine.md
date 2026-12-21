@@ -28,9 +28,11 @@ revision constants, so it cannot drift from the pin.
   find, or version-skew against. Five thin Tauri commands
   (`native_audio_status`, `native_audio_devices`, `native_audio_open`,
   `native_audio_feed`, `native_audio_close`) expose it to the frontend.
-- The brain is linked by the same pin but **not called yet**. Brain-fed
-  crossfade transitions and the measured quality seal are later bolt-on
-  steps, not current behavior.
+- The brain is called by `src-tauri/src/services/track_analysis.rs`
+  (bolt-on Step D): it measures per-track tempo and key into the
+  transition metadata the crossfade planner consumes — see "Brain-fed
+  transitions" below. The measured quality seal is a later bolt-on
+  step, not current behavior.
 - The frontend seam is unchanged from the original attach: the
   `outputEngines` registry (`src/lib/audio/outputEngine.ts`) is the only
   place an output path is picked, and `src/lib/audio/nativeAudio.ts`
@@ -77,6 +79,37 @@ alongside, and a PipeWire stream never borrows the WASAPI "exclusive"
 claim. The open result carries `active` (a stream opened at all) as its
 own field precisely so success is never read off `exclusive`.
 
+## Brain-fed transitions (Step D)
+
+`planCrossfade`'s phrase/tempo/Camelot logic finally has its producer.
+`services/track_analysis.rs` runs the Deviant NomosLock™ brain over PCM
+the app already has, through five Tauri commands
+(`track_analysis_begin`, `track_analysis_feed`, `track_analysis_finish`,
+`track_analysis_cached`, `track_analysis_cancel`), and the player store
+populates `SongItem.transition` from the results — cached answers are
+attached when a queue is built, and finished analyses patch the queue
+items in place. Two feed routes:
+
+- **Downloads / local media:** the frontend decodes the on-disk copy
+  (WebAudio decode of the same loopback URL playback uses) and feeds it
+  whole-track; the brain's offline full-track decision answers.
+  Results persist per profile, abstentions included.
+- **Streams:** a copy of the native tap's PCM feeds a streaming session
+  while the track plays; the brain's decision layer answers from what
+  was actually heard, cached for the process only.
+
+Honesty rules, inherited from the brain's types: a BPM is reported
+**only on a strict tempo lock** (a best-effort readout maps to no BPM,
+by construction), the key only from a locked key decision, and
+`downbeatSeconds`/`beatsPerPhrase` stay unset — brain v1.0.0 exposes no
+downbeat time or phrase length, so the planner's documented defaults
+apply rather than an invented number. A track the brain abstains on
+keeps no transition and gets the plain timed fade, exactly as before.
+Analysis is lazy and asynchronous; playback never waits on it. Wired
+and unit/integration-tested on this branch; the founder listen (a queue
+of known-BPM tracks audibly phrase-aligning, a key-clash pair taking
+the short fade) happens on the Toshiba at bolt-on Step F.
+
 ## Not built yet (do not describe as current)
 
 - PipeWire output *proof* on a shipped build: the backend is enabled in
@@ -86,9 +119,6 @@ own field precisely so success is never read off `exclusive`.
 - Native EQ routing through the hands, brain-verified EQ, and the
   measured quality seal (today the seal reads stream-format metadata
   only, and EQ on every path is Flow's WebAudio chain).
-- Brain-fed beat/key crossfade transitions (the crossfade planner's
-  phrase/key logic exists; nothing populates its per-track transition
-  metadata yet).
 - Native decode of stream sources (no such API exists in the hands for
   Flow's sources).
 

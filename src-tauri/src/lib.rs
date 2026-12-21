@@ -741,6 +741,8 @@ pub fn run() {
             app.manage(services::music_tray::MusicTray::default());
             // Designer Core-Engine: one process-wide native output handle.
             app.manage(services::native_audio::NativeAudioState::default());
+            // Designer Core-Engine: brain track-analysis sessions + cache (Step D).
+            app.manage(services::track_analysis::TrackAnalysisState::default());
             app.manage(services::media_keys::PlaybackTarget::default());
             app.manage(services::system_output::SystemOutputWatch::default());
             app.manage(services::shell_pages::LaunchRequest::from_args(
@@ -1121,6 +1123,12 @@ pub fn run() {
             commands::native_audio::native_audio_open,
             commands::native_audio::native_audio_feed,
             commands::native_audio::native_audio_close,
+            // Designer Core-Engine (brain transitions, Step D): session begin/feed/finish + cache.
+            commands::track_analysis::track_analysis_cached,
+            commands::track_analysis::track_analysis_begin,
+            commands::track_analysis::track_analysis_feed,
+            commands::track_analysis::track_analysis_finish,
+            commands::track_analysis::track_analysis_cancel,
             // Honest audio output sink display (PipeWire/Pulse per-app sink-input -> default sink -> unknown).
             commands::audio_output::get_audio_output_sink,
             delete_downloads,
