@@ -128,12 +128,11 @@ deunicode = "1.6.2"
 trash = "5"
 encoding_rs = "0.8"
 
-# Deviant Audio Engine: WASAPI exclusive-mode output + native decode, consumed
-# as a Rust library (rlib path of its cdylib+rlib crate). Pinned to the commit
-# whose standalone hardware test passed on the CM01; the engine's `ffi` module
-# is its public API — its `windows` module is private, so Flow calls the
-# `dae_*` functions directly instead. Static linking: no DLL to ship or find.
-deviant-audio-engine = { git = "https://github.com/musclehed03/Deviant-Audio-Engine", rev = "8df460f298ff68fbd1f0aaa3d743f12b8bb1befc" }
+# Designer Core-Engine™: assembly crate pinning Deviant NomosLock™ (brain,
+# rev bb8863b) + Deviant Multimedia Engine™ (hands, rev 1aacba3). Flow calls
+# the hands' `ffi` module (the `dae_*` functions) directly as Rust functions
+# via `designer_core_engine::hands::ffi`. Static linking: no DLL to ship or find.
+designer-core-engine = { git = "https://github.com/musclehed03/Designer-Core-Engine", rev = "ec6b99b4bed186d50fe31fec2c50f83eb6ef9d53" }
 # Movies & TV extension host (src/media_ext). Extensions are JS run on embedded QuickJS without
 # the std/os modules; parsing, decoding and crypto are Rust host calls.
 rquickjs = { version = "0.15", optional = true }

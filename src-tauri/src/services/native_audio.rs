@@ -13,7 +13,7 @@
 //! non-Windows the engine honestly reports `hardware_output_available: false`
 //! and every open fails the same way — the same code path, no special-casing.
 
-use deviant_audio_engine::ffi;
+use designer_core_engine::hands::ffi;
 use serde::{Deserialize, Serialize};
 use std::ffi::{CString, c_char};
 use std::sync::Mutex;
