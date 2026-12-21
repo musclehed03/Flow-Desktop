@@ -19,6 +19,13 @@
  * passing as Direct.
  */
 import { invokeBackend } from "../api/errors";
+import {
+  EMPTY_EQ_VERIFICATION,
+  type EqVerification,
+  type MeasuredQuality,
+  type NativeEqCurve,
+  type NativeEqStatus,
+} from "./nativeEq";
 import type { AudioOutputEngine, OutputEngineCapabilities } from "./outputEngine";
 
 export interface NativeAudioDevice {
@@ -82,6 +89,10 @@ export interface NativeAudioState {
   outputBackend: string | null;
   /** Attribution for the linked engine stack; null until probed. */
   engine: string | null;
+  /** Step E: the brain's verdict on the applied native EQ curve. */
+  eqVerification: EqVerification;
+  /** Step E: the brain's measured quality of the playing track (the seal's measured input). */
+  measuredQuality: MeasuredQuality | null;
 }
 
 export const emptyNativeAudioState = (): NativeAudioState => ({
@@ -92,6 +103,8 @@ export const emptyNativeAudioState = (): NativeAudioState => ({
   supported: false,
   outputBackend: null,
   engine: null,
+  eqVerification: EMPTY_EQ_VERIFICATION,
+  measuredQuality: null,
 });
 
 export async function fetchNativeAudioStatus(): Promise<NativeAudioCapabilities> {
@@ -130,6 +143,14 @@ export async function closeNativeAudio(): Promise<void> {
   return invokeBackend<void>("native_audio_close");
 }
 
+export async function setNativeEq(curve: NativeEqCurve | null): Promise<EqVerification> {
+  return invokeBackend<EqVerification>("native_audio_set_eq", { curve });
+}
+
+export async function fetchNativeEqStatus(): Promise<NativeEqStatus> {
+  return invokeBackend<NativeEqStatus>("native_audio_eq_status");
+}
+
 /** The sink `MusicAudioEngine` feeds: the native path behind a mockable seam. */
 export interface NativeAudioSink {
   /** Whether the engine reports hardware output here (cached probe, false until probed). */
@@ -137,6 +158,10 @@ export interface NativeAudioSink {
   open(sampleRate: number, channels: number): Promise<NativeAudioOpenResult>;
   feed(pcm: Uint8Array, sampleRate: number, channels: number): Promise<NativeAudioStreamStatus>;
   close(): Promise<void>;
+  /** Step E: apply (or clear, with null) the EQ curve on the engine's DSP stage. */
+  setEq(curve: NativeEqCurve | null): Promise<EqVerification>;
+  /** Step E: the current EQ verdict + measured track quality. */
+  eqStatus(): Promise<NativeEqStatus>;
 }
 
 class NativeAudioSession {
@@ -144,6 +169,8 @@ class NativeAudioSession {
   private listeners = new Set<(state: NativeAudioState) => void>();
   private probePromise: Promise<boolean> | null = null;
   private deviceId: string | null = null;
+  /** Last Step E status refresh (feed-throttled polling for the verdict). */
+  private eqStatusAt = 0;
 
   getState(): NativeAudioState {
     return { ...this.state };
@@ -224,7 +251,37 @@ class NativeAudioSession {
     } else if (status.exclusive !== this.state.exclusive) {
       this.setState({ exclusive: status.exclusive });
     }
+    // The EQ verdict resolves only after post-change audio is measured;
+    // poll the Step E status while the stream runs (throttled — feeds
+    // arrive many times a second, the verdict moves at human pace).
+    const now = Date.now();
+    if (status.active && now - this.eqStatusAt >= 2000) {
+      this.eqStatusAt = now;
+      void this.refreshEqStatus();
+    }
     return status;
+  }
+
+  /** Applies (or clears) the EQ curve on the engine's DSP stage and records the starting verdict. */
+  async setEq(curve: NativeEqCurve | null): Promise<EqVerification> {
+    const verification = await setNativeEq(curve);
+    this.setState({ eqVerification: verification });
+    return verification;
+  }
+
+  /** Reads the Step E snapshot (verdict + measured quality) into the session state. */
+  async eqStatus(): Promise<NativeEqStatus> {
+    const status = await fetchNativeEqStatus();
+    this.setState({ eqVerification: status.eqVerification, measuredQuality: status.measuredQuality });
+    return status;
+  }
+
+  private async refreshEqStatus(): Promise<void> {
+    try {
+      await this.eqStatus();
+    } catch {
+      // A failed status read leaves the last verdict standing.
+    }
   }
 
   /** Releases the stream. A failure reason from the last open or feed stays until the next open succeeds. */
@@ -250,6 +307,8 @@ export const nativeAudioSink: NativeAudioSink = {
   open: (sampleRate, channels) => nativeAudio.open(sampleRate, channels),
   feed: (pcm, sampleRate, channels) => nativeAudio.feed(pcm, sampleRate, channels),
   close: () => nativeAudio.close(),
+  setEq: (curve) => nativeAudio.setEq(curve),
+  eqStatus: () => nativeAudio.eqStatus(),
 };
 
 /**

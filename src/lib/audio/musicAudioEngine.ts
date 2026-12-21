@@ -15,6 +15,7 @@ import {
   type NativeAudioSink,
   type NativeAudioState,
 } from "./nativeAudio";
+import { EMPTY_EQ_VERIFICATION, eqGraphSpecToNativeCurve } from "./nativeEq";
 
 /**
  * One of the two <audio> elements. While one plays, the other can hold the next
@@ -146,6 +147,8 @@ export class MusicAudioEngine {
   private nativeZero: GainNode | null = null;
   /** Consecutive feed failures; the tap detaches to the mixer after three. */
   private nativeFeedFailures = 0;
+  /** Last Step E status poll (verdict + measured quality), throttled. */
+  private eqStatusAt = 0;
   /** One in-flight tap-graph + open, so concurrent plays never open twice. */
   private nativeEngagePromise: Promise<void> | null = null;
   private nativeState: NativeAudioState = emptyNativeAudioState();
@@ -901,6 +904,10 @@ export class MusicAudioEngine {
     this.nativeZero = null;
     this.nativeActive = false;
     this.nativeFeedFailures = 0;
+    // Step E: the WebAudio path owns the EQ again — re-assert the stored
+    // curve on the chain, covering any change made while native owned it
+    // (those went to the engine only, never to the chain).
+    this.chain?.apply(this.eqSpec);
   }
 
   /** The element URL the native stream belongs to; a new track re-opens, flushing the old queue. */
@@ -939,6 +946,9 @@ export class MusicAudioEngine {
       this.nativeActive = true;
       this.nativeOpenKey = key;
       this.setNativeState({ engaged: true, exclusive: result.exclusive, format: result.format, error: null });
+      // Step E: the native path owns the EQ from here — push the stored
+      // curve to the engine's DSP stage.
+      this.pushEqToNative();
       if (this.graphReady && !this.nativeTap) this.attachNativeTap();
     } catch (err) {
       this.nativeActive = false;
@@ -955,8 +965,20 @@ export class MusicAudioEngine {
     this.nativeOpenKey = null;
     this.nativeFeedFailures = 0;
     const sink = this.nativeSink;
-    if (sink) await sink.close();
-    this.setNativeState({ engaged: false, exclusive: false, format: null });
+    if (sink) {
+      // Step E: clear the engine's curve before closing, so no stale
+      // native EQ can outlive the stream (a later open re-pushes the
+      // stored curve anyway). The measured quality dies with the track.
+      void sink.setEq(null).catch(() => {});
+      await sink.close();
+    }
+    this.setNativeState({
+      engaged: false,
+      exclusive: false,
+      format: null,
+      eqVerification: EMPTY_EQ_VERIFICATION,
+      measuredQuality: null,
+    });
   }
 
   /** Re-opens the stream after a seek, so pre-seek samples queued in the engine never play. */
@@ -992,6 +1014,7 @@ export class MusicAudioEngine {
     try {
       await sink.feed(bytes, rate, channels);
       this.nativeFeedFailures = 0;
+      this.refreshNativeEqStatus();
     } catch (err) {
       this.nativeFeedFailures += 1;
       if (this.nativeFeedFailures >= 3) {
@@ -1308,12 +1331,58 @@ export class MusicAudioEngine {
   /**
    * The curve to run, and whether it changes the sound. The graph is built the first time it
    * does; after that every change, including switching off, only glides the filters.
+   *
+   * Step E ownership: exactly one EQ ever touches the samples. While the
+   * native path is carrying the audio, the curve goes to the engine's
+   * DSP stage (brain-verified) and the WebAudio chain is NOT applied —
+   * the tap graph bypasses the chain anyway, and applying both is the
+   * double-EQ failure mode. On every other path the chain applies as
+   * before and the native curve is untouched (it is re-pushed from
+   * `eqSpec` if the native path later engages).
    */
   setEq(spec: EqGraphSpec, engaged: boolean): void {
     this.eqSpec = spec;
     this.eqEngaged = engaged;
     this.engageWhilePlaying();
+    if (this.nativeActive && this.nativeSink) {
+      this.pushEqToNative();
+      return;
+    }
     this.chain?.apply(spec);
+  }
+
+  /** Hands the stored curve to the native engine's DSP stage (Step E) and records the starting verdict. */
+  private pushEqToNative(): void {
+    const sink = this.nativeSink;
+    if (!sink) return;
+    const curve = eqGraphSpecToNativeCurve(this.eqSpec, this.active.format?.sampleRate ?? 48_000);
+    void sink
+      .setEq(curve)
+      .then((verification) => this.setNativeState({ eqVerification: verification }))
+      .catch(() => {
+        // A failed EQ apply leaves the last verdict standing; playback
+        // itself is never disturbed by an EQ failure.
+      });
+  }
+
+  /** Polls the Step E status (verdict + measured quality) into the native state, throttled. */
+  private refreshNativeEqStatus(): void {
+    const sink = this.nativeSink;
+    if (!sink || !this.nativeActive) return;
+    const now = Date.now();
+    if (now - this.eqStatusAt < 2000) return;
+    this.eqStatusAt = now;
+    void sink
+      .eqStatus()
+      .then((status) =>
+        this.setNativeState({
+          eqVerification: status.eqVerification,
+          measuredQuality: status.measuredQuality,
+        }),
+      )
+      .catch(() => {
+        // Status reads are advisory; a failure keeps the last snapshot.
+      });
   }
 
   private needsGraph(): boolean {

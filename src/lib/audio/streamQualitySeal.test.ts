@@ -135,3 +135,60 @@ describe("streamQualitySeal honesty tracker", () => {
     expect(state.tier).toBe("hires");
   });
 });
+
+describe("streamQualitySeal measured cap (Step E)", () => {
+  const fakeLossless = {
+    mimeType: "audio/flac",
+    bitrate: 1_411_000,
+    sampleRate: 44_100,
+    bitDepth: 16,
+    bitPerfect: true,
+    lossySource: false,
+  };
+
+  it("caps a FLAC-labelled upconvert at top_lossy when the brain measures lossy origin", () => {
+    expect(classifyStreamQualityTier(fakeLossless)).toBe("bit_perfect");
+    const capped = classifyStreamQualityTier({
+      ...fakeLossless,
+      measured: { spectralCeilingHz: 16_000, lossyOrigin: true, confidence: 0.9 },
+    });
+    expect(capped).toBe("top_lossy");
+    // The cap never carries the engine credit and says why, with the ceiling in the metrics.
+    const copy = buildQualitySealCopy(capped, {
+      ...fakeLossless,
+      measured: { spectralCeilingHz: 16_000, lossyOrigin: true, confidence: 0.9 },
+    });
+    expect(copy.credit).toBeNull();
+    expect(copy.metrics).toContain("ceiling 16 kHz");
+    expect(copy.tooltipDetail).toContain("Lossy origin measured in the audio");
+    expect(copy.ariaLabel).toContain("Lossy origin measured in the audio");
+  });
+
+  it("abstains below the brain's confidence floor — the metadata answer stands", () => {
+    expect(
+      classifyStreamQualityTier({
+        ...fakeLossless,
+        measured: { spectralCeilingHz: 16_000, lossyOrigin: true, confidence: 0.3 },
+      }),
+    ).toBe("bit_perfect");
+  });
+
+  it("a measured lossless track keeps its tier; the ceiling still shows in the metrics", () => {
+    const signal = {
+      ...fakeLossless,
+      measured: { spectralCeilingHz: 21_500, lossyOrigin: false, confidence: 0.9 },
+    };
+    expect(classifyStreamQualityTier(signal)).toBe("bit_perfect");
+    expect(formatStreamMetrics(signal)).toContain("ceiling 21.5 kHz");
+  });
+
+  it("the step-down tracker demotes live when the measurement lands mid-track", () => {
+    let state = stepQualitySealTracker(EMPTY_QUALITY_SEAL_TRACKER, "track-1", fakeLossless);
+    expect(state.tier).toBe("bit_perfect");
+    state = stepQualitySealTracker(state, "track-1", {
+      ...fakeLossless,
+      measured: { spectralCeilingHz: 15_500, lossyOrigin: true, confidence: 0.85 },
+    });
+    expect(state).toEqual({ trackId: "track-1", tier: "top_lossy", steppedDown: true });
+  });
+});

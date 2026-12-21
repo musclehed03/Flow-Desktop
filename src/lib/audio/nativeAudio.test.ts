@@ -193,3 +193,47 @@ describe("nativeAudioOutputEngine registry object", () => {
     expect(caps.path).toContain("device busy");
   });
 });
+
+describe("nativeAudio Step E (verified EQ + measured quality)", () => {
+  it("setEq invokes the backend with the curve and records the starting verdict", async () => {
+    vi.resetModules();
+    const { nativeAudio: fresh } = await import("./nativeAudio");
+    const curve = {
+      preampDb: -3,
+      bands: [{ frequency: 1000, gain: 6, q: 1, type: "PEAK" as const, enabled: true }],
+    };
+    invokeBackend.mockResolvedValueOnce({
+      status: "not_measured",
+      verified: false,
+      reasons: ["verification pending — measuring the applied curve"],
+    });
+    const verdict = await fresh.setEq(curve);
+    expect(invokeBackend).toHaveBeenCalledWith("native_audio_set_eq", { curve });
+    expect(verdict.status).toBe("not_measured");
+    expect(fresh.getState().eqVerification.status).toBe("not_measured");
+
+    invokeBackend.mockResolvedValueOnce(null);
+    await fresh.setEq(null);
+    expect(invokeBackend).toHaveBeenCalledWith("native_audio_set_eq", { curve: null });
+  });
+
+  it("eqStatus carries the verdict and the measured quality into the state", async () => {
+    vi.resetModules();
+    const { nativeAudio: fresh } = await import("./nativeAudio");
+    invokeBackend.mockResolvedValueOnce({
+      eqVerification: { status: "verified", verified: true, reasons: ["verified: 3/3 active EQ bands moved in the claimed direction"] },
+      measuredQuality: {
+        spectralCeilingHz: 16000,
+        contentSampleRate: 44100,
+        lossyOrigin: true,
+        originClass: "mp3_128_or_below",
+        confidence: 0.9,
+      },
+    });
+    const status = await fresh.eqStatus();
+    expect(invokeBackend).toHaveBeenCalledWith("native_audio_eq_status");
+    expect(status.measuredQuality?.lossyOrigin).toBe(true);
+    expect(fresh.getState().eqVerification).toMatchObject({ status: "verified", verified: true });
+    expect(fresh.getState().measuredQuality).toMatchObject({ spectralCeilingHz: 16000, originClass: "mp3_128_or_below" });
+  });
+});

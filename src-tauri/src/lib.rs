@@ -1123,6 +1123,9 @@ pub fn run() {
             commands::native_audio::native_audio_open,
             commands::native_audio::native_audio_feed,
             commands::native_audio::native_audio_close,
+            // Designer Core-Engine (verified EQ + measured seal, Step E): set curve, read verdict/quality.
+            commands::native_audio::native_audio_set_eq,
+            commands::native_audio::native_audio_eq_status,
             // Designer Core-Engine (brain transitions, Step D): session begin/feed/finish + cache.
             commands::track_analysis::track_analysis_cached,
             commands::track_analysis::track_analysis_begin,

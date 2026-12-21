@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { EqGraphSpec } from "./eq/graphPlan";
 import type { NativeAudioOpenResult } from "./nativeAudio";
 
 const OPUS = 'audio/webm; codecs="opus"';
@@ -68,6 +69,9 @@ class FakeContext extends EventTarget {
   createDelay() {
     return Object.assign(new FakeNode(), { delayTime: new FakeParam() });
   }
+  createWaveShaper() {
+    return Object.assign(new FakeNode(), { curve: null as Float32Array | null });
+  }
   createBufferSource() {
     return Object.assign(new FakeNode(), {
       buffer: null,
@@ -119,6 +123,19 @@ function mockSink(openResult: NativeAudioOpenResult = {
       error: null, underrun_frames: 0, queued_frames: 0, pending_device_frames: 0,
     })),
     close: vi.fn(async () => undefined),
+    setEq: vi.fn(async () => ({
+      status: "not_measured" as const,
+      verified: false,
+      reasons: ["verification pending — measuring the applied curve"],
+    })),
+    eqStatus: vi.fn(async () => ({
+      eqVerification: {
+        status: "not_measured" as const,
+        verified: false,
+        reasons: ["verification pending — measuring the applied curve"],
+      },
+      measuredQuality: null,
+    })),
   };
 }
 
@@ -294,4 +311,89 @@ describe("musicAudioEngine native output (Deviant Audio Engine)", () => {
     expect(engine.getNativeState().error).toContain("invoke failed");
     await engine.dispose();
   });
+
+describe("musicAudioEngine native EQ ownership (Step E)", () => {
+  const SPEC: EqGraphSpec = {
+    enabled: true,
+    preampDb: -3,
+    bands: [{ frequency: 1000, gain: 6, q: 1, type: "PEAK", enabled: true }],
+    bassBoostDb: 0,
+  };
+  const SPEC2: EqGraphSpec = {
+    enabled: true,
+    preampDb: -1,
+    bands: [{ frequency: 200, gain: 4, q: 0.707, type: "LOW_SHELF", enabled: true }],
+    bassBoostDb: 0,
+  };
+  const CURVE = {
+    preampDb: -3,
+    bands: [{ frequency: 1000, gain: 6, q: 1, type: "PEAK", enabled: true }],
+  };
+  const CURVE2 = {
+    preampDb: -1,
+    bands: [{ frequency: 200, gain: 4, q: 0.707, type: "LOW_SHELF", enabled: true }],
+  };
+
+  it("pushes the stored curve to the engine DSP on engage; the WebAudio chain never applies it", async () => {
+    const engine = await freshEngine();
+    // The engine was imported after a module reset, so its EqChain is
+    // the fresh module's class — spy on that one, not the static import.
+    const { EqChain } = await import("./eqChain");
+    const applySpy = vi.spyOn(EqChain.prototype, "apply");
+    const pair = elements();
+    engine.attach(pair);
+    engine.setDirectMode(true);
+    engine.setSourceSampleRate(48_000, OPUS);
+    const sink = mockSink();
+    engine.setNativeSink(sink);
+    engine.setEq(SPEC, true);
+    await engine.play();
+    // The curve stored before play is pushed when the native stream opens.
+    await vi.waitFor(() => expect(sink.setEq).toHaveBeenCalledWith(CURVE));
+    expect(applySpy).not.toHaveBeenCalled();
+    // A change while native owns the path goes to the engine only.
+    engine.setEq(SPEC2, true);
+    await vi.waitFor(() => expect(sink.setEq).toHaveBeenCalledWith(CURVE2));
+    expect(sink.setEq).toHaveBeenCalledTimes(2);
+    expect(applySpy).not.toHaveBeenCalled();
+    applySpy.mockRestore();
+    await engine.dispose();
+  });
+
+  it("hands the EQ back to the WebAudio chain when the native path detaches", async () => {
+    const engine = await freshEngine();
+    const pair = elements();
+    engine.attach(pair);
+    // Build the WebAudio graph first (Direct off): the chain exists and
+    // holds SPEC, so the detach-time re-assert is observable.
+    engine.setDirectMode(false);
+    engine.setEq(SPEC, true);
+    const { EqChain } = await import("./eqChain");
+    const applySpy = vi.spyOn(EqChain.prototype, "apply");
+    engine.setSourceSampleRate(48_000, OPUS);
+    const sink = mockSink();
+    engine.setNativeSink(sink);
+    engine.setDirectMode(true);
+    await engine.play();
+    await vi.waitFor(() => expect(sink.setEq).toHaveBeenCalledWith(CURVE));
+    // While native owns it, a change goes to the engine only.
+    engine.setEq(SPEC2, true);
+    await vi.waitFor(() => expect(sink.setEq).toHaveBeenCalledWith(CURVE2));
+    expect(applySpy).not.toHaveBeenCalled();
+    // Three failed feeds detach to the mixer: the chain takes the EQ
+    // back with the CURRENT spec — the one it never saw while native
+    // owned the path. Exactly one owner at every moment.
+    sink.feed.mockRejectedValue(new Error("invoke failed"));
+    const tap = workletNodes[0]!;
+    const samples = new Float32Array(256);
+    for (let i = 0; i < 3; i += 1) {
+      tap.port.onmessage?.({ data: { type: "pcm", samples } });
+      await vi.waitFor(() => expect(sink.feed).toHaveBeenCalledTimes(i + 1));
+    }
+    await vi.waitFor(() => expect(applySpy).toHaveBeenCalledWith(SPEC2));
+    expect(engine.getNativeState()).toMatchObject({ engaged: false });
+    applySpy.mockRestore();
+    await engine.dispose();
+  });
+});
 });

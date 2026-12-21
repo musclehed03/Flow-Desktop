@@ -25,14 +25,18 @@ revision constants, so it cannot drift from the pin.
 - `src-tauri/src/services/native_audio.rs` calls the hands'
   `dae_*` FFI functions directly as Rust functions via
   `designer_core_engine::hands::ffi` — the rlib path, no DLL to ship,
-  find, or version-skew against. Five thin Tauri commands
+  find, or version-skew against. Seven thin Tauri commands
   (`native_audio_status`, `native_audio_devices`, `native_audio_open`,
-  `native_audio_feed`, `native_audio_close`) expose it to the frontend.
+  `native_audio_feed`, `native_audio_close`, plus Step E's
+  `native_audio_set_eq` and `native_audio_eq_status`) expose it to the
+  frontend.
 - The brain is called by `src-tauri/src/services/track_analysis.rs`
   (bolt-on Step D): it measures per-track tempo and key into the
   transition metadata the crossfade planner consumes — see "Brain-fed
-  transitions" below. The measured quality seal is a later bolt-on
-  step, not current behavior.
+  transitions" below. It is also called by
+  `src-tauri/src/services/native_eq.rs` (Step E): EQ verification and
+  the measured quality seal — see "Verified native EQ + measured
+  seal" below.
 - The frontend seam is unchanged from the original attach: the
   `outputEngines` registry (`src/lib/audio/outputEngine.ts`) is the only
   place an output path is picked, and `src/lib/audio/nativeAudio.ts`
@@ -53,7 +57,7 @@ surface unchanged:
 |---|---|---|
 | Windows | `wasapi` | true |
 | Linux with the `pipewire-backend` feature | `pipewire` | true |
-| Anything else (including Flow's current Linux build) | `none` | false |
+| Anything else (a default-features build) | `none` | false |
 
 Flow's Linux builds **do** enable `pipewire-backend`. The assembly crate
 forwards no features, so the feature is switched on through a
@@ -110,15 +114,61 @@ and unit/integration-tested on this branch; the founder listen (a queue
 of known-BPM tracks audibly phrase-aligning, a key-clash pair taking
 the short fade) happens on the Toshiba at bolt-on Step F.
 
+## Verified native EQ + measured seal (Step E)
+
+While the native path carries the audio, the user's EQ curve is
+applied by the hands' own DSP stage — not by Flow's WebAudio `EqChain`:
+
+- **Routing (E1).** `MusicAudioEngine.setEq` sends the curve to the
+  engine through `native_audio_set_eq` → `dae_apply_eq_json`; the
+  engine's feed path runs its `DspProcessor` over every fed block.
+  Ownership is exclusive and tested: while native owns the path, the
+  WebAudio chain is never applied (the tap graph bypasses it, and
+  `setEq` routes to the engine only); when the native path detaches,
+  the chain re-asserts the current stored curve; when a native stream
+  opens, the stored curve is pushed to the engine. Per path, never
+  both on the same samples. The WebAudio chain still serves the web
+  path and video. Shelf Q is honored as stored on the native path —
+  the WebAudio 1/√2 shelf distortion is gone there.
+- **Verification (E2).** `services/native_eq.rs` keeps brain
+  `SpectrumAnalyzer` windows around each curve change — the raw input
+  and a mirror-`DspProcessor` copy of it (the same deterministic DSP
+  the engine runs) — and runs the brain's `verify_eq_upgrade` against
+  the analytic claim derived from the designed biquad coefficients.
+  This is the Designer proof loop running live. The verdict
+  (`verified` / `rejected` / `not_measured`, with reasons) rides in
+  the native state. Sparse or sine-like content cannot reach the
+  brain's confidence floor, so the verdict abstains as
+  `not_measured` — never a failure, never a success. A flat curve has
+  nothing to verify and also reports `not_measured`.
+- **Measured seal (E3).** A third analyzer window measures the
+  playing track's own audio; its `QualityReport` (spectral ceiling,
+  lossy-origin classification, content rate, confidence) reaches the
+  frontend as `measuredQuality` in the native state, and the quality
+  seal consumes it: a confident lossy-origin measurement caps the
+  tier at Top Lossy regardless of container/bitrate claims, and the
+  measured ceiling shows in the metrics string. A fake-lossless
+  upconvert is visible for the first time. Without a measurement, the
+  seal behaves exactly as before, on stream-format metadata alone.
+
+Wired and tested on this branch (Rust proof-loop gate in the service
+tests: wet curve verifies, flat control rejected, sparse content
+abstains; TS tests for the routing ownership and the seal's measured
+cap). The founder A/B — same track, same curve, Flow-native EQ vs
+EasyEffects on the Toshiba — is a bolt-on Step F gate and has **not**
+run yet; do not describe native EQ as proven better than EasyEffects
+until it has.
+
 ## Not built yet (do not describe as current)
 
 - PipeWire output *proof* on a shipped build: the backend is enabled in
   Flow's Linux builds, but the Toshiba null-sink dynamic test on an
   installed AppImage (bolt-on Step F) is the proof gate, and it has not
   run yet.
-- Native EQ routing through the hands, brain-verified EQ, and the
-  measured quality seal (today the seal reads stream-format metadata
-  only, and EQ on every path is Flow's WebAudio chain).
+- Auto EQ (Step E-Auto): brain-generated corrective curves. The
+  curve-source seam exists (`EqCurveSource` in
+  `services/native_eq.rs`, today fed only by the user's own curve);
+  the generator itself is not built.
 - Native decode of stream sources (no such API exists in the hands for
   Flow's sources).
 

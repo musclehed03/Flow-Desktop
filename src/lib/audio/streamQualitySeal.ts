@@ -3,7 +3,10 @@
  *
  * Rules:
  * - Reads only actual stream metadata already present in the app (bitrate in bps,
- *   sampleRate in Hz, mimeType, native bitDepth, proven bitPerfect capability).
+ *   sampleRate in Hz, mimeType, native bitDepth, proven bitPerfect capability),
+ *   plus — since Step E — the brain's measurement of the audio itself when the
+ *   native path has produced one (`measured`): a confident lossy-origin
+ *   measurement caps the tier at top_lossy regardless of metadata claims.
  * - Never invents numbers or guesses kbps vs kHz.
  * - Honesty: displays actual quality, steps down live if quality drops mid-track,
  *   and only upgrades on the next track.
@@ -21,6 +24,27 @@ export type QualitySealTier =
   | "hires"
   | "bit_perfect";
 
+/**
+ * A brain measurement of the audio itself (Step E, Deviant NomosLock™
+ * `QualityReport` via the native path) — as opposed to the stream's
+ * metadata claims, which are all the other fields are.
+ */
+export interface MeasuredQualitySignal {
+  /** Highest frequency with real content, Hz. */
+  spectralCeilingHz: number;
+  /** True only on corroborated lossy-origin evidence in the audio. */
+  lossyOrigin: boolean;
+  /** The brain's confidence in the measurement (0..=1). */
+  confidence: number;
+}
+
+/**
+ * The brain's own confidence floor (`MIN_QUALITY_CONFIDENCE` in
+ * nomoslock's spectrum module): a measurement below it abstains and
+ * must not move the seal.
+ */
+export const MEASURED_QUALITY_MIN_CONFIDENCE = 0.45;
+
 export interface StreamQualitySignal {
   mimeType?: string | null;
   /** Actual stream bitrate in bits per second (bps), e.g. 160_000 = 160 kbps. */
@@ -33,6 +57,8 @@ export interface StreamQualitySignal {
   bitPerfect?: boolean;
   /** True when the source is known lossy (e.g. YouTube / YouTube Music streams). */
   lossySource?: boolean;
+  /** Step E: the brain's measurement of the playing audio, when the native path has produced one. */
+  measured?: MeasuredQualitySignal | null;
 }
 
 export interface QualitySealSpec {
@@ -190,24 +216,45 @@ export function bitrateToKbps(bitrate?: number | null): number | null {
  * - lossless codec or >= 700 kbps non-lossy: "hires" + Deviant Audio Engine credit
  * - proven bitPerfect + lossless/hires: metallic gold ("bit_perfect") + credit + resolution/bitrate
  */
+/** True when a measurement is confident enough to act on (else it abstains). */
+export function measuredLossyOrigin(signal: StreamQualitySignal): boolean {
+  const measured = signal.measured;
+  return (
+    !!measured &&
+    measured.lossyOrigin &&
+    measured.confidence >= MEASURED_QUALITY_MIN_CONFIDENCE
+  );
+}
+
 export function classifyStreamQualityTier(signal: StreamQualitySignal): QualitySealTier {
   const kbps = bitrateToKbps(signal.bitrate);
   const losslessCodec = !signal.lossySource && isLosslessMimeType(signal.mimeType);
   const highResRate = !signal.lossySource && kbps !== null && kbps >= 700;
 
+  let tier: QualitySealTier;
   if (signal.bitPerfect && (losslessCodec || highResRate)) {
-    return "bit_perfect";
+    tier = "bit_perfect";
+  } else if (losslessCodec || highResRate) {
+    tier = "hires";
+  } else if (kbps !== null) {
+    if (kbps >= 400) tier = "top_lossy";
+    else if (kbps >= 280) tier = "higher_mid";
+    else if (kbps >= 200) tier = "mid";
+    else tier = "standard";
+  } else {
+    tier = "standard";
   }
-  if (losslessCodec || highResRate) {
-    return "hires";
+
+  // Step E measured cap: when the brain has actually measured the
+  // audio and found corroborated lossy origin at confident strength,
+  // the tier caps at the top lossy tier no matter what the container
+  // or bitrate claims — a FLAC-labelled upconvert ("fake lossless")
+  // can no longer read as hi-res or bit-perfect. The step-down tracker
+  // performs the live demotion when the measurement lands mid-track.
+  if (measuredLossyOrigin(signal) && TIER_RANK[tier] > TIER_RANK.top_lossy) {
+    return "top_lossy";
   }
-  if (kbps !== null) {
-    if (kbps >= 400) return "top_lossy";
-    if (kbps >= 280) return "higher_mid";
-    if (kbps >= 200) return "mid";
-    return "standard";
-  }
-  return "standard";
+  return tier;
 }
 
 /** Format only actual present stream metrics without inventing or guessing units. */
@@ -222,6 +269,12 @@ export function formatStreamMetrics(signal: StreamQualitySignal): string {
   const kbps = bitrateToKbps(signal.bitrate);
   if (kbps !== null) {
     parts.push(`${kbps} kbps`);
+  }
+  // The measured spectral ceiling rides along when a measurement
+  // exists: it is the number that exposes a fake-lossless upconvert.
+  const ceiling = signal.measured?.spectralCeilingHz;
+  if (typeof ceiling === "number" && Number.isFinite(ceiling) && ceiling > 0) {
+    parts.push(`ceiling ${Number((ceiling / 1000).toFixed(1))} kHz`);
   }
   return parts.join(" · ");
 }
@@ -299,11 +352,18 @@ export function buildQualitySealCopy(
   const tooltipTitle = metrics ? `${spec.fullLabel} (${metrics})` : spec.fullLabel;
   const detailParts: string[] = [];
   if (signal.lossySource) detailParts.push("Lossy source");
+  if (measuredLossyOrigin(signal)) detailParts.push("Lossy origin measured in the audio");
   if (credit) detailParts.push(credit);
   if (steppedDown) detailParts.push("Stepped down live with stream quality");
   const tooltipDetail = detailParts.join(" · ");
 
-  const ariaParts = [spec.fullLabel, metrics || null, signal.lossySource ? "Lossy source" : null, credit].filter(Boolean);
+  const ariaParts = [
+    spec.fullLabel,
+    metrics || null,
+    signal.lossySource ? "Lossy source" : null,
+    measuredLossyOrigin(signal) ? "Lossy origin measured in the audio" : null,
+    credit,
+  ].filter(Boolean);
   return {
     tooltipTitle,
     tooltipDetail,

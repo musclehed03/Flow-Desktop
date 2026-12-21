@@ -6,8 +6,8 @@
 //! and its `ffi` module is public. Its backend modules are private, so this
 //! is the only usable surface — there is no separate DLL to ship, find, or
 //! version-skew against; the engine links statically into the app. The
-//! assembly's other half, the Deviant NomosLock™ brain, is linked by the
-//! same pin but not called from this service yet.
+//! assembly's other half, the Deviant NomosLock™ brain, is called from
+//! `services::track_analysis` (Step D) and `services::native_eq` (Step E).
 //!
 //! One engine handle per process, held in Tauri managed state
 //! (`NativeAudioState`). The engine never opens a shared stream: an exclusive
@@ -23,11 +23,19 @@
 //! *non-exclusively*: the open result reports `active: true` with
 //! `exclusive: false`, and callers must not read `exclusive` as success —
 //! `active` is whether a stream opened at all.
+//!
+//! Step E lives here too: while this path carries the audio, the user's
+//! EQ curve is applied by the engine's own DSP stage (`dae_apply_eq_json`)
+//! instead of the WebAudio chain, and every fed chunk also crosses
+//! `services::native_eq`, where the Deviant NomosLock™ brain verifies the
+//! applied curve and measures the track's own quality for the seal.
 
 use designer_core_engine::hands::ffi;
 use serde::{Deserialize, Serialize};
 use std::ffi::{CString, c_char};
 use std::sync::Mutex;
+
+use crate::services::native_eq::{EqVerification, NativeEqCurve, NativeEqService, NativeEqStatus};
 
 /// The format Flow requests: 48 kHz stereo, 24 valid bits in a 32-bit integer
 /// container — the same request the standalone hardware test makes. The engine
@@ -118,12 +126,17 @@ pub struct NativeAudioOpenResult {
 /// is process-scoped, so there is no shutdown to run at exit.
 pub struct NativeAudioState {
     handle: Mutex<Option<u64>>,
+    /// Step E: the verified-EQ + measured-quality service. Fed chunks
+    /// cross it (brain verification windows + the seal's measurement);
+    /// curve changes go out through it to the engine's DSP stage.
+    eq: Mutex<NativeEqService>,
 }
 
 impl Default for NativeAudioState {
     fn default() -> Self {
         Self {
             handle: Mutex::new(None),
+            eq: Mutex::new(NativeEqService::new()),
         }
     }
 }
@@ -261,12 +274,60 @@ impl NativeAudioState {
             });
         }
         let status = Self::capabilities_json(id)?.stream;
+        if status.active {
+            // A new stream is a new track for measurement: the EQ
+            // verdict and the seal's quality windows restart, and the
+            // stored curve is re-applied so the engine's DSP is rebuilt
+            // at this stream's format (best-effort: the curve is also
+            // stored engine-side, and a failed re-apply surfaces on the
+            // next explicit set_eq instead of failing this open).
+            if let Ok(mut eq) = self.eq.lock() {
+                eq.reset_track();
+                if let Some(curve) = eq.curve_source().current_curve() {
+                    let _ = Self::apply_eq_json(id, &curve.engine_json());
+                }
+            }
+        }
         Ok(NativeAudioOpenResult {
             active: status.active,
             exclusive: status.active && status.exclusive,
             format: status.format,
             error: status.error,
         })
+    }
+
+    /// Hands one EQ curve document to the engine's DSP stage.
+    fn apply_eq_json(id: u64, json: &str) -> Result<(), String> {
+        let document = CString::new(json).map_err(|e| e.to_string())?;
+        let code = unsafe { ffi::dae_apply_eq_json(id, document.as_ptr()) };
+        if code != 0 {
+            return Err(last_error());
+        }
+        Ok(())
+    }
+
+    /// Sets (or clears, with `None`) the user's EQ curve on the native
+    /// path: the curve is validated, applied by the engine's own DSP
+    /// stage, and the brain starts verifying it against the audio that
+    /// follows. Returns the verification state as of the change (a
+    /// verdict lands only after post-change audio has been measured).
+    pub fn set_eq(&self, curve: Option<NativeEqCurve>) -> Result<EqVerification, String> {
+        let id = self.handle()?;
+        let mut eq = self
+            .eq
+            .lock()
+            .map_err(|_| "native EQ state poisoned".to_string())?;
+        eq.set_curve(curve, |json| Self::apply_eq_json(id, json))
+    }
+
+    /// The Step E snapshot: the EQ verdict so far and the measured
+    /// quality of the playing track (the seal's measured input).
+    pub fn eq_status(&self) -> Result<NativeEqStatus, String> {
+        let eq = self
+            .eq
+            .lock()
+            .map_err(|_| "native EQ state poisoned".to_string())?;
+        Ok(eq.status())
     }
 
     /// Feeds interleaved little-endian f32 PCM for the open stream. The bytes
@@ -297,6 +358,12 @@ impl NativeAudioState {
         if code != 0 {
             return Err(last_error());
         }
+        // The samples the engine just accepted are the ones playing:
+        // the brain's EQ-verification windows and the seal's quality
+        // measurement observe exactly those, nothing else.
+        if let Ok(mut eq) = self.eq.lock() {
+            eq.observe(&samples, sample_rate, channels);
+        }
         Ok(Self::capabilities_json(id)?.stream)
     }
 
@@ -307,6 +374,9 @@ impl NativeAudioState {
         let code = ffi::dae_close_stream(id);
         if code != 0 {
             return Err(last_error());
+        }
+        if let Ok(mut eq) = self.eq.lock() {
+            eq.reset_track();
         }
         Ok(())
     }
@@ -360,7 +430,11 @@ mod tests {
         .unwrap();
         assert!(parsed.hardware_output_available);
         assert_eq!(parsed.output_backend, "wasapi");
-        assert!(parsed.engine.contains("Designer Core-Engine"), "{}", parsed.engine);
+        assert!(
+            parsed.engine.contains("Designer Core-Engine"),
+            "{}",
+            parsed.engine
+        );
         assert!(parsed.stream.active);
         assert!(parsed.stream.exclusive);
         assert_eq!(parsed.stream.format.unwrap().valid_bits, 24);
@@ -424,6 +498,42 @@ mod tests {
             }
             other => panic!("unexpected output_backend from the engine: {other}"),
         }
+    }
+
+    #[test]
+    fn set_eq_applies_a_valid_curve_and_reports_pending() {
+        use crate::services::native_eq::{EqVerificationStatus, NativeEqBand, NativeEqBandType};
+        let state = NativeAudioState::default();
+        let curve = NativeEqCurve {
+            preamp_db: -3.0,
+            bands: vec![NativeEqBand {
+                frequency: 1000.0,
+                gain: 6.0,
+                q: 1.0,
+                band_type: NativeEqBandType::Peak,
+                enabled: true,
+            }],
+        };
+        // The engine stores an EQ plan without any stream open (its own
+        // seam tests pin that), so this holds in every build config.
+        let verdict = state.set_eq(Some(curve)).unwrap();
+        assert_eq!(verdict.status, EqVerificationStatus::NotMeasured);
+        assert!(!verdict.verified);
+        let status = state.eq_status().unwrap();
+        assert_eq!(status.measured_quality, None);
+        // Clearing applies the flat document and stores no curve.
+        let verdict = state.set_eq(None).unwrap();
+        assert_eq!(verdict.status, EqVerificationStatus::NotMeasured);
+    }
+
+    #[test]
+    fn set_eq_rejects_an_out_of_range_curve() {
+        let state = NativeAudioState::default();
+        let curve = NativeEqCurve {
+            preamp_db: 99.0,
+            bands: Vec::new(),
+        };
+        assert!(state.set_eq(Some(curve)).is_err());
     }
 
     #[cfg(not(windows))]

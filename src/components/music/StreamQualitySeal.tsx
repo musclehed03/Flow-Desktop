@@ -253,6 +253,17 @@ export function MusicStreamQualitySeal({
       bitDepth: nativeState.engaged ? nativeState.format?.valid_bits ?? null : null,
       bitPerfect,
       lossySource,
+      // Step E: the brain's measurement of this track's audio, present
+      // only while the native path is carrying it (the Rust service
+      // resets per track and the state clears on close).
+      measured:
+        nativeState.engaged && nativeState.measuredQuality
+          ? {
+              spectralCeilingHz: nativeState.measuredQuality.spectralCeilingHz,
+              lossyOrigin: nativeState.measuredQuality.lossyOrigin,
+              confidence: nativeState.measuredQuality.confidence,
+            }
+          : null,
     };
   }, [format, nativeState, trackId]);
 
