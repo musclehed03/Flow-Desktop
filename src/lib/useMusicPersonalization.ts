@@ -502,6 +502,11 @@ export function useMusicPersonalization(): MusicPersonalization {
     })().catch(() => {
       if (sectionsReqRef.current === req) setLoading(false);
     });
+    // Unmount invalidates the in-flight build: every continuation is guarded
+    // by the request id, so nothing setStates after the page is gone.
+    return () => {
+      sectionsReqRef.current++;
+    };
   }, []);
 
   // Quick picks are built when Home opens, seeded by whatever is playing then.
