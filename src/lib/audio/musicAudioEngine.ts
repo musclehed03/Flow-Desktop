@@ -10,6 +10,7 @@ import { pastListedEnd, playableLength } from "./listedLength";
 import { volumeGain } from "./volumeCurve";
 import { webAudioHears } from "./webAudioFormats";
 import { NATIVE_TAP_PROCESSOR_NAME } from "./nativeTapProcessor";
+import nativeTapWorkletUrl from "./nativeTapWorkletUrl";
 import {
   emptyNativeAudioState,
   type NativeAudioSink,
@@ -831,7 +832,7 @@ export class MusicAudioEngine {
     }
     const ctx = this.ctx;
     try {
-      await ctx.audioWorklet.addModule(new URL("./nativeTapProcessor.ts", import.meta.url));
+      await ctx.audioWorklet.addModule(nativeTapWorkletUrl);
     } catch (err) {
       console.warn("[musicAudioEngine] native tap unavailable, playing through the OS mixer", err);
       this.setNativeState({ engaged: false, exclusive: false, error: "tap module failed to load" });

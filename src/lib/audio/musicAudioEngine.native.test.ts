@@ -195,6 +195,12 @@ describe("musicAudioEngine native output (Deviant Audio Engine)", () => {
     expect(contexts.length).toBe(1);
     const ctx = contexts[0]!;
     expect(ctx.audioWorklet.addModule).toHaveBeenCalledTimes(1);
+    // The worklet must load from a real emitted-chunk URL (the ?worklet
+    // import) — never a data: URL, which is how the production build used to
+    // inline the raw TypeScript source and fail to load on-device.
+    const workletUrl = (ctx.audioWorklet.addModule as ReturnType<typeof vi.fn>).mock.calls[0]?.[0];
+    expect(typeof workletUrl).toBe("string");
+    expect(workletUrl).not.toMatch(/^data:/);
     expect(workletNodes.length).toBe(1);
     expect(engine.getNativeState()).toMatchObject({ engaged: true, exclusive: true, error: null });
     // The source feeds the tap, not the mixer.

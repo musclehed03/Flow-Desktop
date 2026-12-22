@@ -3,8 +3,13 @@
  * through here on their way to nowhere — the node feeds the Deviant Audio
  * Engine through the main thread instead of the OS mixer.
  *
- * Loaded with `audioWorklet.addModule(new URL('./nativeTapProcessor.ts',
- * import.meta.url))`; Vite compiles it as its own chunk. The node is fed by a
+ * Loaded with `audioWorklet.addModule(...)` using the URL from
+ * nativeTapWorkletUrl.ts: the audioWorkletEntry plugin in vite.config.ts
+ * emits this file as its own compiled JS chunk in production builds and
+ * rewrites that URL module to point at it (a plain
+ * `new URL('./nativeTapProcessor.ts', import.meta.url)` in the bundle is NOT
+ * compiled — the build inlines the raw source as a data: asset, which no
+ * browser can load as a worklet). The node is fed by a
  * `MediaElementAudioSourceNode`, so it only ever sees what the element
  * decoded: silence (or nothing) while paused, the track's own samples while
  * playing. Nothing here touches gain, EQ, or the mix — the samples leave

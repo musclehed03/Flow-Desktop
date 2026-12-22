@@ -50,6 +50,28 @@ device WASAPI-exclusive and Flow feeds them PCM tapped from the WebAudio
 graph (`nativeTapProcessor.ts`); the audio is still browser-decoded.
 There is no native decode of Flow's stream sources.
 
+**Worklet loading (fixed after the Step F gate failure).** The Step F
+null-sink test on the Toshiba found the native path could not start in
+the production build: `ensureNativeTapGraph` died with "tap module
+failed to load" on every track. Root cause, established from a local
+production build: the old
+`addModule(new URL("./nativeTapProcessor.ts", import.meta.url))` was
+never compiled — the build treated the `.ts` file as a generic asset
+(its extension maps to the `video/mp2t` MIME type) and inlined it as a
+`data:` URL carrying the raw, uncompiled TypeScript source, which no
+browser can load as an AudioWorklet module. The fix: a dedicated URL
+module (`src/lib/audio/nativeTapWorkletUrl.ts`) whose production form
+the `audioWorkletEntry` plugin in `vite.config.ts` rewrites to the URL
+of a real compiled JS chunk the build emits for the processor (dev and
+tests keep the source URL, which the dev server serves transpiled).
+The processor's behavior, chunking (8192 frames), and message protocol
+are unchanged. Verified in the production build output: the emitted
+chunk is compiled JS containing `registerProcessor`, no `data:` URL
+remains, and the full frontend test suite is green. The on-device gate
+re-run — rebuild, reinstall on the Toshiba, and the null-sink dynamic
+test — is still pending, so the native path is **not** yet described as
+proven on-device.
+
 Which backend the engine has is the engine's own answer, reported in its
 capabilities as `output_backend` and carried through Flow's status
 surface unchanged:
