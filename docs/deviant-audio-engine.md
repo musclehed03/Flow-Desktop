@@ -72,6 +72,37 @@ re-run — rebuild, reinstall on the Toshiba, and the null-sink dynamic
 test — is still pending, so the native path is **not** yet described as
 proven on-device.
 
+**Feed backpressure (fixed after the tap-fix gate re-run).** With the
+worklet loading, the Toshiba gate got further: the stream opened and
+the tap fed it — then, ~2.5 s in, the app fell back with "Native output
+unavailable — … queue full; retry after output consumes frames". A VM
+diagnosis with the real PipeWire 1.0.5 + WirePlumber 0.4.17 and Flow's
+exact open/feed sequence found the mechanism: the engine's feed queue
+holds 2.0 s and drains only through the stream's process callback, which
+runs only once the session manager links the stream — but the engine
+reports the stream active at Paused, before any link. Flow's feed latch
+counted the resulting "queue full" rejections as ordinary failures and,
+at three consecutive strikes (~2.5 s after open), detached the tap and
+closed the stream — destroying the very stream a slow link was about to
+land on. The failure was self-sealing. The harness also proved a late
+link (~5 s) recovers completely if the producer rides out the
+backpressure. The fix is Flow-side, in `feedNative`: a "queue full"
+rejection while the stream has **never yet consumed** is backpressure,
+not a strike — the chunk is dropped (pre-link audio nothing could play;
+the worklet keeps delivering fresh chunks) and nothing is surfaced to
+the user. Consumption is read from the status each successful feed
+already returns: `queued_frames` falling below an earlier peak, or any
+`underrun_frames` / `pending_device_frames`, proves the output side ran.
+The ride-out is bounded at 30 s after open; if it expires with zero
+consumption, the existing 3-strike detach applies with the engine's
+reason, and after first consumption all feed semantics are exactly as
+before. Unit tests cover the ride-out, the mid-window consumption
+handoff, and the window expiry. The on-device gate re-run with this fix
+— including a `pw-dump` sampler running from the moment Direct mode
+engages, to separate a slow link from a link that never comes — is
+still pending, so the native path is still **not** described as proven
+on-device.
+
 Which backend the engine has is the engine's own answer, reported in its
 capabilities as `output_backend` and carried through Flow's status
 surface unchanged:

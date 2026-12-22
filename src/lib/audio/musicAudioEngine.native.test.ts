@@ -332,6 +332,100 @@ describe("musicAudioEngine native output (Deviant Audio Engine)", () => {
     await engine.dispose();
   });
 
+  const QUEUE_FULL = new Error("queue full; retry after output consumes frames");
+  const feedStatus = (over: Partial<{ queued_frames: number; underrun_frames: number; pending_device_frames: number }> = {}) => ({
+    active: true, exclusive: true,
+    format: { sample_rate: 48000, channels: 2, container_bits: 32, valid_bits: 24, float: false },
+    error: null, underrun_frames: 0, queued_frames: 0, pending_device_frames: 0,
+    ...over,
+  });
+
+  async function driveChunks(tap: FakeWorkletNode, sink: ReturnType<typeof mockSink>, count: number, alreadyFed: number) {
+    const samples = new Float32Array(256);
+    for (let i = 0; i < count; i += 1) {
+      tap.port.onmessage?.({ data: { type: "pcm", samples } });
+      await vi.waitFor(() => expect(sink.feed).toHaveBeenCalledTimes(alreadyFed + i + 1));
+    }
+    // Let the in-flight feed promises settle before asserting on the latch.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  it("queue-full before the stream ever consumes is backpressure: no detach, no error, inside the ride-out window", async () => {
+    const { engine, sink } = await setupDirect();
+    // The queue climbs (feeds accepted, nothing drained), then fills.
+    sink.feed
+      .mockResolvedValueOnce(feedStatus({ queued_frames: 8192 }))
+      .mockResolvedValueOnce(feedStatus({ queued_frames: 16384 }))
+      .mockRejectedValue(QUEUE_FULL);
+    const tap = workletNodes[0]!;
+    // Two accepted chunks plus five queue-full rejections — far past the
+    // old 3-strike latch, which would have destroyed the stream at ~2.5 s.
+    await driveChunks(tap, sink, 7, 0);
+    expect(sink.close).not.toHaveBeenCalled();
+    expect(engine.getNativeState()).toMatchObject({ engaged: true, error: null });
+    // And when the link lands, feeding simply resumes.
+    sink.feed.mockResolvedValue(feedStatus({ queued_frames: 8192 }));
+    await driveChunks(tap, sink, 1, 7);
+    expect(sink.close).not.toHaveBeenCalled();
+    expect(engine.getNativeState()).toMatchObject({ engaged: true, error: null });
+    await engine.dispose();
+  });
+
+  it("consumption mid-window restores strike semantics: later queue-fulls detach", async () => {
+    const { engine, sink } = await setupDirect();
+    sink.feed
+      .mockResolvedValueOnce(feedStatus({ queued_frames: 16384 }))
+      // queued_frames fell below the peak: the queue drained — consumed.
+      .mockResolvedValueOnce(feedStatus({ queued_frames: 8192 }))
+      .mockRejectedValue(QUEUE_FULL);
+    const tap = workletNodes[0]!;
+    await driveChunks(tap, sink, 2, 0);
+    expect(engine.getNativeState()).toMatchObject({ engaged: true, error: null });
+    await driveChunks(tap, sink, 3, 2);
+    await vi.waitFor(() => expect(sink.close).toHaveBeenCalledTimes(1));
+    expect(engine.getNativeState()).toMatchObject({ engaged: false });
+    expect(engine.getNativeState().error).toContain("queue full");
+    await engine.dispose();
+  });
+
+  it("an underrun report also marks consumption: later failures detach as before", async () => {
+    const { engine, sink } = await setupDirect();
+    sink.feed
+      .mockResolvedValueOnce(feedStatus({ underrun_frames: 512 }))
+      .mockRejectedValue(QUEUE_FULL);
+    const tap = workletNodes[0]!;
+    await driveChunks(tap, sink, 1, 0);
+    await driveChunks(tap, sink, 3, 1);
+    await vi.waitFor(() => expect(sink.close).toHaveBeenCalledTimes(1));
+    expect(engine.getNativeState()).toMatchObject({ engaged: false });
+    expect(engine.getNativeState().error).toContain("queue full");
+    await engine.dispose();
+  });
+
+  it("the ride-out is bounded: queue-fulls after the window count as strikes and detach with the honest error", async () => {
+    let nowMs = 0;
+    const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => nowMs);
+    try {
+      const { engine, sink } = await setupDirect();
+      sink.feed.mockRejectedValue(QUEUE_FULL);
+      const tap = workletNodes[0]!;
+      // Inside the window: ridden out, no strikes, no error surfaced.
+      nowMs = 1_000;
+      await driveChunks(tap, sink, 3, 0);
+      expect(sink.close).not.toHaveBeenCalled();
+      expect(engine.getNativeState()).toMatchObject({ engaged: true, error: null });
+      // Past 30 s with zero consumption: the existing failure path applies.
+      nowMs = 31_000;
+      await driveChunks(tap, sink, 3, 3);
+      await vi.waitFor(() => expect(sink.close).toHaveBeenCalledTimes(1));
+      expect(engine.getNativeState()).toMatchObject({ engaged: false });
+      expect(engine.getNativeState().error).toContain("queue full");
+      await engine.dispose();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
 describe("musicAudioEngine native EQ ownership (Step E)", () => {
   const SPEC: EqGraphSpec = {
     enabled: true,

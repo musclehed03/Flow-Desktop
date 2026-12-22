@@ -15,6 +15,7 @@ import {
   emptyNativeAudioState,
   type NativeAudioSink,
   type NativeAudioState,
+  type NativeAudioStreamStatus,
 } from "./nativeAudio";
 import { EMPTY_AUTO_EQ_STATUS, EMPTY_EQ_VERIFICATION, eqGraphSpecToNativeCurve } from "./nativeEq";
 
@@ -91,6 +92,17 @@ interface HeldSkip {
 /** A skip whose next song hasn't started by then lets the old one go. */
 const SKIP_HOLD_LIMIT_MS = 10_000;
 
+/**
+ * How long a freshly opened native stream may report "queue full" without
+ * ever having consumed before the feed latch treats it as a real failure.
+ * The engine marks a stream active before the session manager links it, and
+ * its queue drains only once linked — so right after open, a full queue is
+ * backpressure from a link that hasn't landed yet, not a broken path. The
+ * diagnosis harness recovered fully from a ~5 s late link; 30 s is six times
+ * that, and twelve times the ~2.5 s the old 3-strike latch allowed.
+ */
+const NATIVE_PRE_CONSUME_RIDE_OUT_MS = 30_000;
+
 export class MusicAudioEngine {
   private slots: [Slot, Slot] = [emptySlot(), emptySlot()];
   private activeIndex: 0 | 1 = 0;
@@ -148,6 +160,16 @@ export class MusicAudioEngine {
   private nativeZero: GainNode | null = null;
   /** Consecutive feed failures; the tap detaches to the mixer after three. */
   private nativeFeedFailures = 0;
+  /** Monotonic time the current native stream opened; the pre-consumption ride-out window is measured from here. */
+  private nativeOpenedAt = 0;
+  /**
+   * Whether the engine has ever taken audio out of the current stream's
+   * queue. Until it has, "queue full" is backpressure (see
+   * NATIVE_PRE_CONSUME_RIDE_OUT_MS), never a strike.
+   */
+  private nativeConsumed = false;
+  /** Highest queued_frames the engine has reported for the current stream; a later lower reading means the queue drained — the stream consumed. */
+  private nativePeakQueuedFrames = 0;
   /** Last Step E status poll (verdict + measured quality), throttled. */
   private eqStatusAt = 0;
   /** One in-flight tap-graph + open, so concurrent plays never open twice. */
@@ -905,6 +927,9 @@ export class MusicAudioEngine {
     this.nativeZero = null;
     this.nativeActive = false;
     this.nativeFeedFailures = 0;
+    this.nativeOpenedAt = 0;
+    this.nativeConsumed = false;
+    this.nativePeakQueuedFrames = 0;
     // Step E: the WebAudio path owns the EQ again — re-assert the stored
     // curve on the chain, covering any change made while native owned it
     // (those went to the engine only, never to the chain).
@@ -945,6 +970,9 @@ export class MusicAudioEngine {
       // Opened and carrying audio: engaged, whether the stream is exclusive
       // (WASAPI) or not (PipeWire) — exclusivity rides along as its own fact.
       this.nativeActive = true;
+      this.nativeOpenedAt = performance.now();
+      this.nativeConsumed = false;
+      this.nativePeakQueuedFrames = 0;
       this.nativeOpenKey = key;
       this.setNativeState({ engaged: true, exclusive: result.exclusive, format: result.format, error: null });
       // Step E: the native path owns the EQ from here — push the stored
@@ -965,6 +993,9 @@ export class MusicAudioEngine {
     this.nativeActive = false;
     this.nativeOpenKey = null;
     this.nativeFeedFailures = 0;
+    this.nativeOpenedAt = 0;
+    this.nativeConsumed = false;
+    this.nativePeakQueuedFrames = 0;
     const sink = this.nativeSink;
     if (sink) {
       // Step E: clear the engine's curve before closing, so no stale
@@ -990,7 +1021,7 @@ export class MusicAudioEngine {
     await this.openNativeForActive();
   }
 
-  /** A tap chunk, forwarded to the engine. Dropped while paused or with no stream open; three consecutive failures detach to the mixer rather than letting the track go silent. */
+  /** A tap chunk, forwarded to the engine. Dropped while paused or with no stream open; three consecutive failures detach to the mixer rather than letting the track go silent — except pre-consumption "queue full", which is backpressure and never a strike (see feedNative). */
   private onNativeTapMessage(event: MessageEvent): void {
     const data = event.data as { type?: unknown; samples?: unknown } | null;
     if (!data || data.type !== "pcm" || !(data.samples instanceof Float32Array)) return;
@@ -1014,10 +1045,18 @@ export class MusicAudioEngine {
     const sink = this.nativeSink;
     if (!sink || !this.nativeActive) return;
     try {
-      await sink.feed(bytes, rate, channels);
+      const status = await sink.feed(bytes, rate, channels);
       this.nativeFeedFailures = 0;
+      this.noteNativeConsumption(status);
       this.refreshNativeEqStatus();
     } catch (err) {
+      // Backpressure before the stream has ever consumed is not a failure:
+      // the chunk is dropped (it is pre-link audio nothing could play yet —
+      // the worklet keeps delivering fresh chunks, so holding this one would
+      // only buffer stale audio and spin the loop) and the latch never sees
+      // it. Once the ride-out window expires unconsumed, the same error
+      // falls through to the strike count below like any real failure.
+      if (this.isPreConsumeBackpressure(err)) return;
       this.nativeFeedFailures += 1;
       if (this.nativeFeedFailures >= 3) {
         console.warn("[musicAudioEngine] native feed failed repeatedly, falling back to the OS mixer", err);
@@ -1026,6 +1065,38 @@ export class MusicAudioEngine {
         void this.closeNativeStream();
       }
     }
+  }
+
+  /**
+   * Marks the stream consumed from a feed's returned status. The engine's
+   * queue drains only through its output callback, so a queued_frames
+   * reading below an earlier peak — or any underrun / pending-device frames
+   * at all — is proof the output side ran and took audio.
+   */
+  private noteNativeConsumption(status: NativeAudioStreamStatus): void {
+    if (
+      status.queued_frames < this.nativePeakQueuedFrames ||
+      status.underrun_frames > 0 ||
+      status.pending_device_frames > 0
+    ) {
+      this.nativeConsumed = true;
+    }
+    if (status.queued_frames > this.nativePeakQueuedFrames) {
+      this.nativePeakQueuedFrames = status.queued_frames;
+    }
+  }
+
+  /**
+   * True only for the engine's "queue full" rejection while the current
+   * stream has never consumed and is still inside the ride-out window after
+   * open. After first consumption — or after the window — queue-full counts
+   * as the failure it always was.
+   */
+  private isPreConsumeBackpressure(err: unknown): boolean {
+    if (this.nativeConsumed) return false;
+    if (performance.now() - this.nativeOpenedAt > NATIVE_PRE_CONSUME_RIDE_OUT_MS) return false;
+    const message = err instanceof Error ? err.message : String(err);
+    return message.toLowerCase().includes("queue full");
   }
 
   setSourceSampleRate(sampleRate: number | null, mimeType?: string): void {
