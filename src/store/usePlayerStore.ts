@@ -18,6 +18,8 @@ import { fisherYates } from "../lib/musicShuffle";
 import { appendUniqueVideos } from "../lib/playlistPages";
 import { queueWith, remoteControl } from "./useRemoteControlStore";
 import { queueWithNext } from "../lib/videoQueueEdits";
+import { claimPlayback, registerPlaybackSurface } from "../lib/playbackArbiter";
+import { castOwns, castTransport } from "../lib/castBridge";
 import { profileStorage } from "../lib/storage/profileStorage";
 import { startsVideosPaused } from "../lib/startPaused";
 
@@ -409,6 +411,25 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         prefetchStreamInfo(video.id);
       }
     }
+
+    if (video && castOwns("video")) {
+      // A video opened while casting plays on the TV: join the canonical
+      // queue if it isn't there, keep the local element paused, and load
+      // it on the receiver.
+      claimPlayback("cast");
+      let index = get().queue.findIndex((item) => item.id === video.id);
+      if (index < 0) {
+        const queue = [...get().queue, video];
+        index = queue.length - 1;
+        set({ queue, currentIndex: index });
+      } else if (get().currentIndex !== index) {
+        set({ currentIndex: index });
+      }
+      set({ isPlaying: false });
+      void castTransport()?.loadIndex(index, 0);
+    } else if (video && get().isPlaying) {
+      claimPlayback("video");
+    }
   },
 
   enrichCurrentVideo: (videoId, patch) => {
@@ -428,6 +449,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   // Play pressed on a video opened paused: from here on it behaves like any other.
   setIsPlaying: (isPlaying) => {
+    if (castOwns("video")) {
+      // The local element is reactive to isPlaying, so the canonical flag
+      // stays false while casting — the intent routes to the receiver.
+      if (isPlaying) void castTransport()?.play();
+      else void castTransport()?.pause();
+      return;
+    }
+    if (isPlaying) claimPlayback("video");
     if (!isPlaying) { videoTransportGeneration++; videoRefill = null; }
     set({
       isPlaying,
@@ -439,12 +468,17 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const next = Math.min(1, Math.max(0, volume));
     // A boost only exists at full volume; a later return to 100% must not jump back above it.
     set(next < 1 ? { volume: next, volumeBoost: 1 } : { volume: next });
+    if (castOwns("video")) void castTransport()?.setVolume(next);
   },
   setVolumeBoost: (volumeBoost) => set({ volumeBoost }),
   setVideoAspect: (videoAspect) => set({ videoAspect }),
 
   setMuted: (muted) =>
-    set((state) => ({ muted: typeof muted === "function" ? muted(state.muted) : muted })),
+    set((state) => {
+      const next = typeof muted === "function" ? muted(state.muted) : muted;
+      if (castOwns("video") && next !== state.muted) void castTransport()?.toggleMute();
+      return { muted: next };
+    }),
 
   setIsVideoFullscreenTransitioning: (isVideoFullscreenTransitioning) =>
     set({ isVideoFullscreenTransitioning }),
@@ -520,6 +554,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // and the watch page's own mount instead of following them.
     if (nextVideo && shouldAllowVideoPreload(getSettingValue(SETTINGS.AUDIO_ONLY_MODE) === "true")) {
       prefetchStreamInfo(nextVideo.id);
+    }
+
+    if (nextVideo && castOwns("video")) {
+      // The queue is canonical and already set above; the receiver loads
+      // the start item and the local element stays paused.
+      claimPlayback("cast");
+      set({ isPlaying: false });
+      void castTransport()?.loadIndex(safeIndex, 0);
+    } else if (nextVideo && get().isPlaying) {
+      claimPlayback("video");
     }
   },
 
@@ -824,6 +868,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     });
     if (shouldAllowVideoPreload(getSettingValue(SETTINGS.AUDIO_ONLY_MODE) === "true")) {
       prefetchStreamInfo(item.id);
+    }
+    if (castOwns("video")) {
+      claimPlayback("cast");
+      set({ isPlaying: false });
+      void castTransport()?.loadIndex(index, 0);
+    } else if (get().isPlaying) {
+      claimPlayback("video");
     }
   },
 
@@ -1261,4 +1312,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
 usePlayerStore.subscribe((state, previous) => {
   if (state.currentVideo && (state.currentVideo.id !== previous.currentVideo?.id || state.currentIndex !== previous.currentIndex)) rememberPlayed(state.currentVideo.id);
+});
+
+// One player, one sound: this store is a surface of the playback arbiter.
+// The arbiter pause writes the flag directly (not via setIsPlaying) so a
+// claim made by the cast session itself can never route back into the
+// receiver through the cast gates above.
+registerPlaybackSurface("video", {
+  pause: () => usePlayerStore.setState({ isPlaying: false }),
+  isPlaying: () => usePlayerStore.getState().isPlaying,
 });

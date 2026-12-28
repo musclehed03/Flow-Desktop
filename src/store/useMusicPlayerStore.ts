@@ -61,6 +61,8 @@ import { restoreOriginalOrder, shuffleFrom, shuffleUpcoming } from "../lib/music
 import { getSettingValue, setSettingValue } from "./useAppSettingsStore";
 import { defaultAudioProcessingConfig, normalizeAudioProcessingConfig, normalizeGraphicGains, type AudioProcessingConfig } from "../lib/audio/eqConfig";
 import { dispatchMixedMediaEnded, dispatchMixedMediaPrevious } from "../lib/mixedMediaEvents";
+import { claimPlayback, registerPlaybackSurface } from "../lib/playbackArbiter";
+import { castOwns, castTransport } from "../lib/castBridge";
 import {
   appendTracks,
   insertNext,
@@ -771,7 +773,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     rememberPlayed(videoIdOf(track));
     const playedIds = [...new Set([...get().playedIds, ...sessionPlayed()])];
     set({ playedIds });
-    if (shouldWatchSong(track)) {
+    if (shouldWatchSong(track) && !castOwns("music")) {
       const originalQueue = get().queue;
       const queue = originalQueue.filter((item) => !!videoIdOf(item));
       const watchIndex = originalQueue.slice(0, index).filter((item) => !!videoIdOf(item)).length;
@@ -782,6 +784,35 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
       window.dispatchEvent(new Event("flow-video-expand-request"));
       return;
     }
+    if (castOwns("music")) {
+      // Cast is a state of this one player: queue, index, and playback state
+      // update exactly as they do locally — only the output moves to the
+      // receiver, through the bridge. The local engine never starts, so the
+      // two can never sound at once, and no second engine instance exists.
+      const bridge = castTransport();
+      const castAutoplay = options?.autoplay ?? true;
+      if (castAutoplay) claimPlayback("cast");
+      set({
+        currentTrack: track,
+        currentIndex: index,
+        progress: options?.resumeAt ?? 0,
+        duration: track.duration ?? 0,
+        isPlaying: castAutoplay,
+        isBuffering: false,
+        streamError: null,
+        streamErrorKind: null,
+        loadingStreamId: null,
+        videoMode: false,
+        officialVideoId: null,
+        officialVideoResolution: null,
+      });
+      if (bridge) void bridge.loadIndex(index, options?.resumeAt ?? 0);
+      // The never-ending DJ/radio refill feeds the one queue exactly as it
+      // does locally; the cast mirror follows the queue.
+      void get()._ensureRadio();
+      return;
+    }
+    if (options?.autoplay ?? true) claimPlayback("music");
     const videoId = videoIdOf(track);
     let resumeAt = options?.resumeAt ?? 0;
     const autoplay = options?.autoplay ?? true;
@@ -991,6 +1022,19 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     const remote = remoteControl();
     if (remote) return remote.command("play");
     if (!get().currentTrack) return;
+    if (castOwns("music")) {
+      // The receiver is the output: a restored-paused session reloads the
+      // current track there (through the gate above); otherwise just play.
+      if (get().restoredPaused) {
+        void get()._loadIndex(get().currentIndex, { resumeAt: get().progress });
+        return;
+      }
+      userPaused = false;
+      void castTransport()?.play();
+      set({ isPlaying: true });
+      return;
+    }
+    claimPlayback("music");
     if (get().videoMode) {
       userPaused = false;
       void getOfficialVideoController()?.play();
@@ -1016,6 +1060,11 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     if (remote) return remote.command("pause");
     userPaused = true;
     stopStallWatch();
+    if (castOwns("music")) {
+      void castTransport()?.pause();
+      set({ isPlaying: false, isBuffering: false });
+      return;
+    }
     if (get().videoMode) {
       getOfficialVideoController()?.pause();
       set({ isPlaying: false, isBuffering: false });
@@ -1032,6 +1081,11 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     awaitingFirstPlay = false;
     stopStallWatch();
     cancelNetworkWait();
+    if (castOwns("music")) {
+      // Dismissing the player ends the cast session too — no orphaned TV
+      // playback with no local player left to control it.
+      void castTransport()?.stopAndClear();
+    }
     if (get().videoMode) getOfficialVideoController()?.pause();
     musicAudioEngine.stop();
     resetRadioSession();
@@ -1206,6 +1260,11 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     const remote = remoteControl();
     if (remote) return remote.command("seek", { pos: Math.round(seconds * 1000) });
     const target = Math.max(0, seconds);
+    if (castOwns("music")) {
+      void castTransport()?.seek(target);
+      set({ progress: target });
+      return;
+    }
     if (get().videoMode) {
       getOfficialVideoController()?.seek(target);
       set({ progress: target });
@@ -1219,6 +1278,13 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     const remote = remoteControl();
     if (remote) return remote.command("volume", { vol: Math.round(clamp01(volume) * 100) });
     const vol = clamp01(volume);
+    if (castOwns("music")) {
+      void castTransport()?.setVolume(vol);
+      const castMuted = vol === 0 ? get().isMuted : false;
+      set({ volume: vol, isMuted: castMuted });
+      saveConfig(get);
+      return;
+    }
     musicAudioEngine.setVolume(vol);
     getOfficialVideoController()?.setVolume(vol);
     const isMuted = vol === 0 ? get().isMuted : false;
@@ -1232,6 +1298,12 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
 
   toggleMute: () => {
     const isMuted = !get().isMuted;
+    if (castOwns("music")) {
+      void castTransport()?.toggleMute();
+      set({ isMuted });
+      saveConfig(get);
+      return;
+    }
     musicAudioEngine.setMuted(isMuted);
     getOfficialVideoController()?.setMuted(isMuted);
     set({ isMuted });
@@ -1239,6 +1311,12 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   },
 
   setMuted: (muted) => {
+    if (castOwns("music")) {
+      if (muted !== get().isMuted) void castTransport()?.toggleMute();
+      set({ isMuted: muted });
+      saveConfig(get);
+      return;
+    }
     musicAudioEngine.setMuted(muted);
     getOfficialVideoController()?.setMuted(muted);
     set({ isMuted: muted });
@@ -1516,6 +1594,20 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   enterOfficialVideo: (videoId) => {
     const state = get();
     if (isAudioOnlyMode() || !state.currentTrack || !videoId) return;
+    claimPlayback("music");
+    if (castOwns("music")) {
+      // The toggle drives the TV: the mirror re-maps the queue to official
+      // videos and the receiver reloads the current track as video,
+      // restarting it — the toggle's by-design behavior, on the TV too.
+      set({
+        videoMode: true,
+        officialVideoAuto: true,
+        officialVideoId: videoId,
+        progress: 0,
+      });
+      void castTransport()?.reloadCurrent();
+      return;
+    }
     const wasPlaying = state.isPlaying;
     musicAudioEngine.pause();
     set({
@@ -1531,6 +1623,21 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   exitOfficialVideo: (options) => {
     const state = get();
     if (!state.videoMode) return;
+    if (castOwns("music")) {
+      // Back to audio on the TV, carrying the position the receiver
+      // reported (the canonical progress already mirrors it).
+      const position = Math.max(0, state.progress);
+      const shouldResume = options?.resumeAudio ?? state.isPlaying;
+      set({
+        videoMode: false,
+        officialVideoId: null,
+        progress: position,
+        isPlaying: shouldResume,
+        isBuffering: false,
+      });
+      void castTransport()?.loadIndex(state.currentIndex, position);
+      return;
+    }
     const controller = getOfficialVideoController();
     const controllerTime = controller?.getCurrentTime();
     const rawPosition =
@@ -1720,6 +1827,12 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     const { repeatMode, queue, videoMode } = get();
     // Repeat-all over one song is a replay; reloading it would fetch it again.
     if (repeatMode === "one" || (repeatMode === "all" && queue.length === 1)) {
+      if (castOwns("music")) {
+        // The receiver replays the same item; no local engine is involved.
+        void castTransport()?.reloadCurrent();
+        set({ progress: 0, isPlaying: true });
+        return;
+      }
       if (videoMode) {
         const controller = getOfficialVideoController();
         controller?.seek(0);
@@ -1805,6 +1918,22 @@ useMusicPlayerStore.subscribe((state, previous) => {
   if (state.queue !== previous.queue && state.currentTrack && state.loadingStreamId === null && !awaitingFirstPlay) {
     state._prefetchUpcoming();
   }
+});
+
+// One player, one sound: this store is a surface of the playback arbiter.
+// While casting, the arbiter pause must NOT route through pause() — that
+// delegates to the receiver, and the claimer may be the cast session itself.
+// The canonical flags are the truth; the receiver is paused via the cast
+// surface by whoever claimed.
+registerPlaybackSurface("music", {
+  pause: () => {
+    if (castOwns("music")) {
+      useMusicPlayerStore.setState({ isPlaying: false, isBuffering: false });
+      return;
+    }
+    useMusicPlayerStore.getState().pause();
+  },
+  isPlaying: () => useMusicPlayerStore.getState().isPlaying,
 });
 
 // Brain transition analysis (Step D): the native tap's PCM also feeds the

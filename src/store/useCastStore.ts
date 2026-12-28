@@ -23,24 +23,29 @@ import { resolveMusicStream } from "../lib/musicStreamResolution";
 import { resolveStreamInfo } from "../lib/streamResolution";
 import { resolveOfficialVideo } from "../lib/officialVideo";
 import { fisherYates } from "../lib/musicShuffle";
-import {
-  expandStationCandidates,
-  fetchStationPage,
-  geniusEnabled,
-  rankStationBatch,
-  trackStation,
-} from "../lib/musicStation";
-import { isPlayableAudio, useMusicPlayerStore } from "./useMusicPlayerStore";
-import type { SongItem } from "../types/music";
+import { useMusicPlayerStore } from "./useMusicPlayerStore";
 import { usePlayerStore } from "./usePlayerStore";
 import { getSettingValue } from "./useAppSettingsStore";
 import { SETTINGS } from "../lib/settings/schema";
 import type { MusicAudioQuality } from "../lib/api/music";
 import { musicAudioEngine } from "../lib/audio/musicAudioEngine";
 import { getOfficialVideoController } from "../lib/officialVideoPlayback";
+import { claimPlayback, registerPlaybackSurface } from "../lib/playbackArbiter";
+import { registerCastTransport } from "../lib/castBridge";
+import { profileStorage } from "../lib/storage/profileStorage";
+import { isLocalMediaId } from "../lib/localMediaId";
 
 export type CastRepeatMode = "none" | "one" | "all";
 export type CastConnectionState = "idle" | "connecting" | "connected" | "error";
+/** Which canonical player store owns the queue for the live session. */
+export type CastCanonicalKind = "music" | "video";
+
+export interface SavedCastSession {
+  device: CastDevice;
+  canonicalKind: CastCanonicalKind;
+  mediaKind: CastMediaKind;
+  savedAt: number;
+}
 
 export interface CastStoreState {
   devices: CastDevice[];
@@ -50,6 +55,8 @@ export interface CastStoreState {
   error: CastError | null;
 
   mediaKind: CastMediaKind | null;
+  /** The canonical store whose queue this session mirrors; null while idle. */
+  canonicalKind: CastCanonicalKind | null;
   queue: CastQueueItem[];
   unshuffledQueue: CastQueueItem[] | null;
   currentIndex: number;
@@ -63,6 +70,9 @@ export interface CastStoreState {
   isShuffle: boolean;
   repeatMode: CastRepeatMode;
   repeatModeBeforeOne: Exclude<CastRepeatMode, "one">;
+
+  /** A session persisted across an app restart, offered for re-attach. */
+  savedSession: SavedCastSession | null;
 
   discover: () => Promise<CastDevice[]>;
   clearError: () => void;
@@ -79,9 +89,37 @@ export interface CastStoreState {
   toggleShuffle: () => Promise<void>;
   cycleRepeat: () => Promise<void>;
   stopCast: () => Promise<void>;
+  /** End the session without handing playback back (the player was dismissed). */
+  stopAndClear: () => Promise<void>;
+  /** Switch a music session between the song and its official video (the
+   *  song/video toggle while casting). */
+  switchMediaKind: (kind: CastMediaKind) => Promise<void>;
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+
+const SAVED_SESSION_KEY = "flow_cast_session_v1";
+
+function loadSavedSession(): SavedCastSession | null {
+  try {
+    const raw = profileStorage.getItem(SAVED_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedCastSession;
+    if (!parsed?.device?.id || (parsed.canonicalKind !== "music" && parsed.canonicalKind !== "video")) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function persistSavedSession(session: SavedCastSession | null) {
+  try {
+    if (session) profileStorage.setItem(SAVED_SESSION_KEY, JSON.stringify(session));
+    else profileStorage.removeItem(SAVED_SESSION_KEY);
+  } catch {
+    // Persistence is a re-attach convenience; the live session never depends on it.
+  }
+}
 
 function buildCustomState(state: Pick<
   CastStoreState,
@@ -108,6 +146,15 @@ function breakRepeatOne(
 async function resolveCastMediaUrl(
   item: CastQueueItem,
 ): Promise<{ contentUrl: string; contentType: string; codec?: string; sourceKind?: string; remuxVideoUrl?: string; remuxAudioUrl?: string; mediaKindOverride?: CastMediaKind }> {
+  // A local file's bytes live on this machine; the relay only proxies remote
+  // media, so resolving the id through Innertube could never succeed. Say so
+  // plainly instead of failing with a resolver error (audit obligation 11).
+  if (isLocalMediaId(item.id)) {
+    throw {
+      stage: "load",
+      message: "Local files can't be cast — the TV can only play streamed media.",
+    } satisfies CastError;
+  }
   if (item.mediaKind === "audio") {
     const rawQuality = getSettingValue(SETTINGS.MUSIC_AUDIO_QUALITY);
     const quality: MusicAudioQuality =
@@ -134,16 +181,54 @@ async function resolveCastMediaUrl(
   return selectCastVideoSource(info);
 }
 
-/** Capture active queue and position from either the music or video store. */
-function snapshotLocalPlayback(preferredKind?: CastMediaKind): {
+interface LocalSnapshot {
   mediaKind: CastMediaKind;
+  canonicalKind: CastCanonicalKind;
   queue: CastQueueItem[];
   currentIndex: number;
   startTimeSeconds: number;
+  wasPlaying: boolean;
   isShuffle: boolean;
   repeatMode: CastRepeatMode;
   repeatModeBeforeOne: Exclude<CastRepeatMode, "one">;
-} | null {
+}
+
+/** Whether the music store is currently presenting a song as its official video. */
+function musicOfficialVideoOn(music: ReturnType<typeof useMusicPlayerStore.getState>): boolean {
+  return Boolean(
+    music.currentTrack &&
+      ((music.videoMode && Boolean(music.officialVideoId)) ||
+        (music.officialVideoAuto && music.officialVideoResolution?.status === "available")),
+  );
+}
+
+/** Map the music store's queue to cast items in its current presentation kind. */
+function mapMusicQueue(music: ReturnType<typeof useMusicPlayerStore.getState>): {
+  mediaKind: CastMediaKind;
+  queue: CastQueueItem[];
+  currentIndex: number;
+} {
+  const rawQueue = music.queue.length > 0 ? music.queue : music.currentTrack ? [music.currentTrack] : [];
+  const idx = Math.max(
+    0,
+    rawQueue.findIndex((s) => (s.videoId ?? s.id) === (music.currentTrack?.videoId ?? music.currentTrack?.id)),
+  );
+  const currentIndex = music.currentIndex >= 0 && music.currentIndex < rawQueue.length ? music.currentIndex : idx;
+  if (musicOfficialVideoOn(music)) {
+    const currentOfficialId =
+      music.officialVideoId ??
+      (music.officialVideoResolution?.status === "available" ? music.officialVideoResolution.videoId : null);
+    return {
+      mediaKind: "video",
+      queue: rawQueue.map((song, i) => songToCastVideoQueueItem(song, i === currentIndex ? currentOfficialId : null)),
+      currentIndex,
+    };
+  }
+  return { mediaKind: "audio", queue: rawQueue.map(songToCastQueueItem), currentIndex };
+}
+
+/** Capture active queue and position from either the music or video store. */
+function snapshotLocalPlayback(preferredKind?: CastMediaKind): LocalSnapshot | null {
   const music = useMusicPlayerStore.getState();
   const video = usePlayerStore.getState();
 
@@ -162,53 +247,26 @@ function snapshotLocalPlayback(preferredKind?: CastMediaKind): {
     );
     return {
       mediaKind: "video",
+      canonicalKind: "video",
       queue: rawQueue.map(videoToCastQueueItem),
       currentIndex: idx,
       startTimeSeconds: Math.max(0, video.currentTime),
+      wasPlaying: video.isPlaying,
       isShuffle: video.isShuffle,
       repeatMode: video.repeatMode,
       repeatModeBeforeOne: video.repeatModeBeforeOne,
     };
   }
 
-  const officialVideoOn =
-    preferredKind !== "audio" &&
-    music.currentTrack !== null &&
-    ((music.videoMode && Boolean(music.officialVideoId)) ||
-      (music.officialVideoAuto && music.officialVideoResolution?.status === "available"));
-  if (officialVideoOn && music.currentTrack) {
-    const rawQueue = music.queue.length > 0 ? music.queue : [music.currentTrack];
-    const idx = Math.max(
-      0,
-      rawQueue.findIndex((s) => (s.videoId ?? s.id) === (music.currentTrack?.videoId ?? music.currentTrack?.id)),
-    );
-    const currentOfficialId =
-      music.officialVideoId ??
-      (music.officialVideoResolution?.status === "available" ? music.officialVideoResolution.videoId : null);
-    return {
-      mediaKind: "video",
-      queue: rawQueue.map((song, i) =>
-        songToCastVideoQueueItem(song, i === idx ? currentOfficialId : null),
-      ),
-      currentIndex: idx,
-      startTimeSeconds: Math.max(0, music.progress),
-      isShuffle: music.isShuffle,
-      repeatMode: music.repeatMode,
-      repeatModeBeforeOne: music.repeatModeBeforeOne,
-    };
-  }
-
   if (music.currentTrack) {
-    const rawQueue = music.queue.length > 0 ? music.queue : [music.currentTrack];
-    const idx = Math.max(
-      0,
-      rawQueue.findIndex((s) => (s.videoId ?? s.id) === (music.currentTrack?.videoId ?? music.currentTrack?.id)),
-    );
+    const mapped = mapMusicQueue(music);
     return {
-      mediaKind: "audio",
-      queue: rawQueue.map(songToCastQueueItem),
-      currentIndex: idx,
+      mediaKind: mapped.mediaKind,
+      canonicalKind: "music",
+      queue: mapped.queue,
+      currentIndex: mapped.currentIndex,
       startTimeSeconds: Math.max(0, music.progress),
+      wasPlaying: music.isPlaying,
       isShuffle: music.isShuffle,
       repeatMode: music.repeatMode,
       repeatModeBeforeOne: music.repeatModeBeforeOne,
@@ -223,9 +281,11 @@ function snapshotLocalPlayback(preferredKind?: CastMediaKind): {
     );
     return {
       mediaKind: "video",
+      canonicalKind: "video",
       queue: rawQueue.map(videoToCastQueueItem),
       currentIndex: idx,
       startTimeSeconds: Math.max(0, video.currentTime),
+      wasPlaying: video.isPlaying,
       isShuffle: video.isShuffle,
       repeatMode: video.repeatMode,
       repeatModeBeforeOne: video.repeatModeBeforeOne,
@@ -248,9 +308,12 @@ function pauseLocalEngines() {
   }
 }
 
-/** Songs per station refill of the cast queue (the music store's RADIO_BATCH). */
-const CAST_REFILL_BATCH = 10;
-const CAST_REFILL_MAX_PAGES = 3;
+/**
+ * The store's serialized receiver loader, captured for the cast bridge:
+ * canonical stores call it after setting their own queue/index, and it must
+ * NOT route back through the cast store's canonical-delegating actions.
+ */
+let bridgeLoadIndex: ((index: number, startTimeSeconds?: number) => Promise<void>) | null = null;
 
 export const useCastStore = create<CastStoreState>((set, get) => {
   // Advance bookkeeping. The receiver's MEDIA_STATUS for one finished track
@@ -259,23 +322,27 @@ export const useCastStore = create<CastStoreState>((set, get) => {
   // these guards the same FINISHED snapshot advanced the queue once per
   // delivery, burning 2–3 tracks per boundary.
   let loadInFlight = false;
-  let queuedLoad: { index: number; startTimeSeconds: number } | null = null;
+  let queuedLoad: { index: number; startTimeSeconds: number; autoplay: boolean } | null = null;
   let lastAdvanceSessionId: number | null = null;
   let lastAppliedSnapshotKey: string | null = null;
-  let refillInFlight: Promise<number> | null = null;
-  const refilledIds = new Set<string>();
+  let mirrorUnsubscribe: (() => void) | null = null;
+  // Resolved URLs warmed ahead of the boundary, keyed by queue-item id, so a
+  // cast advance loads instantly instead of paying a cold resolve while the
+  // TV sits silent (the dead-air gap).
+  const prefetchedMedia = new Map<string, ReturnType<typeof resolveCastMediaUrl>>();
 
   const resetAdvanceBookkeeping = () => {
     lastAdvanceSessionId = null;
     lastAppliedSnapshotKey = null;
-    refilledIds.clear();
+    prefetchedMedia.clear();
   };
 
-  const loadIndexNow = async (index: number, startTimeSeconds = 0) => {
+  const loadIndexNow = async (index: number, startTimeSeconds = 0, autoplay = true) => {
     const state = get();
     const item = state.queue[index];
     if (!item) return;
 
+    claimPlayback("cast");
     set({
       currentIndex: index,
       currentTime: startTimeSeconds,
@@ -286,7 +353,10 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     });
 
     try {
-      const { contentUrl, contentType, codec, sourceKind, remuxVideoUrl, remuxAudioUrl, mediaKindOverride } = await resolveCastMediaUrl(item);
+      const warmed = prefetchedMedia.get(item.id);
+      if (warmed) prefetchedMedia.delete(item.id);
+      const resolved = await (warmed ?? resolveCastMediaUrl(item));
+      const { contentUrl, contentType, codec, sourceKind, remuxVideoUrl, remuxAudioUrl, mediaKindOverride } = resolved;
       const metadata = { ...castQueueItemToMetadata(item), ...(mediaKindOverride ? { mediaKind: mediaKindOverride } : {}) };
       const customState = buildCustomState({ ...get(), currentIndex: index });
       const snapshot = await castApi.load({
@@ -298,11 +368,18 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         remuxAudioUrl: remuxAudioUrl ?? null,
         metadata,
         startTimeSeconds,
-        autoplay: true,
+        autoplay,
         customState,
       });
       set({ isLoading: false });
       get().applySnapshot(snapshot);
+      if (!autoplay) {
+        // A paused handoff must stay paused even if the receiver autoplays
+        // a fresh load: pause explicitly and reflect it.
+        await castApi.pause().catch(() => {});
+        set({ playerState: "PAUSED" });
+      }
+      void prefetchUpcoming();
     } catch (err) {
       set({
         error: normalizeCastError(err, "load"),
@@ -317,101 +394,140 @@ export const useCastStore = create<CastStoreState>((set, get) => {
    * coalesce — only the latest requested index loads next, so stacked
    * advance triggers can never burn tracks in a burst.
    */
-  const loadIndexOnReceiver = async (index: number, startTimeSeconds = 0) => {
+  const loadIndexOnReceiver = async (index: number, startTimeSeconds = 0, autoplay = true) => {
     if (loadInFlight) {
-      queuedLoad = { index, startTimeSeconds };
+      queuedLoad = { index, startTimeSeconds, autoplay };
       return;
     }
     loadInFlight = true;
     try {
-      let request: { index: number; startTimeSeconds: number } | null = {
+      let request: { index: number; startTimeSeconds: number; autoplay: boolean } | null = {
         index,
         startTimeSeconds,
+        autoplay,
       };
       while (request) {
         queuedLoad = null;
-        await loadIndexNow(request.index, request.startTimeSeconds);
+        await loadIndexNow(request.index, request.startTimeSeconds, request.autoplay);
         request = queuedLoad;
       }
     } finally {
       loadInFlight = false;
     }
   };
+  bridgeLoadIndex = loadIndexOnReceiver;
 
   /**
-   * Top the cast queue up from the music store's station/Genius pipeline
-   * (fetch → expand → rank, seeded from the cast queue's last song), the way
-   * the local queue refills itself. Returns how many items were appended.
-   * Gated on her settings: queue autoplay + Genius DJ on; the discovery
-   * level flows through the pipeline itself.
+   * Warm the next queue item's stream URL while the current one plays, so
+   * the boundary advance is a load, not a resolve-then-load. Follows the
+   * canonical order (repeat-all wraps; shuffle order is the queue itself).
    */
-  const refillCastQueue = async (): Promise<number> => {
-    if (refillInFlight) return refillInFlight;
-    refillInFlight = (async () => {
-      try {
-        if (getSettingValue(SETTINGS.QUEUE_AUTOPLAY_ENABLED) !== "true" || !geniusEnabled()) {
-          return 0;
-        }
-        const seed = [...get().queue].reverse().find((item) => item.song)?.song;
-        if (!seed) return 0;
-
-        let station = trackStation(seed);
-        let seen = new Set([...get().queue.map((item) => item.id), ...refilledIds]);
-        let collected: SongItem[] = [];
-        const collect = (songs: SongItem[]) => {
-          for (const track of songs) {
-            const id = track.videoId ?? track.id;
-            if (isPlayableAudio(track) && !seen.has(id)) {
-              collected.push(track);
-              seen.add(id);
-            }
-          }
-        };
-        for (let page = 0; page < CAST_REFILL_MAX_PAGES && collected.length < CAST_REFILL_BATCH; page++) {
-          const result = await fetchStationPage(station, seed);
-          station = result.station;
-          collect(result.songs);
-          if (!result.songs.length || !station.continuation) break;
-        }
-        const expanded = await expandStationCandidates(station, collected).catch(() => ({
-          station,
-          songs: collected,
-        }));
-        station = expanded.station;
-        // Re-collect from the expanded pool with a fresh seen set (the music
-        // store does the same): expansion may return the already-collected
-        // songs plus new ones, and the first pass's ids must not block them.
-        collected = [];
-        seen = new Set([...get().queue.map((item) => item.id), ...refilledIds]);
-        collect(expanded.songs);
-        const batch = await rankStationBatch(collected, station, CAST_REFILL_BATCH);
-        if (!batch.length) return 0;
-
-        const items = batch.map(songToCastQueueItem);
-        const state = get();
-        if (state.connectionState !== "connected") return 0;
-        for (const item of items) refilledIds.add(item.id);
-        set({
-          queue: [...state.queue, ...items],
-          unshuffledQueue: state.unshuffledQueue
-            ? [...state.unshuffledQueue, ...items]
-            : null,
-        });
-        await castApi.syncState(buildCustomState(get())).catch(() => {});
-        return items.length;
-      } catch {
-        return 0;
-      } finally {
-        refillInFlight = null;
-      }
-    })();
-    return refillInFlight;
+  const prefetchUpcoming = async () => {
+    const { queue, currentIndex, repeatMode, connectionState } = get();
+    if (connectionState !== "connected" || queue.length === 0) return;
+    const nextIndex =
+      currentIndex + 1 < queue.length ? currentIndex + 1 : repeatMode === "all" ? 0 : -1;
+    if (nextIndex < 0 || nextIndex === currentIndex) return;
+    const item = queue[nextIndex];
+    if (!item || prefetchedMedia.has(item.id) || isLocalMediaId(item.id)) return;
+    const pending = resolveCastMediaUrl(item);
+    pending.catch(() => {});
+    prefetchedMedia.set(item.id, pending);
+    // A failed warm-up must not poison the real load at the boundary.
+    pending.catch(() => {
+      if (prefetchedMedia.get(item.id) === pending) prefetchedMedia.delete(item.id);
+    });
   };
 
-  /** One track boundary on the receiver: advance exactly once, refilling
-   *  the queue at its end (repeat none) instead of letting playback stop. */
+  /**
+   * The cast queue is a live mirror of the canonical store's queue: any edit
+   * there (add, remove, reorder, clear, refill, shuffle, repeat) re-maps here
+   * and re-syncs the receiver's preview. Loads are NOT driven from here —
+   * they funnel through the canonical store's transport into the bridge.
+   */
+  const syncMirrorFromCanonical = () => {
+    const state = get();
+    if (state.connectionState !== "connected" || !state.canonicalKind) return;
+    if (state.canonicalKind === "music") {
+      const music = useMusicPlayerStore.getState();
+      const mapped = mapMusicQueue(music);
+      set({
+        mediaKind: mapped.mediaKind,
+        queue: mapped.queue,
+        currentIndex: mapped.currentIndex,
+        isShuffle: music.isShuffle,
+        repeatMode: music.repeatMode,
+        repeatModeBeforeOne: music.repeatModeBeforeOne,
+      });
+    } else {
+      const video = usePlayerStore.getState();
+      const rawQueue = video.queue.length > 0 ? video.queue : video.currentVideo ? [video.currentVideo] : [];
+      const idx = Math.max(0, rawQueue.findIndex((v) => v.id === video.currentVideo?.id));
+      set({
+        mediaKind: "video",
+        queue: rawQueue.map(videoToCastQueueItem),
+        currentIndex: video.currentIndex >= 0 && video.currentIndex < rawQueue.length ? video.currentIndex : idx,
+        isShuffle: video.isShuffle,
+        repeatMode: video.repeatMode,
+        repeatModeBeforeOne: video.repeatModeBeforeOne,
+      });
+    }
+    void castApi.syncState(buildCustomState(get())).catch(() => {});
+    void prefetchUpcoming();
+  };
+
+  const attachMirror = (kind: CastCanonicalKind) => {
+    detachMirror();
+    if (kind === "music") {
+      mirrorUnsubscribe = useMusicPlayerStore.subscribe((state, prev) => {
+        if (
+          state.queue !== prev.queue ||
+          state.currentIndex !== prev.currentIndex ||
+          state.isShuffle !== prev.isShuffle ||
+          state.repeatMode !== prev.repeatMode ||
+          state.videoMode !== prev.videoMode ||
+          state.officialVideoAuto !== prev.officialVideoAuto ||
+          state.officialVideoId !== prev.officialVideoId
+        ) {
+          syncMirrorFromCanonical();
+        }
+      });
+    } else {
+      mirrorUnsubscribe = usePlayerStore.subscribe((state, prev) => {
+        if (
+          state.queue !== prev.queue ||
+          state.currentIndex !== prev.currentIndex ||
+          state.isShuffle !== prev.isShuffle ||
+          state.repeatMode !== prev.repeatMode
+        ) {
+          syncMirrorFromCanonical();
+        }
+      });
+    }
+  };
+
+  const detachMirror = () => {
+    mirrorUnsubscribe?.();
+    mirrorUnsubscribe = null;
+  };
+
+  /**
+   * One track boundary on the receiver: the canonical player advances its
+   * own queue (repeat, shuffle, Genius/radio refill — the same rules as
+   * local playback), and its transport funnels back here through the bridge
+   * to load the next item. Without a canonical store (a session restored
+   * without one), fall back to stepping the mirror itself.
+   */
   const advanceAfterFinish = async () => {
-    const { repeatMode, currentIndex, queue } = get();
+    const { canonicalKind, repeatMode, currentIndex, queue } = get();
+    if (canonicalKind === "music") {
+      useMusicPlayerStore.getState().handleEnded();
+      return;
+    }
+    if (canonicalKind === "video") {
+      usePlayerStore.getState().playNext(true);
+      return;
+    }
     if (repeatMode === "one") {
       await loadIndexOnReceiver(currentIndex, 0);
       return;
@@ -422,15 +538,73 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     }
     if (repeatMode === "all" && queue.length > 0) {
       await loadIndexOnReceiver(0, 0);
-      return;
     }
-    const added = await refillCastQueue();
-    if (added > 0) {
-      const now = get();
-      if (now.currentIndex + 1 < now.queue.length) {
-        await loadIndexOnReceiver(now.currentIndex + 1, 0);
+  };
+
+  /**
+   * Hand the live session back to local playback after the session ends —
+   * by the user's stop, a receiver stop, or a dropped connection. The
+   * canonical queue/index are already correct (advances ran through the
+   * canonical store); this only restores the position and, when asked, the
+   * sound. Never replaces the queue.
+   */
+  const handBackToLocal = (
+    canonicalKind: CastCanonicalKind | null,
+    currentIndex: number,
+    resume: boolean,
+    positionSeconds: number,
+  ) => {
+    if (canonicalKind === "music") {
+      const music = useMusicPlayerStore.getState();
+      if (!music.currentTrack) return;
+      if (resume) {
+        void music._loadIndex(currentIndex, { resumeAt: positionSeconds, autoplay: true });
+      } else {
+        // Paused hand-back: mark the session restored-paused so the next
+        // play reloads THIS track at THIS position instead of whatever the
+        // local engine still holds from before the cast.
+        useMusicPlayerStore.setState({
+          progress: positionSeconds,
+          isPlaying: false,
+          isBuffering: false,
+          restoredPaused: true,
+        });
       }
+    } else if (canonicalKind === "video") {
+      const video = usePlayerStore.getState();
+      if (!video.currentVideo) return;
+      usePlayerStore.setState({
+        currentTime: positionSeconds,
+        isPlaying: resume,
+        pipHandoff: {
+          videoId: video.currentVideo.id,
+          positionSeconds,
+          playing: resume,
+        },
+      });
     }
+  };
+
+  /** Shared teardown for stop / dismiss / drop: session state goes idle
+   *  BEFORE any canonical store is touched, so its cast gates stand down. */
+  const teardownSession = () => {
+    detachMirror();
+    resetAdvanceBookkeeping();
+    persistSavedSession(null);
+    set({
+      connectionState: "idle",
+      activeDevice: null,
+      playerState: "IDLE",
+      error: null,
+      mediaKind: null,
+      canonicalKind: null,
+      queue: [],
+      unshuffledQueue: null,
+      currentIndex: 0,
+      currentTime: 0,
+      duration: 0,
+      savedSession: null,
+    });
   };
 
   return {
@@ -441,6 +615,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     error: null,
 
     mediaKind: null,
+    canonicalKind: null,
     queue: [],
     unshuffledQueue: null,
     currentIndex: 0,
@@ -454,6 +629,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     isShuffle: false,
     repeatMode: "none",
     repeatModeBeforeOne: "none",
+    savedSession: loadSavedSession(),
 
     clearError: () => set({ error: null }),
 
@@ -473,6 +649,66 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     },
 
     startCast: async (device, preferredKind) => {
+      const current = get();
+      // Re-selecting the device already casting is a no-op — never a
+      // re-snapshot that would discard the live queue, position, and edits.
+      if (current.connectionState === "connected" && current.activeDevice?.id === device.id) {
+        return;
+      }
+
+      // Switching devices mid-session transfers the LIVE session (current
+      // track, position, play state, edited queue), not the stale pre-cast
+      // state of the local stores.
+      if (current.connectionState === "connected" && current.activeDevice) {
+        const live = {
+          mediaKind: current.mediaKind ?? "audio",
+          canonicalKind: current.canonicalKind,
+          queue: current.queue,
+          currentIndex: current.currentIndex,
+          startTimeSeconds: Math.max(0, current.currentTime),
+          wasPlaying: current.playerState === "PLAYING" || current.playerState === "BUFFERING",
+          isShuffle: current.isShuffle,
+          repeatMode: current.repeatMode,
+          repeatModeBeforeOne: current.repeatModeBeforeOne,
+        };
+        if (live.mediaKind === "video" && !device.supportsVideo) {
+          set({
+            error: { stage: "load", message: `${device.name} supports audio casting only.` },
+          });
+          return;
+        }
+        try {
+          await castApi.stop().catch(() => {});
+          const connectedSnap = await castApi.connect(device);
+          set({
+            connectionState: "connected",
+            activeDevice: connectedSnap.device ?? device,
+            volume: connectedSnap.volume,
+            muted: connectedSnap.muted,
+            error: null,
+          });
+        } catch (err) {
+          teardownSession();
+          set({
+            connectionState: "error",
+            error: normalizeCastError(err, "connect"),
+          });
+          return;
+        }
+        claimPlayback("cast");
+        if (live.canonicalKind) {
+          persistSavedSession({
+            device,
+            canonicalKind: live.canonicalKind,
+            mediaKind: live.mediaKind,
+            savedAt: Date.now(),
+          });
+          set({ savedSession: loadSavedSession() });
+        }
+        await loadIndexOnReceiver(live.currentIndex, live.startTimeSeconds, live.wasPlaying);
+        return;
+      }
+
       const local = snapshotLocalPlayback(preferredKind);
       if (!local) {
         set({
@@ -502,6 +738,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         activeDevice: device,
         error: null,
         mediaKind: local.mediaKind,
+        canonicalKind: local.canonicalKind,
         queue: local.queue,
         unshuffledQueue: null,
         currentIndex: local.currentIndex,
@@ -522,24 +759,35 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         set({
           connectionState: "error",
           activeDevice: null,
+          canonicalKind: null,
           error: normalizeCastError(err, "connect"),
         });
         return;
       }
 
+      claimPlayback("cast");
       pauseLocalEngines();
-      await loadIndexOnReceiver(local.currentIndex, local.startTimeSeconds);
+      attachMirror(local.canonicalKind);
+      persistSavedSession({
+        device,
+        canonicalKind: local.canonicalKind,
+        mediaKind: local.mediaKind,
+        savedAt: Date.now(),
+      });
+      set({ savedSession: loadSavedSession() });
+      // Play state is part of the snapshot: a paused player casts paused.
+      await loadIndexOnReceiver(local.currentIndex, local.startTimeSeconds, local.wasPlaying);
     },
 
     applySnapshot: (snapshot) => {
       const prev = get();
       if (!snapshot.connected && prev.connectionState === "connected") {
-        resetAdvanceBookkeeping();
-        set({
-          connectionState: "idle",
-          activeDevice: null,
-          playerState: "IDLE",
-        });
+        // Receiver-side stop or a dropped connection: hand the live queue
+        // back to local playback (paused — the session's state is gone),
+        // instead of leaving the local stores paused on a stale queue.
+        const { canonicalKind, currentIndex, currentTime } = prev;
+        teardownSession();
+        handBackToLocal(canonicalKind, currentIndex, false, currentTime);
         return;
       }
 
@@ -566,6 +814,25 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         muted: snapshot.muted,
       });
 
+      // Advances sync back: the canonical store always knows what is
+      // actually playing, so now-playing UI, likes, menus, scrobbling, and
+      // lyrics target the playing track — not a frozen pre-cast one.
+      if (prev.canonicalKind === "music") {
+        const patch: { progress: number; isPlaying?: boolean } = {
+          progress: Number.isFinite(snapshot.currentTime) ? snapshot.currentTime : prev.currentTime,
+        };
+        if (snapshot.playerState === "PLAYING" || snapshot.playerState === "BUFFERING") {
+          patch.isPlaying = true;
+        } else if (snapshot.playerState === "PAUSED") {
+          patch.isPlaying = false;
+        }
+        useMusicPlayerStore.setState(patch);
+      } else if (prev.canonicalKind === "video") {
+        usePlayerStore.setState({
+          currentTime: Number.isFinite(snapshot.currentTime) ? snapshot.currentTime : prev.currentTime,
+        });
+      }
+
       // Auto-advance when the receiver finishes the current track cleanly.
       // Keyed on the media session: a FINISHED snapshot advances only for a
       // session that has never advanced before, however many times the same
@@ -590,9 +857,16 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         if (playerState === "PLAYING" || playerState === "BUFFERING") {
           await castApi.pause();
           set({ playerState: "PAUSED" });
+          if (get().canonicalKind === "music") {
+            useMusicPlayerStore.setState({ isPlaying: false });
+          }
         } else {
+          claimPlayback("cast");
           await castApi.play();
           set({ playerState: "PLAYING" });
+          if (get().canonicalKind === "music") {
+            useMusicPlayerStore.setState({ isPlaying: true });
+          }
         }
       } catch (err) {
         set({ error: normalizeCastError(err, "load") });
@@ -600,15 +874,22 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     },
 
     next: async () => {
-      const { queue, currentIndex, repeatMode, repeatModeBeforeOne } = get();
+      const { canonicalKind, queue, currentIndex, repeatMode, repeatModeBeforeOne } = get();
       if (queue.length === 0) return;
-
-      // Repeat-1 break rule: manual next breaks out of repeat-1.
+      // Queue semantics (repeat-1 break, shuffle order, DJ steering, refill)
+      // belong to the canonical player; its transport funnels back here.
+      if (canonicalKind === "music") {
+        useMusicPlayerStore.getState().next();
+        return;
+      }
+      if (canonicalKind === "video") {
+        usePlayerStore.getState().playNext(true);
+        return;
+      }
       const nextRepeat = breakRepeatOne(repeatMode, repeatModeBeforeOne);
       if (nextRepeat !== repeatMode) {
         set({ repeatMode: nextRepeat });
       }
-
       const nextIdx =
         currentIndex + 1 < queue.length
           ? currentIndex + 1
@@ -617,34 +898,28 @@ export const useCastStore = create<CastStoreState>((set, get) => {
             : -1;
       if (nextIdx >= 0) {
         await loadIndexOnReceiver(nextIdx, 0);
-      } else if (nextRepeat === "none") {
-        // End of the queue with repeat off: top up from the station instead
-        // of dead-ending (same never-ending rule as the finish advance).
-        const added = await refillCastQueue();
-        if (added > 0) {
-          const now = get();
-          if (now.currentIndex + 1 < now.queue.length) {
-            await loadIndexOnReceiver(now.currentIndex + 1, 0);
-          }
-        }
       }
     },
 
     previous: async () => {
-      const { queue, currentIndex, currentTime, repeatMode, repeatModeBeforeOne } = get();
+      const { canonicalKind, queue, currentIndex, currentTime, repeatMode, repeatModeBeforeOne } = get();
       if (queue.length === 0) return;
-
+      if (canonicalKind === "music") {
+        useMusicPlayerStore.getState().previous();
+        return;
+      }
+      if (canonicalKind === "video") {
+        usePlayerStore.getState().playPrevious();
+        return;
+      }
       if (currentTime > 3) {
         await get().seek(0);
         return;
       }
-
-      // Repeat-1 break rule: manual previous breaks out of repeat-1.
       const nextRepeat = breakRepeatOne(repeatMode, repeatModeBeforeOne);
       if (nextRepeat !== repeatMode) {
         set({ repeatMode: nextRepeat });
       }
-
       const prevIdx =
         currentIndex > 0
           ? currentIndex - 1
@@ -655,21 +930,32 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     },
 
     jumpToQueueIndex: async (index) => {
-      const { queue, repeatMode, repeatModeBeforeOne } = get();
+      const { canonicalKind, queue, repeatMode, repeatModeBeforeOne } = get();
       if (index < 0 || index >= queue.length) return;
-
-      // Repeat-1 break rule: selecting a track breaks out of repeat-1.
+      if (canonicalKind === "music") {
+        await useMusicPlayerStore.getState()._loadIndex(index, { manual: true });
+        return;
+      }
+      if (canonicalKind === "video") {
+        usePlayerStore.getState().playQueueItem(index);
+        return;
+      }
       const nextRepeat = breakRepeatOne(repeatMode, repeatModeBeforeOne);
       if (nextRepeat !== repeatMode) {
         set({ repeatMode: nextRepeat });
       }
-
       await loadIndexOnReceiver(index, 0);
     },
 
     seek: async (positionSeconds) => {
       const clamped = Math.max(0, positionSeconds);
       set({ currentTime: clamped });
+      const { canonicalKind } = get();
+      if (canonicalKind === "music") {
+        useMusicPlayerStore.setState({ progress: clamped });
+      } else if (canonicalKind === "video") {
+        usePlayerStore.setState({ currentTime: clamped });
+      }
       try {
         await castApi.seek(clamped);
       } catch (err) {
@@ -681,6 +967,12 @@ export const useCastStore = create<CastStoreState>((set, get) => {
       const clamped = clamp01(level);
       const muted = clamped === 0;
       set({ volume: clamped, muted });
+      const { canonicalKind } = get();
+      if (canonicalKind === "music") {
+        useMusicPlayerStore.setState({ volume: clamped, isMuted: muted });
+      } else if (canonicalKind === "video") {
+        usePlayerStore.getState().setVolume(clamped);
+      }
       try {
         await castApi.setVolume(clamped, muted);
       } catch (err) {
@@ -692,6 +984,12 @@ export const useCastStore = create<CastStoreState>((set, get) => {
       const { volume, muted } = get();
       const nextMuted = !muted;
       set({ muted: nextMuted });
+      const { canonicalKind } = get();
+      if (canonicalKind === "music") {
+        useMusicPlayerStore.setState({ isMuted: nextMuted });
+      } else if (canonicalKind === "video") {
+        usePlayerStore.getState().setMuted(nextMuted);
+      }
       try {
         await castApi.setVolume(volume, nextMuted);
       } catch (err) {
@@ -700,7 +998,16 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     },
 
     toggleShuffle: async () => {
-      const { isShuffle, queue, unshuffledQueue, currentIndex } = get();
+      const { canonicalKind, isShuffle, queue, unshuffledQueue, currentIndex } = get();
+      // The canonical store owns shuffle order; its change mirrors back here.
+      if (canonicalKind === "music") {
+        useMusicPlayerStore.getState().toggleShuffle();
+        return;
+      }
+      if (canonicalKind === "video") {
+        usePlayerStore.getState().toggleShuffle();
+        return;
+      }
       const currentItem = queue[currentIndex];
       if (!isShuffle) {
         const rest = queue.filter((_, idx) => idx !== currentIndex);
@@ -727,7 +1034,15 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     },
 
     cycleRepeat: async () => {
-      const { repeatMode, repeatModeBeforeOne } = get();
+      const { canonicalKind, repeatMode, repeatModeBeforeOne } = get();
+      if (canonicalKind === "music") {
+        useMusicPlayerStore.getState().cycleRepeat();
+        return;
+      }
+      if (canonicalKind === "video") {
+        usePlayerStore.getState().cycleRepeatMode();
+        return;
+      }
       const nextMode: CastRepeatMode =
         repeatMode === "none" ? "all" : repeatMode === "all" ? "one" : "none";
       const nextBeforeOne: Exclude<CastRepeatMode, "one"> =
@@ -741,12 +1056,50 @@ export const useCastStore = create<CastStoreState>((set, get) => {
       await castApi.syncState(buildCustomState(get())).catch(() => {});
     },
 
+    switchMediaKind: async (kind) => {
+      const state = get();
+      if (state.connectionState !== "connected" || state.canonicalKind !== "music") return;
+      if (state.mediaKind === kind) return;
+      // The mirror rebuild re-maps the queue in the new kind (official-video
+      // items for video, plain songs for audio); reload the current index so
+      // the TV follows the toggle. Position restarts for video (the toggle's
+      // by-design restart) and carries for audio.
+      const music = useMusicPlayerStore.getState();
+      if (kind === "video") {
+        const track = music.currentTrack;
+        if (!track) return;
+        const resolution = await resolveOfficialVideo(track).catch(() => null);
+        if (resolution?.status !== "available" || !resolution.videoId) {
+          set({
+            error: {
+              stage: "load",
+              message: "No official video for this track — the TV keeps the audio.",
+            },
+          });
+          return;
+        }
+        useMusicPlayerStore.setState({
+          videoMode: true,
+          officialVideoAuto: true,
+          officialVideoId: resolution.videoId,
+          officialVideoResolution: resolution,
+        });
+        await loadIndexOnReceiver(get().currentIndex, 0);
+      } else {
+        useMusicPlayerStore.setState({
+          videoMode: false,
+          officialVideoAuto: false,
+          officialVideoId: null,
+        });
+        await loadIndexOnReceiver(get().currentIndex, Math.max(0, get().currentTime));
+      }
+    },
+
     stopCast: async () => {
       if (get().isLoading) return; // stop queued during remux/load would fire after LOAD and revoke relay before TV fetches
-      const { mediaKind, queue, currentIndex, currentTime, isShuffle, repeatMode, repeatModeBeforeOne } = get();
-      const activeItem = queue[currentIndex] ?? null;
+      const { canonicalKind, currentIndex } = get();
 
-      let resumePosition = currentTime;
+      let resumePosition = get().currentTime;
       let shouldResume = get().playerState === "PLAYING" || get().playerState === "BUFFERING";
       try {
         const stopRes = await castApi.stop();
@@ -758,60 +1111,83 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         // Always clean up local cast state even if the remote device already dropped.
       }
 
-      resetAdvanceBookkeeping();
-      set({
-        connectionState: "idle",
-        activeDevice: null,
-        playerState: "IDLE",
-        error: null,
-        mediaKind: null,
-        queue: [],
-        unshuffledQueue: null,
-        currentIndex: 0,
-        currentTime: 0,
-        duration: 0,
-      });
+      teardownSession();
+      handBackToLocal(canonicalKind, currentIndex, shouldResume, resumePosition);
+    },
 
-      // Return playback local at the current track and position.
-      if (!activeItem) return;
-      if (activeItem.song) {
-        const music = useMusicPlayerStore.getState();
-        const sameTrack =
-          music.currentTrack &&
-          (music.currentTrack.videoId ?? music.currentTrack.id) === activeItem.id;
-        useMusicPlayerStore.setState({
-          isShuffle,
-          repeatMode,
-          repeatModeBeforeOne,
-        });
-        if (sameTrack) {
-          music.seek(resumePosition);
-          if (shouldResume && !useMusicPlayerStore.getState().isPlaying) {
-            music.togglePlay();
-          }
-        } else {
-          const songs = queue.map((q) => q.song).filter((s): s is NonNullable<typeof s> => Boolean(s));
-          if (songs.length > 0) {
-            useMusicPlayerStore.setState({ queue: songs, currentIndex });
-          }
-          await music.playTrack(activeItem.song);
-          if (resumePosition > 0) {
-            useMusicPlayerStore.getState().seek(resumePosition);
-          }
-        }
-      } else if (mediaKind === "video" && activeItem.video) {
-        const player = usePlayerStore.getState();
-        const videos = queue.map((q) => q.video).filter((v): v is NonNullable<typeof v> => Boolean(v));
-        player.setQueue(videos.length > 0 ? videos : [activeItem.video], currentIndex);
-        player.setCurrentVideo(activeItem.video);
-        usePlayerStore.setState({
-          currentTime: resumePosition,
-          isPlaying: shouldResume,
-          isShuffle,
-          repeatMode,
-          repeatModeBeforeOne,
-        });
+    stopAndClear: async () => {
+      if (get().connectionState !== "connected" && get().connectionState !== "connecting") return;
+      try {
+        await castApi.stop();
+      } catch {
+        // The local teardown proceeds regardless.
       }
+      teardownSession();
+      // The caller owns the local teardown (dismiss): just stand the
+      // canonical stores down so nothing local keeps a playing flag.
+      useMusicPlayerStore.setState({ isPlaying: false });
+      const video = usePlayerStore.getState();
+      if (video.isPlaying) video.setIsPlaying(false);
     },
   };
+});
+
+// The cast session is a surface of the one player: another surface's claim
+// pauses the receiver, and the bridge lets the canonical stores drive it.
+registerPlaybackSurface("cast", {
+  pause: () => {
+    const state = useCastStore.getState();
+    if (state.connectionState !== "connected") return;
+    void castApi.pause().catch(() => {});
+    useCastStore.setState({ playerState: "PAUSED" });
+    if (state.canonicalKind === "music") {
+      useMusicPlayerStore.setState({ isPlaying: false });
+    }
+  },
+  isPlaying: () => {
+    const state = useCastStore.getState();
+    return (
+      state.connectionState === "connected" &&
+      (state.playerState === "PLAYING" || state.playerState === "BUFFERING")
+    );
+  },
+});
+
+registerCastTransport({
+  isConnected: () => {
+    const s = useCastStore.getState();
+    return s.connectionState === "connected" || s.connectionState === "connecting";
+  },
+  mediaKind: () => useCastStore.getState().mediaKind,
+  canonicalKind: () => useCastStore.getState().canonicalKind,
+  loadIndex: async (index, startTimeSeconds = 0) => {
+    // Canonical stores call this AFTER setting their own queue/index; the
+    // mirror already holds the item. Load it on the receiver directly —
+    // never through the cast store's canonical-delegating actions.
+    const state = useCastStore.getState();
+    if (state.connectionState !== "connected" || !bridgeLoadIndex) return;
+    await bridgeLoadIndex(index, startTimeSeconds);
+  },
+  reloadCurrent: async () => {
+    const state = useCastStore.getState();
+    if (state.connectionState !== "connected" || !bridgeLoadIndex) return;
+    await bridgeLoadIndex(state.currentIndex, 0);
+  },
+  play: async () => {
+    const state = useCastStore.getState();
+    if (state.playerState !== "PLAYING" && state.playerState !== "BUFFERING") {
+      await state.togglePlay();
+    }
+  },
+  pause: async () => {
+    const state = useCastStore.getState();
+    if (state.playerState === "PLAYING" || state.playerState === "BUFFERING") {
+      await state.togglePlay();
+    }
+  },
+  seek: (seconds) => useCastStore.getState().seek(seconds),
+  setVolume: (level) => useCastStore.getState().setVolume(level),
+  toggleMute: () => useCastStore.getState().toggleMute(),
+  setMediaKind: (kind) => useCastStore.getState().switchMediaKind(kind),
+  stopAndClear: () => useCastStore.getState().stopAndClear(),
 });

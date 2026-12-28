@@ -61,7 +61,10 @@ vi.mock("../lib/musicStation", () => ({
   geniusEnabled: () => mockStation.genius,
   discoveryLevel: () => "more",
   targetNovelty: () => 0.65,
-  geniusLaneFor: () => true,
+  // Mirrors the real lane rule: with Genius off, a plain track station does
+  // not take the Genius lane (the radio session serves it instead).
+  geniusLaneFor: (station: unknown) =>
+    mockStation.genius || (station as { type?: string } | null)?.type === "multi-artist",
   trackStation: (seed: unknown) => ({ type: "track", seed, continuation: "cont-1" }),
   fetchStationPage: (...args: unknown[]) => mockStation.fetchPage(...args),
   expandStationCandidates: (...args: unknown[]) => mockStation.expand(...args),
@@ -72,18 +75,48 @@ vi.mock("../lib/musicStation", () => ({
 }));
 
 vi.mock("../lib/audio/musicAudioEngine", () => ({
+  // Full surface: the canonical music store now runs its real transport in
+  // these tests, and its non-cast paths touch the whole engine API.
   musicAudioEngine: {
     pause: vi.fn(),
-    play: vi.fn(),
+    play: vi.fn(async () => {}),
     seek: vi.fn(),
     setVolume: vi.fn(),
     setMuted: vi.fn(),
     wantsAac: () => false,
+    getCurrentTime: vi.fn(() => 0),
+    getDuration: vi.fn(() => 0),
+    cancelCrossfade: vi.fn(),
+    armCrossfade: vi.fn(),
+    setProcessingConfig: vi.fn(),
+    getActiveFormat: vi.fn(() => null),
+    setSourceSampleRate: vi.fn(),
+    isDirect: vi.fn(() => false),
+    preload: vi.fn(),
+    isCrossfading: vi.fn(() => false),
+    crossfadeToPreloaded: vi.fn(async () => false),
+    activatePreloaded: vi.fn(() => false),
+    clearPreload: vi.fn(() => null),
+    getActiveLoudness: vi.fn(() => -3),
+    setLoudness: vi.fn(),
+    load: vi.fn(async () => {}),
+    seekWhenReady: vi.fn(),
+    stop: vi.fn(),
+    getContextState: vi.fn(() => "running"),
+    getBufferedEnd: vi.fn(() => 10),
+    getErrorCode: vi.fn(() => null),
+    getErrorMessage: vi.fn(() => null),
+    getSpeed: vi.fn(() => 1),
+    holdForSkip: vi.fn(),
+    replay: vi.fn(),
+    getNativeState: vi.fn(() => null),
+    getAnalyser: vi.fn(() => null),
   },
 }));
 
 const { useCastStore } = await import("./useCastStore");
 const { useMusicPlayerStore } = await import("./useMusicPlayerStore");
+const { useDjSession } = await import("../lib/djSession");
 
 const DEVICE: CastDevice = {
   id: "cc-1",
@@ -160,6 +193,8 @@ describe("useCastStore", () => {
       activeDevice: null,
       error: null,
       mediaKind: null,
+      canonicalKind: null,
+      savedSession: null,
       queue: [],
       unshuffledQueue: null,
       currentIndex: 0,
@@ -173,6 +208,9 @@ describe("useCastStore", () => {
       repeatModeBeforeOne: "none",
     });
 
+    // The canonical player now drives advances, so its per-session played
+    // bookkeeping starts fresh for each test, like a fresh app session.
+    useDjSession.setState({ played: [] });
     const songs = [makeSong(1), makeSong(2), makeSong(3)];
     useMusicPlayerStore.setState({
       currentTrack: songs[0],
@@ -187,6 +225,9 @@ describe("useCastStore", () => {
       officialVideoId: null,
       officialVideoAuto: false,
       officialVideoResolution: null,
+      playedIds: [],
+      station: null,
+      restoredPaused: false,
     });
   });
 
@@ -249,18 +290,20 @@ describe("useCastStore", () => {
 
   it("enforces the repeat-1 break rule on next, previous, and queue jump", async () => {
     await useCastStore.getState().startCast(DEVICE, "audio");
-    useCastStore.setState({ repeatMode: "one", repeatModeBeforeOne: "all", currentTime: 1 });
+    // Repeat is canonical state now: the cast controls delegate to the
+    // music player, whose rule breaks repeat-1, and the mirror follows.
+    useMusicPlayerStore.setState({ repeatMode: "one", repeatModeBeforeOne: "all" });
 
     await useCastStore.getState().next();
     expect(useCastStore.getState().repeatMode).toBe("all");
     expect(useCastStore.getState().currentIndex).toBe(1);
 
-    useCastStore.setState({ repeatMode: "one", repeatModeBeforeOne: "none", currentTime: 1 });
+    useMusicPlayerStore.setState({ repeatMode: "one", repeatModeBeforeOne: "none", progress: 1 });
     await useCastStore.getState().previous();
     expect(useCastStore.getState().repeatMode).toBe("none");
     expect(useCastStore.getState().currentIndex).toBe(0);
 
-    useCastStore.setState({ repeatMode: "one", repeatModeBeforeOne: "all" });
+    useMusicPlayerStore.setState({ repeatMode: "one", repeatModeBeforeOne: "all" });
     await useCastStore.getState().jumpToQueueIndex(2);
     expect(useCastStore.getState().repeatMode).toBe("all");
     expect(useCastStore.getState().currentIndex).toBe(2);
@@ -278,12 +321,12 @@ describe("useCastStore", () => {
   });
 
   it("stops casting and returns playback locally at the last cast position", async () => {
-    const seekSpy = vi.fn();
-    const togglePlaySpy = vi.fn();
-    useMusicPlayerStore.setState({
-      seek: seekSpy,
-      togglePlay: togglePlaySpy,
-    });
+    // The hand-back seam is the canonical loader: stopCast resumes the
+    // CURRENT queue index at the receiver's last position — the queue
+    // itself is never rebuilt or replaced.
+    const realLoadIndex = useMusicPlayerStore.getState()._loadIndex;
+    const loadIndexSpy = vi.fn(async () => {});
+    useMusicPlayerStore.setState({ _loadIndex: loadIndexSpy });
 
     await useCastStore.getState().startCast(DEVICE, "audio");
     await useCastStore.getState().stopCast();
@@ -291,8 +334,10 @@ describe("useCastStore", () => {
     expect(mockCastApi.stop).toHaveBeenCalledTimes(1);
     expect(useCastStore.getState().connectionState).toBe("idle");
     expect(useCastStore.getState().activeDevice).toBeNull();
-    expect(seekSpy).toHaveBeenCalledWith(42);
-    expect(togglePlaySpy).toHaveBeenCalledTimes(1);
+    expect(loadIndexSpy).toHaveBeenCalledWith(0, { resumeAt: 42, autoplay: true });
+    expect(useMusicPlayerStore.getState().queue).toHaveLength(3);
+    // Restore the real loader: later tests drive the canonical transport.
+    useMusicPlayerStore.setState({ _loadIndex: realLoadIndex });
   });
   it("casts VIDEO remux when Official Video is on in the music player (not audio)", async () => {
     useMusicPlayerStore.setState({
@@ -314,15 +359,90 @@ describe("useCastStore", () => {
     });
     await useCastStore.getState().startCast(DEVICE);
     expect(mockOfficialPause).toHaveBeenCalled();
-    expect(useMusicPlayerStore.getState().isPlaying).toBe(false);
+    // Local engines are paused (above), while the canonical isPlaying
+    // mirrors the receiver: the player IS playing — on the TV.
+    expect(useMusicPlayerStore.getState().isPlaying).toBe(true);
     expect(mockResolveStreamInfo).toHaveBeenCalledWith("official-vid-1");
-    expect(mockResolveMusicStream).not.toHaveBeenCalled();
+    // The current track casts as video, never audio. (The next-track
+    // prefetch may legitimately probe vid-2's own official-video fallback.)
+    expect(mockResolveMusicStream).not.toHaveBeenCalledWith(
+      "vid-1",
+      expect.anything(),
+      expect.anything(),
+    );
     expect(useCastStore.getState().mediaKind).toBe("video");
     expect(mockCastApi.load).toHaveBeenCalledWith(expect.objectContaining({
       contentType: "video/mp4",
       sourceKind: "remux-mp4",
       metadata: expect.objectContaining({ mediaKind: "video", title: "Track 1" }),
     }));
+  });
+
+  it("mirrors canonical queue edits to the receiver while casting", async () => {
+    await useCastStore.getState().startCast(DEVICE, "audio");
+    expect(useCastStore.getState().queue.map((q) => q.id)).toEqual(["vid-1", "vid-2", "vid-3"]);
+
+    // An edit in the one player's queue (here: remove Track 2) reaches the
+    // cast queue and the receiver's synced state — no frozen snapshot.
+    useMusicPlayerStore.getState().removeFromQueue(1);
+    expect(useCastStore.getState().queue.map((q) => q.id)).toEqual(["vid-1", "vid-3"]);
+    expect(mockCastApi.syncState).toHaveBeenCalled();
+  });
+
+  it("keeps a paused player paused through the cast handoff", async () => {
+    useMusicPlayerStore.setState({ isPlaying: false });
+    await useCastStore.getState().startCast(DEVICE, "audio");
+    expect(mockCastApi.load).toHaveBeenCalledWith(expect.objectContaining({ autoplay: false }));
+    expect(mockCastApi.pause).toHaveBeenCalled();
+    expect(useCastStore.getState().playerState).toBe("PAUSED");
+  });
+
+  it("treats re-selecting the active device as a no-op", async () => {
+    await useCastStore.getState().startCast(DEVICE, "audio");
+    const loads = mockCastApi.load.mock.calls.length;
+    await useCastStore.getState().startCast(DEVICE, "audio");
+    expect(mockCastApi.connect).toHaveBeenCalledTimes(1);
+    expect(mockCastApi.load).toHaveBeenCalledTimes(loads);
+    expect(useCastStore.getState().connectionState).toBe("connected");
+  });
+
+  it("hands playback back paused at the last position when the receiver drops", async () => {
+    await useCastStore.getState().startCast(DEVICE, "audio");
+    useCastStore.getState().applySnapshot(makeSnapshot({ currentTime: 33 }));
+    useCastStore.getState().applySnapshot(makeSnapshot({ connected: false }));
+
+    expect(useCastStore.getState().connectionState).toBe("idle");
+    const music = useMusicPlayerStore.getState();
+    expect(music.isPlaying).toBe(false);
+    expect(music.restoredPaused).toBe(true);
+    expect(music.progress).toBe(33);
+    expect(music.queue).toHaveLength(3);
+    expect(music.currentTrack?.id).toBe("song-1");
+  });
+
+  it("pauses the receiver when another surface claims playback", async () => {
+    const { claimPlayback } = await import("../lib/playbackArbiter");
+    await useCastStore.getState().startCast(DEVICE, "audio");
+    expect(useCastStore.getState().playerState).toBe("PLAYING");
+
+    claimPlayback("video");
+    expect(mockCastApi.pause).toHaveBeenCalled();
+    expect(useCastStore.getState().playerState).toBe("PAUSED");
+    expect(useMusicPlayerStore.getState().isPlaying).toBe(false);
+  });
+
+  it("routes the canonical player's own Next to the receiver, never the local engine", async () => {
+    await useCastStore.getState().startCast(DEVICE, "audio");
+    const loadsBefore = mockCastApi.load.mock.calls.length;
+
+    useMusicPlayerStore.getState().next();
+    for (let i = 0; i < 6; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    expect(mockCastApi.load).toHaveBeenCalledTimes(loadsBefore + 1);
+    expect(mockCastApi.load.mock.calls[loadsBefore]?.[0].metadata.title).toBe("Track 2");
+    expect(useMusicPlayerStore.getState().currentIndex).toBe(1);
   });
 
   it("ignores stop while load/remux pending so it cannot fire after LOAD", async () => {
@@ -412,6 +532,23 @@ describe("useCastStore", () => {
     });
 
     it("refills the queue from the station at its end when Genius is on, then advances", async () => {
+      // A fresh listening session: earlier tests in this file let the DJ
+      // serve songs 7/8 already, and the canonical session rightly never
+      // re-serves a track it already played. dismiss() resets that
+      // session bookkeeping the same way it does in the app.
+      useMusicPlayerStore.getState().dismiss();
+      const songs = [makeSong(1), makeSong(2), makeSong(3)];
+      useMusicPlayerStore.setState({
+        currentTrack: songs[0],
+        queue: songs,
+        currentIndex: 0,
+        progress: 24,
+        isPlaying: true,
+        playedIds: [],
+        station: null,
+      });
+      useDjSession.setState({ played: [] });
+
       await useCastStore.getState().startCast(DEVICE, "audio");
       await useCastStore.getState().jumpToQueueIndex(2);
       expect(useCastStore.getState().queue).toHaveLength(3);

@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { closeStream, openResolvedStream, reportStreamFailed, type ExternalStream, type OpenedStream, type RankedStream } from "../lib/api/mediaExt";
 import type { SkipMark, TitleKind } from "../lib/api/titles";
 import { usePlayerStore } from "./usePlayerStore";
+import { claimPlayback, registerPlaybackSurface } from "../lib/playbackArbiter";
 import type { WatchRequest } from "./useTitleWatchStore";
 
 /** A search's streams, best first, for falling back and for switching from the player. */
@@ -89,7 +90,9 @@ export const useTitlePlayerStore = create<TitlePlayerState>((set, get) => ({
   setSpeed: (speed) => set({ speed }),
   open: (playback) => {
     release(get().playing);
-    // Only one thing plays at a time.
+    // Only one thing plays at a time — every surface, through the arbiter
+    // (this also pauses a live cast instead of sounding over it).
+    claimPlayback("title");
     usePlayerStore.getState().setIsPlaying(false);
     set({ playing: playback, fellBack: 0 });
   },
@@ -147,3 +150,11 @@ export const useTitlePlayerStore = create<TitlePlayerState>((set, get) => ({
     return false;
   },
 }));
+
+// One player, one sound: titles are a surface of the playback arbiter. A
+// title stream has no pause flag — closing it (which releases the stream)
+// is its pause.
+registerPlaybackSurface("title", {
+  pause: () => useTitlePlayerStore.getState().close(),
+  isPlaying: () => useTitlePlayerStore.getState().playing !== null,
+});

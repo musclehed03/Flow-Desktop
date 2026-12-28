@@ -9,6 +9,7 @@ import { useBoolPref } from "../../../lib/usePreference";
 import { useElementSize } from "../../../lib/useElementSize";
 import { useLikesStore } from "../../../store/useLikesStore";
 import { useMusicPlayerStore } from "../../../store/useMusicPlayerStore";
+import { useCastStore } from "../../../store/useCastStore";
 import { isLocalMediaId } from "../../../lib/localMediaId";
 import { toggleSongLikeWithToast } from "../../../lib/songLikeToast";
 import { computeNowPlayingLayout } from "../../../lib/music/playerLayout";
@@ -93,6 +94,12 @@ export function NowPlayingColumn({
   const loading = useMusicPlayerStore((s) => s.isBuffering || s.loadingStreamId !== null);
   const videoMode = useMusicPlayerStore((s) => s.videoMode);
   const officialVideoId = useMusicPlayerStore((s) => s.officialVideoId);
+  // While this session is casting, the TV owns the picture: mounting the
+  // local stage would decode and play the same video here (double sound).
+  const castingThisPlayer = useCastStore(
+    (s) => s.connectionState === "connected" && s.canonicalKind === "music",
+  );
+  const castDeviceName = useCastStore((s) => s.activeDevice?.name ?? null);
   const closeOverlay = useMusicPlayerStore((s) => s.closeOverlay);
   const likedItems = useLikesStore((s) => s.items);
   const likesLoaded = useLikesStore((s) => s.loaded);
@@ -127,7 +134,19 @@ export function NowPlayingColumn({
             className={`relative shrink-0 overflow-hidden rounded-2xl ${videoMode ? "aspect-video w-full max-w-5xl" : "aspect-square"} ${artworkHidden && !videoMode ? "invisible" : ""}`}
             style={videoMode ? (videoStageWidth > 0 ? { width: videoStageWidth } : undefined) : { width: artSize, height: artSize }}
           >
-            {!audioOnly && videoMode && officialVideoId ? (
+            {!audioOnly && videoMode && officialVideoId && castingThisPlayer ? (
+              <div
+                data-cast-stage="true"
+                className="relative grid aspect-video w-full place-items-center overflow-hidden bg-black"
+              >
+                {track.thumbnail && (
+                  <img src={track.thumbnail} alt="" className="absolute inset-0 h-full w-full object-cover opacity-40" />
+                )}
+                <p className="relative px-4 text-center text-sm text-chrome-neutral-100">
+                  {castDeviceName ? `Playing on ${castDeviceName}` : "Playing on TV"}
+                </p>
+              </div>
+            ) : !audioOnly && videoMode && officialVideoId ? (
               <OfficialVideoStage videoId={officialVideoId} poster={track.thumbnail} title={track.title} />
             ) : hideArtwork ? (
               <HiddenArtworkPlate track={track} />
