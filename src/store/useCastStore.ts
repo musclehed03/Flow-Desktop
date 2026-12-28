@@ -23,7 +23,15 @@ import { resolveMusicStream } from "../lib/musicStreamResolution";
 import { resolveStreamInfo } from "../lib/streamResolution";
 import { resolveOfficialVideo } from "../lib/officialVideo";
 import { fisherYates } from "../lib/musicShuffle";
-import { useMusicPlayerStore } from "./useMusicPlayerStore";
+import {
+  expandStationCandidates,
+  fetchStationPage,
+  geniusEnabled,
+  rankStationBatch,
+  trackStation,
+} from "../lib/musicStation";
+import { isPlayableAudio, useMusicPlayerStore } from "./useMusicPlayerStore";
+import type { SongItem } from "../types/music";
 import { usePlayerStore } from "./usePlayerStore";
 import { getSettingValue } from "./useAppSettingsStore";
 import { SETTINGS } from "../lib/settings/schema";
@@ -240,8 +248,30 @@ function pauseLocalEngines() {
   }
 }
 
+/** Songs per station refill of the cast queue (the music store's RADIO_BATCH). */
+const CAST_REFILL_BATCH = 10;
+const CAST_REFILL_MAX_PAGES = 3;
+
 export const useCastStore = create<CastStoreState>((set, get) => {
-  const loadIndexOnReceiver = async (index: number, startTimeSeconds = 0) => {
+  // Advance bookkeeping. The receiver's MEDIA_STATUS for one finished track
+  // reaches applySnapshot three ways (Rust cast-status event, the CastBar 2 s
+  // poll, and the load() result), and a load takes seconds to land — without
+  // these guards the same FINISHED snapshot advanced the queue once per
+  // delivery, burning 2–3 tracks per boundary.
+  let loadInFlight = false;
+  let queuedLoad: { index: number; startTimeSeconds: number } | null = null;
+  let lastAdvanceSessionId: number | null = null;
+  let lastAppliedSnapshotKey: string | null = null;
+  let refillInFlight: Promise<number> | null = null;
+  const refilledIds = new Set<string>();
+
+  const resetAdvanceBookkeeping = () => {
+    lastAdvanceSessionId = null;
+    lastAppliedSnapshotKey = null;
+    refilledIds.clear();
+  };
+
+  const loadIndexNow = async (index: number, startTimeSeconds = 0) => {
     const state = get();
     const item = state.queue[index];
     if (!item) return;
@@ -279,6 +309,127 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         playerState: "IDLE",
         isLoading: false,
       });
+    }
+  };
+
+  /**
+   * Load lock: while one load is resolving/landing, further load requests
+   * coalesce — only the latest requested index loads next, so stacked
+   * advance triggers can never burn tracks in a burst.
+   */
+  const loadIndexOnReceiver = async (index: number, startTimeSeconds = 0) => {
+    if (loadInFlight) {
+      queuedLoad = { index, startTimeSeconds };
+      return;
+    }
+    loadInFlight = true;
+    try {
+      let request: { index: number; startTimeSeconds: number } | null = {
+        index,
+        startTimeSeconds,
+      };
+      while (request) {
+        queuedLoad = null;
+        await loadIndexNow(request.index, request.startTimeSeconds);
+        request = queuedLoad;
+      }
+    } finally {
+      loadInFlight = false;
+    }
+  };
+
+  /**
+   * Top the cast queue up from the music store's station/Genius pipeline
+   * (fetch → expand → rank, seeded from the cast queue's last song), the way
+   * the local queue refills itself. Returns how many items were appended.
+   * Gated on her settings: queue autoplay + Genius DJ on; the discovery
+   * level flows through the pipeline itself.
+   */
+  const refillCastQueue = async (): Promise<number> => {
+    if (refillInFlight) return refillInFlight;
+    refillInFlight = (async () => {
+      try {
+        if (getSettingValue(SETTINGS.QUEUE_AUTOPLAY_ENABLED) !== "true" || !geniusEnabled()) {
+          return 0;
+        }
+        const seed = [...get().queue].reverse().find((item) => item.song)?.song;
+        if (!seed) return 0;
+
+        let station = trackStation(seed);
+        let seen = new Set([...get().queue.map((item) => item.id), ...refilledIds]);
+        let collected: SongItem[] = [];
+        const collect = (songs: SongItem[]) => {
+          for (const track of songs) {
+            const id = track.videoId ?? track.id;
+            if (isPlayableAudio(track) && !seen.has(id)) {
+              collected.push(track);
+              seen.add(id);
+            }
+          }
+        };
+        for (let page = 0; page < CAST_REFILL_MAX_PAGES && collected.length < CAST_REFILL_BATCH; page++) {
+          const result = await fetchStationPage(station, seed);
+          station = result.station;
+          collect(result.songs);
+          if (!result.songs.length || !station.continuation) break;
+        }
+        const expanded = await expandStationCandidates(station, collected).catch(() => ({
+          station,
+          songs: collected,
+        }));
+        station = expanded.station;
+        // Re-collect from the expanded pool with a fresh seen set (the music
+        // store does the same): expansion may return the already-collected
+        // songs plus new ones, and the first pass's ids must not block them.
+        collected = [];
+        seen = new Set([...get().queue.map((item) => item.id), ...refilledIds]);
+        collect(expanded.songs);
+        const batch = await rankStationBatch(collected, station, CAST_REFILL_BATCH);
+        if (!batch.length) return 0;
+
+        const items = batch.map(songToCastQueueItem);
+        const state = get();
+        if (state.connectionState !== "connected") return 0;
+        for (const item of items) refilledIds.add(item.id);
+        set({
+          queue: [...state.queue, ...items],
+          unshuffledQueue: state.unshuffledQueue
+            ? [...state.unshuffledQueue, ...items]
+            : null,
+        });
+        await castApi.syncState(buildCustomState(get())).catch(() => {});
+        return items.length;
+      } catch {
+        return 0;
+      } finally {
+        refillInFlight = null;
+      }
+    })();
+    return refillInFlight;
+  };
+
+  /** One track boundary on the receiver: advance exactly once, refilling
+   *  the queue at its end (repeat none) instead of letting playback stop. */
+  const advanceAfterFinish = async () => {
+    const { repeatMode, currentIndex, queue } = get();
+    if (repeatMode === "one") {
+      await loadIndexOnReceiver(currentIndex, 0);
+      return;
+    }
+    if (currentIndex + 1 < queue.length) {
+      await loadIndexOnReceiver(currentIndex + 1, 0);
+      return;
+    }
+    if (repeatMode === "all" && queue.length > 0) {
+      await loadIndexOnReceiver(0, 0);
+      return;
+    }
+    const added = await refillCastQueue();
+    if (added > 0) {
+      const now = get();
+      if (now.currentIndex + 1 < now.queue.length) {
+        await loadIndexOnReceiver(now.currentIndex + 1, 0);
+      }
     }
   };
 
@@ -345,6 +496,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         return;
       }
 
+      resetAdvanceBookkeeping();
       set({
         connectionState: "connecting",
         activeDevice: device,
@@ -382,6 +534,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     applySnapshot: (snapshot) => {
       const prev = get();
       if (!snapshot.connected && prev.connectionState === "connected") {
+        resetAdvanceBookkeeping();
         set({
           connectionState: "idle",
           activeDevice: null,
@@ -389,6 +542,18 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         });
         return;
       }
+
+      // The same receiver status arrives via the Rust event, the 2 s poll,
+      // and the load() result: an identical consecutive snapshot must not
+      // re-run side effects (the advance below).
+      const snapshotKey = [
+        snapshot.mediaSessionId ?? "",
+        snapshot.playerState,
+        snapshot.idleReason ?? "",
+        snapshot.currentTime,
+      ].join("|");
+      const isDuplicateSnapshot = snapshotKey === lastAppliedSnapshotKey;
+      lastAppliedSnapshotKey = snapshotKey;
 
       set({
         playerState: snapshot.playerState || prev.playerState,
@@ -402,20 +567,20 @@ export const useCastStore = create<CastStoreState>((set, get) => {
       });
 
       // Auto-advance when the receiver finishes the current track cleanly.
+      // Keyed on the media session: a FINISHED snapshot advances only for a
+      // session that has never advanced before, however many times the same
+      // snapshot is re-delivered while the next load is still landing.
       if (
+        !isDuplicateSnapshot &&
         snapshot.connected &&
         snapshot.playerState === "IDLE" &&
         snapshot.idleReason === "FINISHED" &&
-        prev.playerState !== "IDLE"
+        snapshot.mediaSessionId !== lastAdvanceSessionId
       ) {
-        const { repeatMode, currentIndex, queue } = get();
-        if (repeatMode === "one") {
-          void loadIndexOnReceiver(currentIndex, 0);
-        } else if (currentIndex + 1 < queue.length) {
-          void loadIndexOnReceiver(currentIndex + 1, 0);
-        } else if (repeatMode === "all" && queue.length > 0) {
-          void loadIndexOnReceiver(0, 0);
+        if (snapshot.mediaSessionId != null) {
+          lastAdvanceSessionId = snapshot.mediaSessionId;
         }
+        void advanceAfterFinish();
       }
     },
 
@@ -452,6 +617,16 @@ export const useCastStore = create<CastStoreState>((set, get) => {
             : -1;
       if (nextIdx >= 0) {
         await loadIndexOnReceiver(nextIdx, 0);
+      } else if (nextRepeat === "none") {
+        // End of the queue with repeat off: top up from the station instead
+        // of dead-ending (same never-ending rule as the finish advance).
+        const added = await refillCastQueue();
+        if (added > 0) {
+          const now = get();
+          if (now.currentIndex + 1 < now.queue.length) {
+            await loadIndexOnReceiver(now.currentIndex + 1, 0);
+          }
+        }
       }
     },
 
@@ -583,6 +758,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         // Always clean up local cast state even if the remote device already dropped.
       }
 
+      resetAdvanceBookkeeping();
       set({
         connectionState: "idle",
         activeDevice: null,

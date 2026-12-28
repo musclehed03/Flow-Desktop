@@ -23,6 +23,7 @@ import { castApi } from "../../lib/cast/api";
 import { useReserveBottomSpace } from "../../lib/bottomChrome";
 import { useProxiedImageUrl } from "../../lib/useProxiedImageUrl";
 import { useCastStore } from "../../store/useCastStore";
+import { useMusicPlayerStore } from "../../store/useMusicPlayerStore";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary";
 
@@ -216,8 +217,16 @@ export function CastBar() {
 
       <div className="rounded-2xl border-2 border-outline-soft bg-surface-container-high px-4 py-3 text-chrome-neutral-100 shadow-2xl">
         <div className="flex flex-wrap items-center gap-3">
-          {/* Artwork (Simplified View / no-cover safe) + Track metadata */}
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+          {/* Artwork + Track metadata: while casting this bar sits where the
+              mini player rests, so its art carries the mini player's job —
+              tap it to open the full player (no-cover: the visible art must
+              be the working button, never a dead cover over the real one). */}
+          <button
+            type="button"
+            onClick={() => useMusicPlayerStore.getState().openOverlay("full")}
+            aria-label={currentItem ? `Open full player for ${currentItem.title}` : "Open full player"}
+            className={`flex min-w-0 flex-1 items-center gap-3 rounded-xl text-start ${FOCUS}`}
+          >
             <div
               data-sensory-artwork="true"
               className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl border border-outline-soft bg-surface-container-highest"
@@ -250,7 +259,7 @@ export function CastBar() {
                 </span>
               </p>
             </div>
-          </div>
+          </button>
 
           {/* Transport controls */}
           <div dir="ltr" className="flex items-center gap-1.5">

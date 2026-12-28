@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useMotionValueEvent, useTransform } from "fram
 
 import { useMusicPlayerStore } from "../../../store/useMusicPlayerStore";
 import { useMusicSheetStore } from "../../../store/useMusicSheetStore";
+import { useCastStore } from "../../../store/useCastStore";
 import {
   cardBox,
   dockOpacity,
@@ -61,16 +62,24 @@ export function MusicPlayerSheet() {
   const mini = useMiniPlayer();
   const full = useFullPlayerShown();
   const dockReservedHeight = useVisualizerUi((s) => s.dockReservedHeight);
-  const visible = mini.visible || full.shown;
-  useMusicDockKeyboard(mini.visible && !full.open);
+  // While the CastBar is up it owns the bottom strip (and its art opens the
+  // full player): the docked mini bar must not rest underneath it, where the
+  // CastBar would cover its controls. The sheet itself stays mounted so the
+  // full player can still open over the cast session.
+  const castBarVisible = useCastStore(
+    (s) => s.connectionState === "connected" || s.connectionState === "connecting",
+  );
+  const miniShown = mini.visible && !castBarVisible;
+  const visible = miniShown || full.shown;
+  useMusicDockKeyboard(miniShown && !full.open);
   const anchorRef = useRef<HTMLDivElement | null>(null);
-  useReserveBottomSpace(anchorRef, mini.visible, dockReservedHeight);
-  const restRadius = mini.visible ? mini.restRadius : 0;
+  useReserveBottomSpace(anchorRef, miniShown, dockReservedHeight);
+  const restRadius = miniShown ? mini.restRadius : 0;
 
   // The card's box each frame, from the resting box measured at the start of a move.
   const box = (progress: number, pull: number) => {
     const { dock, sheet } = sheetRest();
-    return cardBox(progress, pull, mini.visible ? dock : null, sheet, restRadius);
+    return cardBox(progress, pull, miniShown ? dock : null, sheet, restRadius);
   };
   const left = useTransform([sheetProgress, sheetPull, sheetMeasured], ([p, pull]: number[]) => box(p!, pull!).left);
   const top = useTransform([sheetProgress, sheetPull, sheetMeasured], ([p, pull]: number[]) => box(p!, pull!).top);
@@ -107,7 +116,7 @@ export function MusicPlayerSheet() {
       window.removeEventListener("resize", measureSheet);
       registerSheetDock(null);
     };
-  }, [mini.visible, mini.widthClass, dockReservedHeight]);
+  }, [miniShown, mini.widthClass, dockReservedHeight]);
 
   return (
     <AnimatePresence>
@@ -122,7 +131,7 @@ export function MusicPlayerSheet() {
           // coordinates, and only the card and the bar's popovers take the pointer.
           className={`pointer-events-none fixed inset-0 ${raised || full.shown ? "z-[60]" : "z-50"}`}
         >
-          {mini.visible && !mini.away && (
+          {miniShown && !mini.away && (
             <div
               style={{ bottom: "calc(1.5rem + var(--visualizer-dock-height, 0px))" }}
               className={`absolute inset-x-0 mx-auto ${mini.widthClass}`}
@@ -133,12 +142,12 @@ export function MusicPlayerSheet() {
 
           <motion.div
             className={`pointer-events-auto absolute overflow-hidden bg-surface-container-high ${
-              mini.visible && mini.surface.bordered ? "border border-chrome-neutral-800" : ""
+              miniShown && mini.surface.bordered ? "border border-chrome-neutral-800" : ""
             }`}
-            style={{ ...(mini.visible ? mini.barStyle : {}), left, top, width, height, borderRadius, boxShadow, opacity: cardOpacity, x: sheetSwipe, scaleY: sheetStretch, originY: 1 }}
+            style={{ ...(miniShown ? mini.barStyle : {}), left, top, width, height, borderRadius, boxShadow, opacity: cardOpacity, x: sheetSwipe, scaleY: sheetStretch, originY: 1 }}
           >
             {full.shown && <FullLayer offsetX={offsetX} offsetY={offsetY} />}
-            {mini.visible && (
+            {miniShown && (
               <motion.div
                 inert={!mini.docked}
                 style={{ opacity: miniOpacity, pointerEvents: miniPointer }}
@@ -149,7 +158,7 @@ export function MusicPlayerSheet() {
             )}
           </motion.div>
 
-          {mini.visible && (
+          {miniShown && (
             // Where the bar rests: the card measures its resting box from here, and the bar's
             // popovers hang from it outside the card's clip.
             <div

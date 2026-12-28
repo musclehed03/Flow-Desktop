@@ -50,6 +50,27 @@ vi.mock("../lib/officialVideoPlayback", () => ({
   getOfficialVideoCurrentTime: () => 0,
 }));
 
+const mockStation = vi.hoisted(() => ({
+  genius: true,
+  fetchPage: vi.fn(),
+  expand: vi.fn(),
+  rank: vi.fn(),
+}));
+
+vi.mock("../lib/musicStation", () => ({
+  geniusEnabled: () => mockStation.genius,
+  discoveryLevel: () => "more",
+  targetNovelty: () => 0.65,
+  geniusLaneFor: () => true,
+  trackStation: (seed: unknown) => ({ type: "track", seed, continuation: "cont-1" }),
+  fetchStationPage: (...args: unknown[]) => mockStation.fetchPage(...args),
+  expandStationCandidates: (...args: unknown[]) => mockStation.expand(...args),
+  rankStationBatch: (...args: unknown[]) => mockStation.rank(...args),
+  stationFallback: async () => [],
+  multiArtistStation: () => null,
+  recallMultiArtistSeeds: async () => [],
+}));
+
 vi.mock("../lib/audio/musicAudioEngine", () => ({
   musicAudioEngine: {
     pause: vi.fn(),
@@ -310,5 +331,117 @@ describe("useCastStore", () => {
     await useCastStore.getState().stopCast();
     expect(mockCastApi.stop).not.toHaveBeenCalled();
     expect(useCastStore.getState().connectionState).toBe("connected");
+  });
+
+  describe("finish advance (the 2026-12-28 queue-burn regression)", () => {
+    const flush = async (ticks = 12) => {
+      for (let i = 0; i < ticks; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    };
+
+    const finishedSnapshot = (mediaSessionId: number, currentTime = 200) =>
+      makeSnapshot({ playerState: "IDLE", idleReason: "FINISHED", mediaSessionId, currentTime });
+
+    beforeEach(() => {
+      mockStation.genius = true;
+      mockStation.fetchPage.mockImplementation(async (station: unknown) => ({
+        songs: [makeSong(7), makeSong(8)],
+        station: { ...(station as object), continuation: null },
+      }));
+      mockStation.expand.mockImplementation(async (station: unknown, songs: unknown) => ({
+        station,
+        songs,
+      }));
+      mockStation.rank.mockImplementation(async (songs: unknown[]) => songs.slice(0, 10));
+    });
+
+    it("advances exactly once when the same FINISHED snapshot is delivered three times", async () => {
+      await useCastStore.getState().startCast(DEVICE, "audio");
+      expect(mockCastApi.load).toHaveBeenCalledTimes(1);
+
+      // Her log's burst: the Rust cast-status event, the CastBar 2 s poll,
+      // and the load() result all deliver the same finished session.
+      useCastStore.getState().applySnapshot(finishedSnapshot(42));
+      useCastStore.getState().applySnapshot(finishedSnapshot(42));
+      // A re-delivery whose clock differs slightly is not a duplicate tuple,
+      // but the session has already advanced — it must not advance again.
+      useCastStore.getState().applySnapshot(finishedSnapshot(42, 199.4));
+      await flush();
+
+      expect(mockCastApi.load).toHaveBeenCalledTimes(2);
+      expect(useCastStore.getState().currentIndex).toBe(1);
+      expect(mockCastApi.load.mock.calls[1]?.[0].metadata.title).toBe("Track 2");
+    });
+
+    it("never stacks loads while an advance load is still landing", async () => {
+      await useCastStore.getState().startCast(DEVICE, "audio");
+      expect(mockCastApi.load).toHaveBeenCalledTimes(1);
+
+      // The advance load hangs (stream resolution on a loaded 2-core box).
+      const pendingLoad: { resolve: ((snap: CastSessionSnapshot) => void) | null } = { resolve: null };
+      mockCastApi.load.mockImplementationOnce(
+        () => new Promise<CastSessionSnapshot>((resolve) => { pendingLoad.resolve = resolve; }),
+      );
+
+      useCastStore.getState().applySnapshot(finishedSnapshot(42));
+      await flush(4);
+      expect(mockCastApi.load).toHaveBeenCalledTimes(2);
+      expect(useCastStore.getState().currentIndex).toBe(1);
+
+      // While it hangs: the poll re-delivers the finished snapshot, and a
+      // manual Next lands on the same boundary. Neither may start a
+      // parallel load — the Next coalesces behind the in-flight one.
+      useCastStore.getState().applySnapshot(finishedSnapshot(42));
+      void useCastStore.getState().next();
+      await flush(4);
+      expect(mockCastApi.load).toHaveBeenCalledTimes(2);
+
+      pendingLoad.resolve?.(makeSnapshot({ mediaSessionId: 43 }));
+      await flush();
+
+      // Exactly one more load: the coalesced Next, for Track 3. No burst,
+      // no duplicate Track 2 load.
+      expect(mockCastApi.load).toHaveBeenCalledTimes(3);
+      expect(mockCastApi.load.mock.calls.map((call) => call[0].metadata.title)).toEqual([
+        "Track 1",
+        "Track 2",
+        "Track 3",
+      ]);
+      expect(useCastStore.getState().currentIndex).toBe(2);
+    });
+
+    it("refills the queue from the station at its end when Genius is on, then advances", async () => {
+      await useCastStore.getState().startCast(DEVICE, "audio");
+      await useCastStore.getState().jumpToQueueIndex(2);
+      expect(useCastStore.getState().queue).toHaveLength(3);
+      const loadsBefore = mockCastApi.load.mock.calls.length;
+
+      useCastStore.getState().applySnapshot(finishedSnapshot(77));
+      await flush();
+
+      expect(mockStation.fetchPage).toHaveBeenCalled();
+      const state = useCastStore.getState();
+      expect(state.queue).toHaveLength(5);
+      expect(state.queue[3]?.id).toBe("vid-7");
+      expect(state.currentIndex).toBe(3);
+      expect(mockCastApi.load).toHaveBeenCalledTimes(loadsBefore + 1);
+      expect(mockCastApi.load.mock.calls[mockCastApi.load.mock.calls.length - 1]?.[0].metadata.title).toBe("Track 7");
+    });
+
+    it("does not refill at queue end when Genius is off — playback just ends", async () => {
+      mockStation.genius = false;
+      await useCastStore.getState().startCast(DEVICE, "audio");
+      await useCastStore.getState().jumpToQueueIndex(2);
+      const loadsBefore = mockCastApi.load.mock.calls.length;
+
+      useCastStore.getState().applySnapshot(finishedSnapshot(78));
+      await flush();
+
+      expect(mockStation.fetchPage).not.toHaveBeenCalled();
+      expect(useCastStore.getState().queue).toHaveLength(3);
+      expect(useCastStore.getState().currentIndex).toBe(2);
+      expect(mockCastApi.load).toHaveBeenCalledTimes(loadsBefore);
+    });
   });
 });
