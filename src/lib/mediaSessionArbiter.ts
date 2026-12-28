@@ -7,7 +7,7 @@
 
 import { recordPlayerEvent } from "./playerDiagnostics";
 
-export type MediaSessionOwner = "music" | "video";
+export type MediaSessionOwner = "music" | "video" | "cast";
 
 export interface MediaPosition {
   position: number;
@@ -160,6 +160,22 @@ export function claimMediaSession(name: MediaSessionOwner): void {
   for (const [other, rival] of clients) {
     if (other !== name && rival.isPlaying()) rival.pause();
   }
+  owner = name;
+  apply(client);
+  claimListener?.();
+}
+
+/**
+ * Takes the OS controls WITHOUT pausing the other clients. For the cast
+ * client: while casting, the canonical player's own client is the same
+ * playback wearing a local face — pausing it would pause the receiver
+ * through the transport gates. Genuine rival playback is already excluded
+ * by the playback arbiter before a cast session starts.
+ */
+export function claimMediaSessionQuiet(name: MediaSessionOwner): void {
+  const client = clients.get(name);
+  if (!client) return;
+  interruptedWhilePaused = null;
   owner = name;
   apply(client);
   claimListener?.();

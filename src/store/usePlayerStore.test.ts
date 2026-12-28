@@ -9,6 +9,7 @@ vi.mock("../lib/streamResolution", () => ({
 
 import { usePlayerStore } from "./usePlayerStore";
 import { useUiStore } from "./useUiStore";
+import { rememberMusicVideo } from "../lib/musicVideoProvenance";
 
 const video = (id: string): VideoSummary => ({
   id,
@@ -493,6 +494,44 @@ describe("set queue", () => {
     expect(ids()).toEqual(["a", "b", "c"]);
     expect(usePlayerStore.getState().currentIndex).toBe(2);
     expect(usePlayerStore.getState().currentVideo?.id).toBe("c");
+  });
+});
+
+describe("music-video continuation (one player)", () => {
+  it("seeds the DJ station when a queue starts on a known music video", () => {
+    rememberMusicVideo("mv-seed");
+    usePlayerStore.getState().setQueue([video("mv-seed")], 0);
+    expect(usePlayerStore.getState().musicStation?.type).toBe("track");
+    expect(usePlayerStore.getState().musicStation?.seed.videoId).toBe("mv-seed");
+  });
+
+  it("leaves the station empty for an ordinary video queue", () => {
+    usePlayerStore.getState().setQueue([video("plain-talk")], 0);
+    expect(usePlayerStore.getState().musicStation).toBeNull();
+  });
+
+  it("never continues a music-video session into a non-music candidate", () => {
+    rememberMusicVideo("mv-current");
+    usePlayerStore.getState().setQueue([video("mv-current")], 0);
+    usePlayerStore.getState().setAutoplayCandidates([video("explainer-1")]);
+    // The drift candidate is refused; with no music candidate and no
+    // station page available, playback ends rather than leaving the run.
+    expect(usePlayerStore.getState().playNext(true)).toBeNull();
+    expect(usePlayerStore.getState().currentVideo?.id).toBe("mv-current");
+  });
+
+  it("still continues a music-video session to a music candidate", () => {
+    rememberMusicVideo("mv-current-2");
+    rememberMusicVideo("mv-next");
+    usePlayerStore.getState().setQueue([video("mv-current-2")], 0);
+    usePlayerStore.getState().setAutoplayCandidates([video("explainer-9"), video("mv-next")]);
+    expect(usePlayerStore.getState().playNext(true)?.id).toBe("mv-next");
+  });
+
+  it("keeps raw continuation for a deliberate non-music session", () => {
+    usePlayerStore.getState().setQueue([video("talk-1")], 0);
+    usePlayerStore.getState().setAutoplayCandidates([video("talk-2")]);
+    expect(usePlayerStore.getState().playNext(true)?.id).toBe("talk-2");
   });
 });
 

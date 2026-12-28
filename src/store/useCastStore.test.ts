@@ -445,6 +445,68 @@ describe("useCastStore", () => {
     expect(useMusicPlayerStore.getState().currentIndex).toBe(1);
   });
 
+  it("sends the player's shared volume to the receiver at connect", async () => {
+    useMusicPlayerStore.setState({ volume: 0.4, isMuted: false });
+    await useCastStore.getState().startCast(DEVICE, "audio");
+    // The player's volume is sent to the receiver at connect; from there
+    // the cast volume follows the receiver's own reports (applySnapshot).
+    expect(mockCastApi.setVolume).toHaveBeenCalledWith(0.4, false);
+  });
+
+  it("drives the receiver from OS media commands while casting", async () => {
+    const { runMediaCommand } = await import("../lib/mediaSessionArbiter");
+    await useCastStore.getState().startCast(DEVICE, "audio");
+
+    expect(runMediaCommand("toggle")).toBe(true);
+    expect(mockCastApi.pause).toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(runMediaCommand("toggle")).toBe(true);
+    expect(mockCastApi.play).toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(runMediaCommand("next")).toBe(true);
+    for (let i = 0; i < 6; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(mockCastApi.load.mock.calls[mockCastApi.load.mock.calls.length - 1]?.[0].metadata.title).toBe("Track 2");
+  });
+
+  it("switches the TV to the official video when the toggle is hit while casting", async () => {
+    mockResolveStreamInfo.mockResolvedValue({
+      streamId: "s1",
+      localUrl: "http://127.0.0.1:41001/stream/136",
+      expiresAt: "2026-12-16T00:00:00Z",
+      variants: [{
+        id: "136", localUrl: "http://127.0.0.1:41001/stream/136", qualityLabel: "720p",
+        mimeType: 'video/mp4; codecs="avc1.4D401F"', height: 720, isDefault: false,
+        isPlayable: true, hasAudio: false, isVideoOnly: true, deliveryMethod: "adaptive",
+      }],
+      captions: [],
+      audioTracks: [{ id: "a1", label: "Original", localUrl: "http://127.0.0.1:41001/stream/opus", available: true }],
+    });
+    await useCastStore.getState().startCast(DEVICE, "audio");
+    expect(useCastStore.getState().mediaKind).toBe("audio");
+
+    useMusicPlayerStore.getState().enterOfficialVideo("official-vid-1");
+    for (let i = 0; i < 6; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(useMusicPlayerStore.getState().videoMode).toBe(true);
+    expect(useCastStore.getState().mediaKind).toBe("video");
+    const videoLoad = mockCastApi.load.mock.calls[mockCastApi.load.mock.calls.length - 1]?.[0];
+    expect(videoLoad.contentType).toBe("video/mp4");
+    expect(videoLoad.metadata.mediaKind).toBe("video");
+
+    useMusicPlayerStore.getState().exitOfficialVideo();
+    for (let i = 0; i < 6; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(useCastStore.getState().mediaKind).toBe("audio");
+    const audioLoad = mockCastApi.load.mock.calls[mockCastApi.load.mock.calls.length - 1]?.[0];
+    expect(audioLoad.metadata.mediaKind).toBe("audio");
+  });
+
   it("ignores stop while load/remux pending so it cannot fire after LOAD", async () => {
     await useCastStore.getState().startCast(DEVICE, "audio");
     useCastStore.setState({ isLoading: true });

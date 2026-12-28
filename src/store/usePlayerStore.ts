@@ -1,5 +1,7 @@
 import { sessionPlayed, rememberPlayed, allowReplay } from "../lib/djSession";
-import { geniusEnabled, type MusicStation } from "../lib/musicStation";
+import { geniusEnabled, trackStation, type MusicStation } from "../lib/musicStation";
+import { isKnownMusicVideo } from "../lib/musicVideoProvenance";
+import type { SongItem } from "../types/music";
 import { refillVideoCandidates } from "../lib/videoAutoplay";
 import { useUiStore } from "./useUiStore";
 import { getString } from "../lib/i18n/index";
@@ -304,6 +306,27 @@ export type FullscreenPanel = "chapters" | "queue" | "chat" | "comments";
  * Opening `videoId` plays it, unless Start videos paused is on and it is a different video from the
  * one open, or it was opened paused and play hasn't been pressed yet.
  */
+/**
+ * The DJ station seed for a queue that starts on a known music video, built
+ * from the summary. Without it the continuation lane has no station and
+ * falls back to raw watch-next — a music run drifting into explainers.
+ */
+function stationSeedFor(video: VideoSummary): SongItem {
+  return {
+    id: video.id,
+    videoId: video.id,
+    title: video.title,
+    artists: [{ name: video.channelName, id: video.channelId ?? "" }],
+    album: null,
+    duration: video.durationSeconds ?? null,
+    musicVideoType: "MUSIC_VIDEO_TYPE_OMV",
+    thumbnail: video.thumbnailUrl ?? "",
+    explicit: false,
+    playlistId: null,
+    params: null,
+  };
+}
+
 function openPlayingUnlessPaused(state: Pick<PlayerState, "startPausedVideoId" | "currentVideo">, videoId: string | null) {
   const paused = videoId !== null
     && (state.startPausedVideoId === videoId || (videoId !== state.currentVideo?.id && startsVideosPaused()));
@@ -525,7 +548,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({
       queue,
       playedIds: nextVideo ? [...new Set([...get().playedIds, nextVideo.id])] : get().playedIds,
-      musicStation: null,
+      // A queue starting on a known music video carries its DJ station, so
+      // the never-ending continuation stays on music videos. Any other
+      // queue keeps the raw lane — a deliberate video session continues in
+      // its own kind. (The music player's handoff overwrites this with its
+      // real station immediately after.)
+      musicStation:
+        nextVideo && isKnownMusicVideo(nextVideo.id) ? trackStation(stationSeedFor(nextVideo)) : null,
       autoplayLoading: false,
       autoplayError: false,
       currentIndex: safeIndex,
@@ -884,7 +913,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       remote.command("next");
       return null;
     }
-    const { queue, currentIndex, autoplayCandidates } = get();
+    const { queue, currentIndex, autoplayCandidates, currentVideo } = get();
     if (queue.length === 0) return null;
     let repeatMode = get().repeatMode;
     if (repeatMode === "one") {
@@ -916,7 +945,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     if (allowAutoplayFallback) {
       const queuedIds = new Set(queue.map((item) => item.id));
-      const nextCandidate = autoplayCandidates.find((item) => !queuedIds.has(item.id) && (!geniusEnabled() || !sessionPlayed().includes(item.id)));
+      // A music-video session continues on music videos only: raw
+      // watch-next candidates that aren't known music videos are the
+      // explainer/DJ-set drift, and never win over the station lane below.
+      const currentIsMusicVideo = Boolean(currentVideo && isKnownMusicVideo(currentVideo.id));
+      const nextCandidate = autoplayCandidates.find(
+        (item) =>
+          !queuedIds.has(item.id) &&
+          (!geniusEnabled() || !sessionPlayed().includes(item.id)) &&
+          (!currentIsMusicVideo || isKnownMusicVideo(item.id)),
+      );
       if (nextCandidate) {
         const nextQueue = [...queue, nextCandidate];
         set({

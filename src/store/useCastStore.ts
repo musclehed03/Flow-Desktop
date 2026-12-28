@@ -33,6 +33,11 @@ import { getOfficialVideoController } from "../lib/officialVideoPlayback";
 import { claimPlayback, registerPlaybackSurface } from "../lib/playbackArbiter";
 import { registerCastTransport } from "../lib/castBridge";
 import { profileStorage } from "../lib/storage/profileStorage";
+import {
+  claimMediaSessionQuiet,
+  refreshMediaSession,
+  registerMediaSessionClient,
+} from "../lib/mediaSessionArbiter";
 import { isLocalMediaId } from "../lib/localMediaId";
 
 export type CastRepeatMode = "none" | "one" | "all";
@@ -315,6 +320,9 @@ function pauseLocalEngines() {
  */
 let bridgeLoadIndex: ((index: number, startTimeSeconds?: number) => Promise<void>) | null = null;
 
+/** Unregisters the cast session's OS media-session client, while connected. */
+let unregisterCastMediaClient: (() => void) | null = null;
+
 export const useCastStore = create<CastStoreState>((set, get) => {
   // Advance bookkeeping. The receiver's MEDIA_STATUS for one finished track
   // reaches applySnapshot three ways (Rust cast-status event, the CastBar 2 s
@@ -335,6 +343,77 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     lastAdvanceSessionId = null;
     lastAppliedSnapshotKey = null;
     prefetchedMedia.clear();
+  };
+
+  /**
+   * While a session is live, the OS media controls (media keys, tray, the
+   * Now Playing card) belong to the cast session: its metadata, position,
+   * and transport are the truth, and its actions drive the receiver. The
+   * claim is quiet — the canonical player's own media-session client is
+   * this same playback, and pausing it would pause the TV.
+   */
+  const registerCastMediaSession = () => {
+    if (unregisterCastMediaClient) {
+      refreshMediaSession("cast");
+      return;
+    }
+    unregisterCastMediaClient = registerMediaSessionClient("cast", {
+      metadata: () => {
+        const s = get();
+        const item = s.queue[s.currentIndex];
+        if (!item) return null;
+        return {
+          title: item.title,
+          artist: item.artist,
+          album: item.album ?? undefined,
+          artwork: item.artworkUrl ? [{ src: item.artworkUrl }] : undefined,
+        };
+      },
+      isPlaying: () => {
+        const s = get();
+        return (
+          s.connectionState === "connected" &&
+          (s.playerState === "PLAYING" || s.playerState === "BUFFERING")
+        );
+      },
+      position: () => {
+        const s = get();
+        return { position: s.currentTime, duration: s.duration };
+      },
+      actions: {
+        play: () => {
+          const s = get();
+          if (s.playerState !== "PLAYING" && s.playerState !== "BUFFERING") void s.togglePlay();
+        },
+        pause: () => {
+          const s = get();
+          if (s.playerState === "PLAYING" || s.playerState === "BUFFERING") void s.togglePlay();
+        },
+        stop: () => {
+          void get().stopCast();
+        },
+        nexttrack: () => {
+          void get().next();
+        },
+        previoustrack: () => {
+          void get().previous();
+        },
+        seekto: (details) => {
+          if (typeof details.seekTime === "number") void get().seek(details.seekTime);
+        },
+        seekforward: (details) => {
+          void get().seek(get().currentTime + (details.seekOffset ?? 10));
+        },
+        seekbackward: (details) => {
+          void get().seek(get().currentTime - (details.seekOffset ?? 10));
+        },
+      },
+      pause: () => {
+        const s = get();
+        if (s.playerState === "PLAYING" || s.playerState === "BUFFERING") void s.togglePlay();
+      },
+    });
+    claimMediaSessionQuiet("cast");
   };
 
   const loadIndexNow = async (index: number, startTimeSeconds = 0, autoplay = true) => {
@@ -373,6 +452,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
       });
       set({ isLoading: false });
       get().applySnapshot(snapshot);
+      refreshMediaSession("cast");
       if (!autoplay) {
         // A paused handoff must stay paused even if the receiver autoplays
         // a fresh load: pause explicitly and reflect it.
@@ -590,6 +670,8 @@ export const useCastStore = create<CastStoreState>((set, get) => {
   const teardownSession = () => {
     detachMirror();
     resetAdvanceBookkeeping();
+    unregisterCastMediaClient?.();
+    unregisterCastMediaClient = null;
     persistSavedSession(null);
     set({
       connectionState: "idle",
@@ -696,6 +778,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
           return;
         }
         claimPlayback("cast");
+        registerCastMediaSession();
         if (live.canonicalKind) {
           persistSavedSession({
             device,
@@ -752,9 +835,19 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         set({
           connectionState: "connected",
           activeDevice: connectedSnap.device ?? device,
-          volume: connectedSnap.volume,
-          muted: connectedSnap.muted,
         });
+        // One shared volume: the player's volume goes TO the receiver at
+        // connect, and receiver-side changes write back into the canonical
+        // store while connected (the setVolume action), so stopCast leaves
+        // the local player at the level the TV was actually using.
+        const musicState = useMusicPlayerStore.getState();
+        const videoState = usePlayerStore.getState();
+        const shared =
+          local.canonicalKind === "music"
+            ? { level: musicState.volume, muted: musicState.isMuted }
+            : { level: videoState.volume, muted: videoState.muted };
+        set({ volume: shared.level, muted: shared.muted });
+        void castApi.setVolume(shared.level, shared.muted).catch(() => {});
       } catch (err) {
         set({
           connectionState: "error",
@@ -767,6 +860,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
 
       claimPlayback("cast");
       pauseLocalEngines();
+      registerCastMediaSession();
       attachMirror(local.canonicalKind);
       persistSavedSession({
         device,
@@ -813,6 +907,23 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         volume: Number.isFinite(snapshot.volume) ? clamp01(snapshot.volume) : prev.volume,
         muted: snapshot.muted,
       });
+
+      // Receiver-side volume changes (the TV remote) write back into the
+      // canonical store: one shared volume, whichever end moved it.
+      if (Number.isFinite(snapshot.volume)) {
+        const level = clamp01(snapshot.volume);
+        if (prev.canonicalKind === "music") {
+          const music = useMusicPlayerStore.getState();
+          if (music.volume !== level || music.isMuted !== snapshot.muted) {
+            useMusicPlayerStore.setState({ volume: level, isMuted: snapshot.muted });
+          }
+        } else if (prev.canonicalKind === "video") {
+          const video = usePlayerStore.getState();
+          if (video.volume !== level || video.muted !== snapshot.muted) {
+            usePlayerStore.setState({ volume: level, muted: snapshot.muted });
+          }
+        }
+      }
 
       // Advances sync back: the canonical store always knows what is
       // actually playing, so now-playing UI, likes, menus, scrobbling, and

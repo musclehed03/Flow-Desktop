@@ -8,6 +8,7 @@ import { seekWhenVideoReady } from '../../lib/playerSeek';
 import { isAudioOnlyMode } from '../../lib/player/audioOnlyMode';
 import { prefetchStreamInfo } from '../../lib/streamResolution';
 import { useMusicPlayerStore } from '../../store/useMusicPlayerStore';
+import { castOwns } from '../../lib/castBridge';
 import { useUiStore } from '../../store/useUiStore';
 import type { SongItem } from '../../types/music';
 import type { MusicMenuAction } from './MusicCardMenu';
@@ -32,6 +33,13 @@ export function useTrackWatchVideoAction(
     const videoId = video ? video.videoId ?? video.id : null;
     if (!videoId) {
       showToast({ variant: 'error', message: getString('music_no_official_video') });
+      return;
+    }
+    if (castOwns('music')) {
+      // The one player is casting: "watch video" is the song/video toggle —
+      // the TV switches to the official video. No second player opens here.
+      useMusicPlayerStore.getState().enterOfficialVideo(videoId);
+      options?.onNavigate?.();
       return;
     }
     const at = musicAudioEngine.getCurrentTime();
