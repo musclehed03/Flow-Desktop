@@ -106,7 +106,7 @@ export const VISUALIZER_DEFAULTS = [
   { key: "deviantRush", category: "energetic", flashRisk: true, config: { ...VISUALIZER_DEFAULT, colors: colors("#ff1e89", "#0b0b10", "#66d9e8", { cycleMode: "sequence", cycleSeconds: 3 }), fps: 60, density: 128, beat: 0.8, falloff: 0.58 } },
   { key: "nebulaBloom", category: "experimental", flashRisk: false, config: { ...VISUALIZER_DEFAULT, family: "nebula", colors: colors("#ff1e89", "#080812", "#66d9e8", { angle: 45 }), mirror: "kaleidoscope", density: 100, smoothing: 0.86 } },
   { key: "quadReactor", category: "experimental", flashRisk: true, config: { ...VISUALIZER_DEFAULT, family: "radial", colors: colors("#ffd166", "#09090d", "#ff1e89", { cycleMode: "hue", cycleSeconds: 4 }), mirror: "quad", fps: 60, beat: 0.75 } },
-  { key: "milkdropVoltage", category: "experimental", flashRisk: true, config: { ...VISUALIZER_DEFAULT, family: "feedback", colors: colors("#ff1e89", "#050508", "#66d9e8"), sensitivity: 1.5, smoothing: 0.72, fps: 60, beat: 0.7 } },
+  { key: "milkdropVoltage", category: "experimental", flashRisk: true, config: { ...VISUALIZER_DEFAULT, family: "feedback", colors: colors("#ff1e89", "#050508", "#66d9e8"), sensitivity: 1.5, smoothing: 0.72, fps: 30, beat: 0.7 } },
   { key: "prismStep", category: "experimental", flashRisk: true, config: { ...VISUALIZER_DEFAULT, family: "spectrum", colors: colors("#ff1e89", "#07070b", "#66d9e8", { cycleMode: "sequence", cycleSeconds: 2 }), direction: "left", mirror: "kaleidoscope", density: 112, fps: 60, smoothing: 0.62 } },
 ] as const satisfies ReadonlyArray<{ key: string; category: Exclude<VisualizerPresetCategory, "custom">; flashRisk: boolean; config: VisualizerConfig }>;
 
@@ -163,10 +163,11 @@ export function parseVisualizerConfig(raw: string): VisualizerConfig {
     const parsed: unknown = JSON.parse(raw);
     value = parsed && typeof parsed === "object" ? parsed as typeof value : {};
   } catch { value = {}; }
+  const family = FAMILY_VALUES.includes(value.family ?? "spectrum") ? value.family! : "spectrum";
   return {
     ...(typeof value.milkdropPreset === "string" ? { milkdropPreset: value.milkdropPreset } : {}),
     enabled: value.enabled === true,
-    family: FAMILY_VALUES.includes(value.family ?? "spectrum") ? value.family! : "spectrum",
+    family,
     colors: parseVisualizerColors(value.colors, value.palette),
     mirror: MIRROR_VALUES.includes(value.mirror ?? "none") ? value.mirror! : "none",
     direction: DIRECTION_VALUES.includes(value.direction ?? "up") ? value.direction! : "up",
@@ -175,7 +176,11 @@ export function parseVisualizerConfig(raw: string): VisualizerConfig {
     density: Math.round(clamp(value.density, 64, 16, 160)),
     falloff: clamp(value.falloff, 0.8, 0.1, 0.98),
     beat: clamp(value.beat, 0.35, 0, 1),
-    fps: [15, 30, 60].includes(value.fps ?? 0) ? value.fps! : 30,
+    // The feedback family (MilkDrop) renders a full-screen GPU feedback
+    // loop; at 60 fps it starves the UI thread on the hardware this app
+    // targets — dropdowns died in ~10 ms during the founder session — so
+    // the family caps at 30 whatever a saved config or preset asks for.
+    fps: Math.min([15, 30, 60].includes(value.fps ?? 0) ? value.fps! : 30, family === "feedback" ? 30 : 60) as 15 | 30 | 60,
     mode: ["docked", "inline", "mini", "fullscreen"].includes(value.mode ?? "") ? value.mode! : "docked",
     dockHeight: clampVisualizerDockHeight(value.dockHeight),
   };

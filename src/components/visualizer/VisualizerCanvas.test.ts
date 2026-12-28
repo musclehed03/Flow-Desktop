@@ -10,7 +10,11 @@ import { useMusicPlayerStore } from '../../store/useMusicPlayerStore';
 const { createVisualizer, read } = vi.hoisted(()=>({createVisualizer:vi.fn(),read:vi.fn()}));
 vi.mock('butterchurn',()=>({default:{default:{createVisualizer}}}));
 vi.mock('butterchurn-presets',()=>({default:{getPresets:()=>({'Fixture':{}})}}));
-vi.mock('../../lib/audio/musicAudioEngine',()=>({musicAudioEngine:{getAnalyser:()=>({getByteFrequencyData:read,getByteTimeDomainData:read})}}));
+vi.mock('../../lib/audio/musicAudioEngine',()=>({musicAudioEngine:{getAnalyser:()=>{
+  const ctx: Record<string, unknown> = { currentTime: 0 };
+  ctx.createGain = () => ({ gain: { value: 0, setTargetAtTime: () => {} }, connect: () => {}, disconnect: () => {}, context: ctx });
+  return { getByteFrequencyData: read, getByteTimeDomainData: read, connect: () => {}, disconnect: () => {}, context: ctx };
+}}}));
 it('uses one static canvas frame under Safe Motion and never starts MilkDrop or samples live motion', async()=>{
   (globalThis as Record<string,unknown>).IS_REACT_ACT_ENVIRONMENT=true;
   const original=useAppSettingsStore.getState().values;
@@ -57,6 +61,57 @@ it('replaces a failed WebGL canvas before drawing the fallback frame', async()=>
     createVisualizer.mockReset();useVisualizerUi.setState({consented:previousConsent});
     useMusicPlayerStore.setState({isPlaying:previousPlaying});
     useAppSettingsStore.setState({values:original});
+  }
+});
+
+it('renders MilkDrop straight into the visible GL canvas at a capped size (no offscreen composite)', async()=>{
+  (globalThis as Record<string,unknown>).IS_REACT_ACT_ENVIRONMENT=true;
+  const original=useAppSettingsStore.getState().values;
+  const { useVisualizerUi }=await import('../../lib/useVisualizer');
+  const previousConsent=useVisualizerUi.getState().consented;
+  const previousPlaying=useMusicPlayerStore.getState().isPlaying;
+  useVisualizerUi.setState({consented:true});
+  useMusicPlayerStore.setState({isPlaying:true});
+  useAppSettingsStore.setState({values:{...original,[SETTINGS.SAFE_MOTION_ENABLED]:'false',[SETTINGS.REDUCED_FLASH_ENABLED]:'false'}});
+  read.mockImplementation((array: Uint8Array)=>array.fill(200));
+  const render=vi.fn();
+  let glElement: HTMLCanvasElement | undefined;
+  let glOptions: { width: number; height: number } | undefined;
+  createVisualizer.mockImplementation((_audio: unknown, element: HTMLCanvasElement, options: { width: number; height: number })=>{
+    glElement=element; glOptions=options;
+    return { render, setRendererSize: vi.fn(), connectAudio: vi.fn(), loadPreset: vi.fn(), disconnectAudio: vi.fn() };
+  });
+  const drawing={fillRect:vi.fn(),beginPath:vi.fn(),moveTo:vi.fn(),lineTo:vi.fn(),stroke:vi.fn(),arc:vi.fn(),fill:vi.fn()};
+  const context=vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(drawing as unknown as CanvasRenderingContext2D);
+  const pending:FrameRequestCallback[]=[];
+  vi.stubGlobal('requestAnimationFrame',(callback:FrameRequestCallback)=>{pending.push(callback);return pending.length;});
+  vi.stubGlobal('cancelAnimationFrame',vi.fn());
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+  try{
+    await act(async()=>root.render(createElement(VisualizerCanvas,{config:{...VISUALIZER_DEFAULT,enabled:true,family:'feedback',fps:60}})));
+    // The renderer got the canvas that lives in the document (the GL
+    // overlay), not a detached offscreen canvas, and its backing size is
+    // capped no matter how large the surface is.
+    expect(glElement).toBeDefined();
+    expect(host.contains(glElement!)).toBe(true);
+    expect(glElement!.dataset.visualizerGl).toBe('true');
+    expect(glOptions!.width).toBeLessThanOrEqual(960);
+    expect(glOptions!.height).toBeLessThanOrEqual(540);
+    // The renderer arrives async; until it does, the 2D fallback draws.
+    // Once it lands, frames go straight to the GL canvas.
+    for (let t=0; t<=400 && !render.mock.calls.length; t+=40) {
+      await act(async()=>pending.shift()!(t));
+    }
+    expect(render).toHaveBeenCalled();
+    // The 2D composite path (drawMirroredImage) is gone: once MilkDrop
+    // owns the stage, the 2D canvas stops drawing entirely.
+    const fallbackDraws = drawing.fillRect.mock.calls.length;
+    await act(async()=>pending.shift()!(440));
+    await act(async()=>pending.shift()!(480));
+    expect(drawing.fillRect.mock.calls.length).toBe(fallbackDraws);
+  }finally{
+    await act(async()=>root.unmount());host.remove();context.mockRestore();vi.unstubAllGlobals();read.mockReset();createVisualizer.mockReset();
+    useVisualizerUi.setState({consented:previousConsent});useMusicPlayerStore.setState({isPlaying:previousPlaying});useAppSettingsStore.setState({values:original});
   }
 });
 

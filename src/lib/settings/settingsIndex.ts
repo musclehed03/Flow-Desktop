@@ -193,6 +193,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     { title: "music_loudness_normalization", summary: "music_loudness_normalization_desc" },
     { title: "music_playback_speed", summary: "settings_music_speed_desc" },
     { title: "music_crossfade", summary: "music_crossfade_desc", keywords: ["fade", "transition", "blend", "gapless", "mix"] },
+    { title: "settings_crossfade_paused_title", summary: "settings_crossfade_paused_desc", keywords: ["crossfade", "paused", "resume"], under: "music_crossfade" },
     { title: "settings_music_crossfade_length", keywords: ["duration", "seconds", "milliseconds", "crossfade"], under: "music_crossfade" },
     { title: "settings_crossfade_auto", summary: "settings_crossfade_auto_desc", keywords: ["crossfade"], under: "music_crossfade" },
     { title: "settings_crossfade_skip", summary: "settings_crossfade_skip_desc", keywords: ["crossfade"], under: "music_crossfade" },

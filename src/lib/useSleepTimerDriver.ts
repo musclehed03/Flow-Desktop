@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 
 import { useMusicPlayerStore } from "../store/useMusicPlayerStore";
-import { pauseOtherPlayback } from "./pauseOtherPlayback";
+import { pauseAllPlayback } from "./playbackArbiter";
 import { stopsAtEndOfSong, useSleepTimerStore } from "../store/useSleepTimerStore";
 import { musicAudioEngine } from "./audio/musicAudioEngine";
 import { quitApp } from "./api/process";
@@ -24,7 +24,10 @@ function stopFading(): void {
 function expire(): void {
   const { quitOnExpiry, cancel } = useSleepTimerStore.getState();
   cancel();
-  pauseOtherPlayback();
+  // Through the arbiter, not the two canonical stores directly: a cast
+  // session or a title playing when the timer ends must stop too — the
+  // old two-store pause left a TV playing all night.
+  pauseAllPlayback();
   stopFading();
   if (quitOnExpiry) setTimeout(() => void quitApp(), QUIT_DELAY_MS);
 }

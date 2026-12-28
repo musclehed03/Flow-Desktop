@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CastDevice, CastSessionSnapshot } from "../lib/cast/api";
 import type { SongItem } from "../types/music";
+import { useSleepTimerStore } from "./useSleepTimerStore";
 
 const mockCastApi = {
   discover: vi.fn(),
@@ -554,6 +555,21 @@ describe("useCastStore", () => {
       expect(mockCastApi.load).toHaveBeenCalledTimes(2);
       expect(useCastStore.getState().currentIndex).toBe(1);
       expect(mockCastApi.load.mock.calls[1]?.[0].metadata.title).toBe("Track 2");
+    });
+
+    it("does not advance when the sleep timer takes the track's end", async () => {
+      await useCastStore.getState().startCast(DEVICE, "audio");
+      expect(mockCastApi.load).toHaveBeenCalledTimes(1);
+
+      useSleepTimerStore.getState().startEndOfSong(false);
+      useCastStore.getState().applySnapshot(finishedSnapshot(42));
+      await flush();
+
+      // The timer expired at the boundary: no next-track load, and the
+      // timer consumed itself instead of firing again on a later track.
+      expect(mockCastApi.load).toHaveBeenCalledTimes(1);
+      expect(useCastStore.getState().currentIndex).toBe(0);
+      expect(useSleepTimerStore.getState().mode).toBe("off");
     });
 
     it("never stacks loads while an advance load is still landing", async () => {

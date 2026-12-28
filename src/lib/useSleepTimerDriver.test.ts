@@ -19,19 +19,28 @@ vi.mock("./api/process", () => ({ quitApp }));
 vi.mock("../store/useAppSettingsStore", () => ({ getSettingValue: () => "false", setSettingValue: vi.fn() }));
 
 import { useSleepTimerStore } from "../store/useSleepTimerStore";
+import { registerPlaybackSurface, resetPlaybackArbiter } from "./playbackArbiter";
 import { sleepTimerTakesEnd, tickSleepTimer } from "./useSleepTimerDriver";
 
 const timer = () => useSleepTimerStore.getState();
+const cast = { isPlaying: false, pause: vi.fn() };
 
 beforeEach(() => {
   vi.useFakeTimers();
   music.isPlaying = true;
   video.isPlaying = false;
+  cast.isPlaying = false;
+  // The driver pauses through the arbiter; the app registers the real
+  // surfaces at store init, the test registers its doubles the same way.
+  registerPlaybackSurface("music", { pause: () => music.pause(), isPlaying: () => music.isPlaying });
+  registerPlaybackSurface("video", { pause: () => video.setIsPlaying(false), isPlaying: () => video.isPlaying });
+  registerPlaybackSurface("cast", { pause: () => cast.pause(), isPlaying: () => cast.isPlaying });
 });
 
 afterEach(() => {
   timer().cancel();
   tickSleepTimer();
+  resetPlaybackArbiter();
   vi.clearAllMocks();
   vi.useRealTimers();
 });
@@ -61,6 +70,16 @@ describe("the shared sleep timer", () => {
     expect(engine.resetFade).toHaveBeenCalled();
     expect(timer().mode).toBe("off");
     expect(quitApp).not.toHaveBeenCalled();
+  });
+
+  it("stops a cast session when it runs out — the TV does not play all night", () => {
+    cast.isPlaying = true;
+    timer().start(15, false);
+    vi.advanceTimersByTime(15 * 60_000);
+    tickSleepTimer();
+
+    expect(cast.pause).toHaveBeenCalled();
+    expect(timer().mode).toBe("off");
   });
 
   it("quits Flow after the pause when asked to", () => {

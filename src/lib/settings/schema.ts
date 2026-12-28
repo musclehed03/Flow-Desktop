@@ -1229,7 +1229,10 @@ export const SETTING_DEFINITIONS = [
   // every existing setting keeps its stored value.
   bool(SETTINGS.EQ_AUTO_ENABLED, "player", true, "wired"),
   num(SETTINGS.MUSIC_PLAYBACK_SPEED, "player", 1, "wired", 0.5, 2),
-  bool(SETTINGS.MUSIC_CROSSFADE_ENABLED, "player", false, "wired"),
+  // Default ON: crossfade is part of how she listens (decided 2026-12-28,
+  // after her Toshiba's ON never reached the Pro 7 — the key now also
+  // travels in the desktop sync set). Existing stored values are untouched.
+  bool(SETTINGS.MUSIC_CROSSFADE_ENABLED, "player", true, "wired"),
   num(SETTINGS.MUSIC_CROSSFADE_SECONDS, "player", 3, "wired", 0.25, 12),
   bool(SETTINGS.MUSIC_CROSSFADE_KEEP_ALBUMS, "player", true, "wired"),
   bool(SETTINGS.MUSIC_CROSSFADE_ON_AUTO_ADVANCE, "player", true, "wired"),

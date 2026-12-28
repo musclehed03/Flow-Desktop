@@ -7,6 +7,7 @@ import { useBoolPref, useNumberPref, usePreference } from '../../../lib/usePrefe
 import { getString } from '../../../lib/i18n/index';
 import { SETTINGS } from '../../../lib/settings/schema';
 import { useEqStore } from '../../../store/useEqStore';
+import { useCrossfadePauseStore } from '../../../store/useCrossfadePauseStore';
 import { CROSSFADE_LENGTHS } from '../../../lib/audio/crossfade';
 import { CROSSFADE_CURVES, crossfadeLengthLabel } from '../../../lib/audio/crossfadeLabels';
 
@@ -21,6 +22,8 @@ export function MusicAudioSettings() {
   const [fadeOnSkip, setFadeOnSkip] = useBoolPref(SETTINGS.MUSIC_CROSSFADE_ON_SKIP);
   const [fadeCurve, setFadeCurve] = usePreference(SETTINGS.MUSIC_CROSSFADE_CURVE);
   const openEqualizer = useEqStore((s) => s.setEditorOpen);
+  const crossfadePaused = useCrossfadePauseStore((s) => s.paused);
+  const toggleCrossfadePause = useCrossfadePauseStore((s) => s.toggle);
   const curve = CROSSFADE_CURVES.find((option) => option.value === fadeCurve) ?? CROSSFADE_CURVES[0]!;
 
   return (
@@ -43,6 +46,13 @@ export function MusicAudioSettings() {
       <SettingItem title={getString('music_crossfade')} description={getString('music_crossfade_desc')}>
         <ToggleSwitch checked={crossfade} onChange={setCrossfade} />
       </SettingItem>
+      {crossfade && crossfadePaused && (
+        <SettingItem title={getString('settings_crossfade_paused_title')} description={getString('settings_crossfade_paused_desc')}>
+          <Button variant="secondary" onClick={toggleCrossfadePause}>
+            {getString('crossfade_resume')}
+          </Button>
+        </SettingItem>
+      )}
       {crossfade && (
         <>
           <SettingItem title={getString('settings_music_crossfade_length')}>

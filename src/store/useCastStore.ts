@@ -31,6 +31,7 @@ import type { MusicAudioQuality } from "../lib/api/music";
 import { musicAudioEngine } from "../lib/audio/musicAudioEngine";
 import { getOfficialVideoController } from "../lib/officialVideoPlayback";
 import { claimPlayback, registerPlaybackSurface } from "../lib/playbackArbiter";
+import { sleepTimerTakesEnd } from "../lib/useSleepTimerDriver";
 import { registerCastTransport } from "../lib/castBridge";
 import { profileStorage } from "../lib/storage/profileStorage";
 import {
@@ -600,6 +601,15 @@ export const useCastStore = create<CastStoreState>((set, get) => {
    */
   const advanceAfterFinish = async () => {
     const { canonicalKind, repeatMode, currentIndex, queue } = get();
+    // A sleep timer waiting on this track's end takes the boundary: the
+    // driver expires (pausing every surface through the arbiter, cast
+    // included) and the receiver does not advance to the next track.
+    if (
+      (canonicalKind === "music" || canonicalKind === "video") &&
+      sleepTimerTakesEnd(canonicalKind)
+    ) {
+      return;
+    }
     if (canonicalKind === "music") {
       useMusicPlayerStore.getState().handleEnded();
       return;

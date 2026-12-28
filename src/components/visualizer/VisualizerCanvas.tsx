@@ -7,7 +7,6 @@ import {
   VISUALIZER_SILENCE_POLL_MS,
   VISUALIZER_SILENCE_THRESHOLD,
   degradeVisualizer,
-  drawMirroredImage,
   drawVisualizer,
   enforceReducedFlash,
   resolveVisualizerColors,
@@ -24,6 +23,15 @@ type VisualizerStatus = "waiting" | "active" | "idle" | "fallback";
 
 export function VisualizerCanvas({ config, surface: override }: { config: VisualizerConfig; surface?: "music" | "video" }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  // MilkDrop renders straight into this visible WebGL canvas. The old path
+  // rendered offscreen, then composited through a 2D canvas with mirrors
+  // and a full-frame ctx.filter hue-rotate — two full-frame renders per
+  // frame, the worst path on WebKitGTK, and the reason the whole UI
+  // starved while the visualizer ran. One render now: butterchurn draws
+  // here directly, at a capped backing size; preset colors come from the
+  // preset customization, not a post-process filter.
+  const glCanvas = useRef<HTMLCanvasElement>(null);
+  const [glActive, setGlActive] = useState(false);
   const selected = useVisualizerUi((state) => state.surface);
   const surface = override ?? selected;
   const videoNode = useVisualizerUi((state) => state.analyser);
@@ -61,6 +69,7 @@ export function VisualizerCanvas({ config, surface: override }: { config: Visual
   useEffect(() => setWebglFailed(false), [effectiveConfig.family, effectiveConfig.milkdropPreset]);
   useEffect(() => {
     const element = canvas.current;
+    const glElement = glCanvas.current;
     if (!element) return;
     let stopped = false;
     let frameId = 0;
@@ -78,7 +87,6 @@ export function VisualizerCanvas({ config, surface: override }: { config: Visual
     let appliedDensity = density;
     let quality = 1;
     let milkdrop: { render(): void; setRendererSize(w: number, h: number): void; disconnectAudio(node: AudioNode): void } | null = null;
-    let rendererCanvas: HTMLCanvasElement | null = null;
     let connected: AudioNode | null = null;
     let input: GainNode | null = null;
     let milkdropKey = "";
@@ -123,7 +131,17 @@ export function VisualizerCanvas({ config, surface: override }: { config: Visual
       const height = Math.max(1, Math.min(900, Math.floor(element.clientHeight * quality)));
       if (element.width !== width || element.height !== height) {
         element.width = width; element.height = height;
-        milkdrop?.setRendererSize(width, height);
+      }
+      if (milkdrop && glElement) {
+        // The feedback renderer runs at a capped backing store (~960×540):
+        // full-screen feedback at native resolution is what melted the
+        // founder-session UI on 8 GB machines.
+        const glWidth = Math.max(1, Math.min(960, Math.floor(glElement.clientWidth * quality)));
+        const glHeight = Math.max(1, Math.min(540, Math.floor(glElement.clientHeight * quality)));
+        if (glElement.width !== glWidth || glElement.height !== glHeight) {
+          glElement.width = glWidth; glElement.height = glHeight;
+          milkdrop.setRendererSize(glWidth, glHeight);
+        }
       }
       const nextColorsKey = configKeyRef.current;
       if (nextColorsKey !== colorsKey) { colorsKey = nextColorsKey; colors = resolveVisualizerColors(config); }
@@ -154,10 +172,9 @@ export function VisualizerCanvas({ config, surface: override }: { config: Visual
       const fallbackConfig = config.family === "feedback" && !milkdrop
         ? { ...config, family: "radial" as const }
         : config;
-      if (milkdrop && rendererCanvas && context && !safe) {
+      if (milkdrop && glElement && !safe) {
         if (input) input.gain.setTargetAtTime(config.sensitivity * (1 + config.beat * frequency[0]! / 255), input.context.currentTime, 0.03);
         milkdrop.render();
-        drawMirroredImage(context, rendererCanvas, width, height, config, phase, reducedFlash);
       } else if (context) {
         drawVisualizer(context, width, height, frequency, wave, { ...fallbackConfig, density, falloff: Math.pow(fallbackConfig.falloff, elapsed / (1000 / 30)) }, peaks, phase, reducedFlash);
       }
@@ -165,7 +182,7 @@ export function VisualizerCanvas({ config, surface: override }: { config: Visual
       if (node && isPlaying && !safe) setStatus((value) => value === "active" ? value : "active");
       else if (!safe) setStatus((value) => value === "idle" ? value : "idle");
       average = average * 0.9 + Math.max(performance.now() - begin, elapsed > 2000 / fps ? Math.min(100, elapsed - 1000 / fps) : 0) * 0.1;
-      if (++samples % 60 === 0) {
+      if (++samples % 30 === 0) {
         if (milkdrop && fps === 15 && quality <= 0.5 && average > 1000 / 15 * 0.65) setWebglFailed(true);
         const reduced = degradeVisualizer(fps, density, average);
         if (reduced.fps < fps) quality = Math.max(0.5, quality * 0.8);
@@ -185,12 +202,12 @@ export function VisualizerCanvas({ config, surface: override }: { config: Visual
         try { milkdrop?.disconnectAudio(connected); input?.disconnect(); if (input) signal()?.disconnect(input); }
         catch { /* Renderer may already have released the input. */ }
         milkdrop = null;
-        rendererCanvas = null;
         connected = null;
         input = null;
+        setGlActive(false);
       }
       const config = configRef.current;
-      if (config.family !== "feedback" || webglFailed || safe || !signal()) return;
+      if (config.family !== "feedback" || webglFailed || safe || !signal() || !glElement) return;
       try {
         const [{ default: butterchurn }, { default: presets }] = await Promise.all([import("butterchurn"), import("butterchurn-presets")]);
         if (stopped || generation !== milkdropGeneration) return;
@@ -200,17 +217,17 @@ export function VisualizerCanvas({ config, surface: override }: { config: Visual
         const name = config.milkdropPreset && all[config.milkdropPreset]
           ? config.milkdropPreset
           : Object.keys(all).sort()[0]!;
-        rendererCanvas = document.createElement("canvas");
-        const visual = resolveMilkdropRenderer(butterchurn).createVisualizer(node.context as AudioContext, rendererCanvas, {
-          width: Math.max(1, element.clientWidth), height: Math.max(1, element.clientHeight), pixelRatio: 1,
+        const visual = resolveMilkdropRenderer(butterchurn).createVisualizer(node.context as AudioContext, glElement, {
+          width: Math.min(960, Math.max(1, glElement.clientWidth)), height: Math.min(540, Math.max(1, glElement.clientHeight)), pixelRatio: 1,
           textureRatio: 0.5, meshWidth: Math.max(16, Math.floor(config.density / 2)), meshHeight: Math.max(12, Math.floor(config.density / 3)),
         });
         input = (node.context as AudioContext).createGain(); input.gain.value = config.sensitivity;
         node.connect(input); visual.connectAudio(input);
         visual.loadPreset(customizeMilkdropPreset(all[name], config, colors.foreground), 0);
         milkdrop = visual; connected = input;
+        setGlActive(true);
       } catch {
-        if (generation === milkdropGeneration) { setStatus("fallback"); setWebglFailed(true); }
+        if (generation === milkdropGeneration) { setStatus("fallback"); setWebglFailed(true); setGlActive(false); }
       }
     };
 
@@ -219,6 +236,12 @@ export function VisualizerCanvas({ config, surface: override }: { config: Visual
       if (document.hidden) { setStatus("idle"); element.dataset.idle = "true"; }
       else schedule(frame);
     };
+    // A blurred window gets no frames either: Alt-Tabbing away must stop
+    // the render loop, not just the tab-visibility path.
+    const onBlur = () => { cancelScheduled(); element.dataset.idle = "true"; };
+    const onFocus = () => schedule(frame);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
     const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries) => {
       onscreen = entries[0]?.isIntersecting ?? true;
       cancelScheduled();
@@ -232,6 +255,8 @@ export function VisualizerCanvas({ config, surface: override }: { config: Visual
     schedule(frame);
     return () => {
       stopped = true; cancelScheduled(); observer?.disconnect(); document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
       requestFrameRef.current = null;
       if (connected) {
         try { milkdrop?.disconnectAudio(connected); input?.disconnect(); if (input) signal()?.disconnect(input); }
@@ -248,6 +273,7 @@ export function VisualizerCanvas({ config, surface: override }: { config: Visual
 
   return <figure className="relative h-full w-full overflow-hidden rounded-2xl bg-[var(--dd-near-black)]">
     <canvas key={`${effectiveConfig.family}:${safe}:${webglFailed}`} ref={canvas} aria-hidden="true" className="h-full w-full" />
+    <canvas ref={glCanvas} aria-hidden="true" data-visualizer-gl="true" className="absolute inset-0 h-full w-full" style={{ display: glActive ? "block" : "none" }} />
     <figcaption className="absolute bottom-1 start-2 text-xs text-[var(--dd-light-text)]">
       {getString(!consented ? 'visualizer_review' : safe ? 'visualizer_safeFrame' : status === "waiting" ? 'visualizer_waiting' : status === "idle" ? 'visualizer_idle' : status === "fallback" ? 'visualizer_fallback' : 'visualizer_active')}
     </figcaption>

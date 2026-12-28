@@ -163,9 +163,12 @@ describe("Fade when you skip", () => {
   });
 
   it("blends for a moment when skips don't fade, and cuts a song barely heard", async () => {
-    expect(await skipAt(30, {})).toEqual([0.25]);
+    // Crossfade defaults ON since 2026-12-28, so "off" is stated explicitly
+    // here rather than implied by an empty settings map.
+    const off = { [SETTINGS.MUSIC_CROSSFADE_ENABLED]: "false" };
+    expect(await skipAt(30, off)).toEqual([0.25]);
     expect(await skipAt(30, { [SETTINGS.MUSIC_CROSSFADE_ENABLED]: "true", [SETTINGS.MUSIC_CROSSFADE_ON_SKIP]: "false" })).toEqual([0.25]);
-    expect(await skipAt(0.5, {})).toEqual([]);
+    expect(await skipAt(0.5, off)).toEqual([]);
   });
 
   it("no longer buffers the next song as soon as one starts", async () => {

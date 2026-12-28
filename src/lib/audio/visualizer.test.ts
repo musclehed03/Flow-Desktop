@@ -35,6 +35,13 @@ describe("visualizer configuration and performance guard", () => {
     expect(VISUALIZER_DEFAULTS.filter((preset) => preset.flashRisk).length).toBeGreaterThanOrEqual(3);
   });
 
+  it("caps the feedback family at 30 fps whatever a saved config asks for", () => {
+    const parsed = parseVisualizerConfig(JSON.stringify({ ...VISUALIZER_DEFAULT, family: "feedback", fps: 60 }));
+    expect(parsed.fps).toBe(30);
+    const music = parseVisualizerConfig(JSON.stringify({ ...VISUALIZER_DEFAULT, family: "spectrum", fps: 60 }));
+    expect(music.fps).toBe(60);
+  });
+
   it("enforces Reduced Flash at the render boundary", () => {
     const unsafe = {
       ...VISUALIZER_DEFAULT,
