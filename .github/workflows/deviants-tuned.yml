@@ -31,20 +31,69 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm verify:version
+      - run: pnpm test
+      - run: pnpm build
+
+  # The Rust steps used to trail the JS steps inside `quality`, so one
+  # pre-existing frontend failure silently skipped fmt, clippy and the whole
+  # Rust test suite on every run. They are independent jobs now: nothing here
+  # is chained behind the JS gates or behind each other.
+  rust-checks:
+    name: Rust fmt + clippy
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang curl file libayatana-appindicator3-dev libgtk-3-dev libpipewire-0.3-dev librsvg2-dev libspa-0.2-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev patchelf pkg-config wget xdg-utils
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy,rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm verify:version
-      - run: pnpm test
-      - run: pnpm build
       - run: cargo fmt --manifest-path Cargo.toml --all -- --check
         working-directory: src-tauri
+      # Clippy compiles the crate, and generate_context! embeds the frontend
+      # dist, so the frontend build comes first (as it did inside `quality`).
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
       - run: cargo clippy --manifest-path Cargo.toml --all-targets --all-features
         working-directory: src-tauri
+
+  rust-tests:
+    name: Rust tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang curl file libayatana-appindicator3-dev libgtk-3-dev libpipewire-0.3-dev librsvg2-dev libspa-0.2-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev patchelf pkg-config wget xdg-utils
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: pnpm install --frozen-lockfile
+      # cargo test compiles the crate, and generate_context! embeds the
+      # frontend dist, so the frontend build comes first (as it did inside
+      # `quality`). The JS *tests* do not gate this job.
+      - run: pnpm build
       - run: cargo test --manifest-path Cargo.toml --all-targets --all-features
         working-directory: src-tauri
 
