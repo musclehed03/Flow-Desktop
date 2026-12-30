@@ -210,8 +210,12 @@ jobs:
       - name: Build frontend
         run: pnpm build
 
+      # --no-fail-fast: plain `cargo test` stops after the first failing
+      # target, which hid every integration suite (incl. the sync golden /
+      # fuzz targets) behind one lib failure. The job still fails if any
+      # target fails; it just reports all of them.
       - name: Test Rust
-        run: cargo test --manifest-path src-tauri/Cargo.toml --all-targets --all-features
+        run: cargo test --manifest-path src-tauri/Cargo.toml --all-targets --all-features --no-fail-fast
 
   platform-build:
     name: Compile (${{ matrix.name }})
