@@ -145,26 +145,26 @@ impl CastMessage {
                 }
                 (2, 2) => {
                     let bytes = read_len_delimited(&mut input)?;
-                    source_id = String::from_utf8(bytes.to_vec())
-                        .map_err(|_| "non-UTF8 source_id")?;
+                    source_id =
+                        String::from_utf8(bytes.to_vec()).map_err(|_| "non-UTF8 source_id")?;
                 }
                 (3, 2) => {
                     let bytes = read_len_delimited(&mut input)?;
-                    destination_id = String::from_utf8(bytes.to_vec())
-                        .map_err(|_| "non-UTF8 destination_id")?;
+                    destination_id =
+                        String::from_utf8(bytes.to_vec()).map_err(|_| "non-UTF8 destination_id")?;
                 }
                 (4, 2) => {
                     let bytes = read_len_delimited(&mut input)?;
-                    namespace = String::from_utf8(bytes.to_vec())
-                        .map_err(|_| "non-UTF8 namespace")?;
+                    namespace =
+                        String::from_utf8(bytes.to_vec()).map_err(|_| "non-UTF8 namespace")?;
                 }
                 (5, 0) => {
                     payload_type = read_varint(&mut input)?;
                 }
                 (6, 2) => {
                     let bytes = read_len_delimited(&mut input)?;
-                    let text = String::from_utf8(bytes.to_vec())
-                        .map_err(|_| "non-UTF8 payload_utf8")?;
+                    let text =
+                        String::from_utf8(bytes.to_vec()).map_err(|_| "non-UTF8 payload_utf8")?;
                     payload_utf8 = Some(text);
                 }
                 (7, 2) => {
@@ -388,7 +388,12 @@ pub fn build_cast_metadata_json(meta: &CastMediaMetadata, resolved_artwork: Opti
                 "albumArtist": artist,
                 "images": images,
             });
-            if let Some(album) = meta.album.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(album) = meta
+                .album
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 obj["albumName"] = json!(album);
             }
             obj
@@ -525,7 +530,10 @@ pub fn load_media_msg(
         "streamType": "BUFFERED",
         "metadata": build_cast_metadata_json(metadata, resolved_artwork),
     });
-    if let Some(duration) = metadata.duration_seconds.filter(|d| d.is_finite() && *d > 0.0) {
+    if let Some(duration) = metadata
+        .duration_seconds
+        .filter(|d| d.is_finite() && *d > 0.0)
+    {
         media["duration"] = json!(duration);
     }
 

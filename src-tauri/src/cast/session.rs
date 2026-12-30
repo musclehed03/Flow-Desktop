@@ -22,27 +22,24 @@ use tracing::{debug, info, warn};
 
 use super::discovery::CastDevice;
 use super::protocol::{
-    CastCustomState, CastErrorPayload, CastMediaMetadata, CastMessage, CastStage,
-    FLOW_CAST_APP_ID, NS_HEARTBEAT, NS_MEDIA, NS_RECEIVER, RECEIVER_ID, close_msg, connect_msg,
-    flow_state_msg, launch_msg, load_media_msg, media_get_status_msg, media_pause_msg,
-    media_play_msg, media_seek_msg, media_stop_msg, ping_msg, pong_msg, read_cast_message,
-    set_volume_msg, stop_app_msg, write_cast_message,
+    CastCustomState, CastErrorPayload, CastMediaMetadata, CastMessage, CastStage, FLOW_CAST_APP_ID,
+    NS_HEARTBEAT, NS_MEDIA, NS_RECEIVER, RECEIVER_ID, close_msg, connect_msg, flow_state_msg,
+    launch_msg, load_media_msg, media_get_status_msg, media_pause_msg, media_play_msg,
+    media_seek_msg, media_stop_msg, ping_msg, pong_msg, read_cast_message, set_volume_msg,
+    stop_app_msg, write_cast_message,
 };
 use super::relay::{CastLanRelay, DEFAULT_RELAY_TTL, select_lan_bind_ip};
-
 
 /// Build Cast TLS config with explicit ring provider. Both ring and aws-lc-rs
 /// are in tree (reqwest), so ClientConfig::builder() panics: no process-default
 /// CryptoProvider can be auto-determined. Explicit provider, no global install.
 fn cast_tls_config() -> rustls::ClientConfig {
-    rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .expect("ring provider supports safe default protocol versions")
-    .dangerous()
-    .with_custom_certificate_verifier(Arc::new(CastDeviceCertVerifier))
-    .with_no_client_auth()
+    rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .expect("ring provider supports safe default protocol versions")
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(CastDeviceCertVerifier))
+        .with_no_client_auth()
 }
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -202,7 +199,10 @@ impl ActiveCastSession {
             });
         }
         self.tx.send(msg).map_err(|_| {
-            CastErrorPayload::new(stage, "Cast session connection closed before sending command")
+            CastErrorPayload::new(
+                stage,
+                "Cast session connection closed before sending command",
+            )
         })?;
 
         tokio::time::timeout(RESPONSE_TIMEOUT, resp_rx)
@@ -214,14 +214,15 @@ impl ActiveCastSession {
                 )
             })?
             .map_err(|_| {
-                CastErrorPayload::new(
-                    stage,
-                    "Chromecast closed the connection before answering",
-                )
+                CastErrorPayload::new(stage, "Chromecast closed the connection before answering")
             })
     }
 
-    fn send_fire_and_forget(&self, msg: CastMessage, stage: CastStage) -> Result<(), CastErrorPayload> {
+    fn send_fire_and_forget(
+        &self,
+        msg: CastMessage,
+        stage: CastStage,
+    ) -> Result<(), CastErrorPayload> {
         self.tx
             .send(msg)
             .map_err(|_| CastErrorPayload::new(stage, "Cast session is no longer connected"))
@@ -285,10 +286,7 @@ impl CastSessionManager {
         let server_name = ServerName::try_from(device.host.clone())
             .or_else(|_| ServerName::try_from("chromecast.local".to_string()))
             .map_err(|err| {
-                CastErrorPayload::new(
-                    CastStage::Connect,
-                    format!("Invalid Cast host name: {err}"),
-                )
+                CastErrorPayload::new(CastStage::Connect, format!("Invalid Cast host name: {err}"))
             })?;
 
         let tls_stream = tokio::time::timeout(CONNECT_TIMEOUT, connector.connect(server_name, tcp))
@@ -306,7 +304,8 @@ impl CastSessionManager {
                 )
             })?;
 
-        self.connect_over_stream(device, tls_stream, app_handle).await
+        self.connect_over_stream(device, tls_stream, app_handle)
+            .await
     }
 
     /// Perform the CastV2 handshake (`CONNECT` -> `LAUNCH E5A55C89` -> `CONNECT transportId`)
@@ -518,9 +517,10 @@ impl CastSessionManager {
         // Remux path: avc1 video + Opus audio -> muxed AAC HLS via ffmpeg.
         // YouTube HLS stalls BUFFERING at 0:00 on 2nd-gen Chromecast even
         // with segments relayed (beta7.4 live failure).
-        let relayed_content_url = if let (Some(v), Some(a)) =
-            (request.remux_video_url.as_deref(), request.remux_audio_url.as_deref())
-        {
+        let relayed_content_url = if let (Some(v), Some(a)) = (
+            request.remux_video_url.as_deref(),
+            request.remux_audio_url.as_deref(),
+        ) {
             relay
                 .start_remux(v, a)
                 .await
@@ -537,10 +537,8 @@ impl CastSessionManager {
         // Anti-generic: push title/artist/artwork state BEFORE LOAD so the
         // receiver stage is populated even if media load stalls/fails.
         if let Some(custom_state) = request.custom_state.as_ref() {
-            let _ = session.send_fire_and_forget(
-                flow_state_msg(&transport_id, custom_state),
-                CastStage::Load,
-            );
+            let _ = session
+                .send_fire_and_forget(flow_state_msg(&transport_id, custom_state), CastStage::Load);
         }
         info!(
             content_type = %request.content_type,
@@ -564,14 +562,28 @@ impl CastSessionManager {
             req_id,
         );
 
-        let response = session.send_and_wait(load_msg, req_id, CastStage::Load).await?;
+        let response = session
+            .send_and_wait(load_msg, req_id, CastStage::Load)
+            .await?;
         let resp_type = response.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        let first_status = response.get("status").and_then(Value::as_array).and_then(|a| a.first());
+        let first_status = response
+            .get("status")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first());
         info!(
             response_type = resp_type,
-            player_state = first_status.and_then(|f| f.get("playerState")).and_then(|v| v.as_str()).unwrap_or(""),
-            idle_reason = first_status.and_then(|f| f.get("idleReason")).and_then(|v| v.as_str()).unwrap_or(""),
-            media_session_id = first_status.and_then(|f| f.get("mediaSessionId")).and_then(|v| v.as_i64()).unwrap_or(0),
+            player_state = first_status
+                .and_then(|f| f.get("playerState"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(""),
+            idle_reason = first_status
+                .and_then(|f| f.get("idleReason"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(""),
+            media_session_id = first_status
+                .and_then(|f| f.get("mediaSessionId"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0),
             "cast_load_response"
         );
         if resp_type == "LOAD_FAILED" || resp_type == "INVALID_REQUEST" {
@@ -662,10 +674,8 @@ impl CastSessionManager {
         let tid = session.snapshot.lock().await.transport_id.clone();
         if let Some(transport_id) = tid {
             let req_id = session.next_request_id();
-            let _ = session.send_fire_and_forget(
-                media_get_status_msg(&transport_id, req_id),
-                CastStage::Load,
-            );
+            let _ = session
+                .send_fire_and_forget(media_get_status_msg(&transport_id, req_id), CastStage::Load);
         }
         Ok(session.snapshot.lock().await.clone())
     }
@@ -720,14 +730,17 @@ async fn active_media_ids(session: &ActiveCastSession) -> Result<(String, i64), 
     let tid = snap.transport_id.clone().ok_or_else(|| {
         CastErrorPayload::new(CastStage::Load, "Receiver transport not connected")
     })?;
-    let msid = snap.media_session_id.ok_or_else(|| {
-        CastErrorPayload::new(CastStage::Load, "No media loaded on Chromecast")
-    })?;
+    let msid = snap
+        .media_session_id
+        .ok_or_else(|| CastErrorPayload::new(CastStage::Load, "No media loaded on Chromecast"))?;
     Ok((tid, msid))
 }
 
 fn extract_app_session(receiver_status: &Value, expected_app_id: &str) -> Option<(String, String)> {
-    let apps = receiver_status.get("status")?.get("applications")?.as_array()?;
+    let apps = receiver_status
+        .get("status")?
+        .get("applications")?
+        .as_array()?;
     for app in apps {
         if app.get("appId").and_then(Value::as_str) == Some(expected_app_id) {
             let session_id = app.get("sessionId").and_then(Value::as_str)?.to_string();
@@ -812,7 +825,10 @@ mod tests {
                     continue;
                 };
                 let msg_type = payload.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                let req_id = payload.get("requestId").and_then(Value::as_u64).unwrap_or(0);
+                let req_id = payload
+                    .get("requestId")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
 
                 match (msg.namespace.as_str(), msg_type) {
                     (NS_RECEIVER, "LAUNCH") => {
@@ -933,7 +949,9 @@ mod tests {
             .iter()
             .find(|m| {
                 m.namespace == NS_MEDIA
-                    && m.json_payload().and_then(|v| v["type"].as_str().map(str::to_string)).as_deref()
+                    && m.json_payload()
+                        .and_then(|v| v["type"].as_str().map(str::to_string))
+                        .as_deref()
                         == Some("LOAD")
             })
             .and_then(CastMessage::json_payload)
@@ -942,11 +960,16 @@ mod tests {
         assert!(content_id.contains("/cast/"));
         assert!(content_id.contains("/m/stream/track1"));
         assert!(!content_id.contains("127.0.0.1:41234"));
-        let art_url = load_json["media"]["metadata"]["images"][0]["url"].as_str().unwrap();
+        let art_url = load_json["media"]["metadata"]["images"][0]["url"]
+            .as_str()
+            .unwrap();
         assert!(art_url.contains("/cast/"));
         assert!(art_url.contains("/i/image/art1"));
         assert_eq!(load_json["media"]["metadata"]["title"], "Neon Velvet");
-        assert_eq!(load_json["media"]["metadata"]["artist"], "Dollhouse Deviants");
+        assert_eq!(
+            load_json["media"]["metadata"]["artist"],
+            "Dollhouse Deviants"
+        );
         assert_eq!(load_json["media"]["metadata"]["albumName"], "Nocturne");
 
         // Verify custom Flow state message was sent

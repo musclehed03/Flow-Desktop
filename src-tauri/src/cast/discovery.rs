@@ -77,9 +77,7 @@ pub fn device_from_txt(
 }
 
 /// Discover Google Cast devices on the local network for a bounded duration.
-pub async fn discover_devices(
-    timeout: Duration,
-) -> Result<Vec<CastDevice>, CastErrorPayload> {
+pub async fn discover_devices(timeout: Duration) -> Result<Vec<CastDevice>, CastErrorPayload> {
     let bounded = timeout.clamp(Duration::from_millis(500), MAX_DISCOVERY_TIMEOUT);
     tokio::task::spawn_blocking(move || discover_blocking(bounded))
         .await
@@ -146,11 +144,7 @@ fn discover_blocking(timeout: Duration) -> Result<Vec<CastDevice>, CastErrorPayl
 
 fn pick_preferred_ip(info: &mdns_sd::ResolvedService) -> Option<IpAddr> {
     // Prefer IPv4 private addresses because CastV2 & LAN relay run over IPv4 LAN.
-    let v4 = info
-        .get_addresses_v4()
-        .into_iter()
-        .next()
-        .map(IpAddr::V4);
+    let v4 = info.get_addresses_v4().into_iter().next().map(IpAddr::V4);
     if v4.is_some() {
         return v4;
     }

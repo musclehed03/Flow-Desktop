@@ -6,7 +6,9 @@ use tauri::{AppHandle, State};
 
 use crate::cast::discovery::{CastDevice, DEFAULT_DISCOVERY_TIMEOUT, discover_devices};
 use crate::cast::protocol::{CastCustomState, CastErrorPayload};
-use crate::cast::session::{CastLoadRequest, CastSessionManager, CastSessionSnapshot, CastStopResult};
+use crate::cast::session::{
+    CastLoadRequest, CastSessionManager, CastSessionSnapshot, CastStopResult,
+};
 use crate::streaming::proxy::StreamingManager;
 
 #[tauri::command]

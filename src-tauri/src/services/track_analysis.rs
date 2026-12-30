@@ -44,7 +44,7 @@ use designer_core_engine::brain::analyzer::{AnalysisFrame, Analyzer};
 use designer_core_engine::brain::input::PcmBlock;
 use designer_core_engine::brain::key::MusicalKey;
 use designer_core_engine::brain::onset_tempo::TempoDecision;
-use designer_core_engine::brain::tempo::{TempoEstimate, MIN_CONFIDENCE};
+use designer_core_engine::brain::tempo::{MIN_CONFIDENCE, TempoEstimate};
 use designer_core_engine::brain::{BandAnalyzer, KeyDecision, TempoReadout};
 use serde::Serialize;
 

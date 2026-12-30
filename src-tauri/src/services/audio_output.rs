@@ -93,14 +93,24 @@ pub fn query_audio_output_sink() -> AudioOutputInfo {
 
     #[cfg(not(target_os = "linux"))]
     {
-        AudioOutputInfo::unknown("System sink inspection is only available on Linux (PipeWire/PulseAudio)")
+        AudioOutputInfo::unknown(
+            "System sink inspection is only available on Linux (PipeWire/PulseAudio)",
+        )
     }
 }
 
 pub(crate) fn classify_sink_kind(sink: &ParsedSink) -> AudioOutputKind {
     let name_lc = sink.name.to_ascii_lowercase();
-    let bus_lc = sink.device_bus.as_deref().unwrap_or("").to_ascii_lowercase();
-    let form_lc = sink.form_factor.as_deref().unwrap_or("").to_ascii_lowercase();
+    let bus_lc = sink
+        .device_bus
+        .as_deref()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let form_lc = sink
+        .form_factor
+        .as_deref()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     let icon_lc = sink.icon_name.as_deref().unwrap_or("").to_ascii_lowercase();
     let port_lc = sink
         .active_port_description
@@ -202,9 +212,7 @@ pub(crate) fn resolve_audio_output(
 
     matching_inputs.sort_by(|a, b| {
         // uncorked (false) before corked (true), then higher index first.
-        a.corked
-            .cmp(&b.corked)
-            .then_with(|| b.index.cmp(&a.index))
+        a.corked.cmp(&b.corked).then_with(|| b.index.cmp(&a.index))
     });
 
     for input in matching_inputs {
@@ -232,10 +240,19 @@ pub(crate) fn parse_sinks_json(raw: &str) -> Result<Vec<ParsedSink>, String> {
 
     let mut sinks = Vec::with_capacity(arr.len());
     for item in arr {
-        let Some(index) = item.get("index").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()) else {
+        let Some(index) = item
+            .get("index")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+        else {
             continue;
         };
-        let Some(name) = item.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+        let Some(name) = item
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
             continue;
         };
         let props = item.get("properties");
@@ -320,10 +337,18 @@ pub(crate) fn parse_sink_inputs_json(raw: &str) -> Result<Vec<ParsedSinkInput>, 
 
     let mut inputs = Vec::with_capacity(arr.len());
     for item in arr {
-        let Some(index) = item.get("index").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()) else {
+        let Some(index) = item
+            .get("index")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+        else {
             continue;
         };
-        let Some(sink_index) = item.get("sink").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()) else {
+        let Some(sink_index) = item
+            .get("sink")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+        else {
             continue;
         };
         let corked = item.get("corked").and_then(Value::as_bool).unwrap_or(false);
@@ -408,11 +433,7 @@ pub(crate) fn parse_sinks_text(raw: &str) -> Vec<ParsedSink> {
 
         if in_ports {
             if let Some((port_name, rest)) = trimmed.split_once(':') {
-                let desc = rest
-                    .split(" (")
-                    .next()
-                    .unwrap_or("")
-                    .trim();
+                let desc = rest.split(" (").next().unwrap_or("").trim();
                 if !port_name.trim().is_empty() && !desc.is_empty() {
                     port_descriptions.push((port_name.trim().to_string(), desc.to_string()));
                 }

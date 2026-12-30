@@ -108,7 +108,9 @@ struct RemuxSession {
 impl Drop for RemuxSession {
     fn drop(&mut self) {
         if !self.done.load(Ordering::Acquire) && self.pid > 0 {
-            let _ = std::process::Command::new("kill").arg(self.pid.to_string()).status();
+            let _ = std::process::Command::new("kill")
+                .arg(self.pid.to_string())
+                .status();
         }
         // Cache dir kept for instant re-cast; only session dirs removed.
         if !self.dir.to_string_lossy().contains("flow-cast-cache") {
@@ -267,19 +269,38 @@ impl CastLanRelay {
     pub async fn start_remux(&self, video_url: &str, audio_url: &str) -> Result<String, String> {
         let t0 = Instant::now();
         // Cache per source (query stripped: signed URLs rotate, path stable).
-        let key_src = format!("{}|{}", video_url.split('?').next().unwrap_or(video_url), audio_url.split('?').next().unwrap_or(audio_url));
+        let key_src = format!(
+            "{}|{}",
+            video_url.split('?').next().unwrap_or(video_url),
+            audio_url.split('?').next().unwrap_or(audio_url)
+        );
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         std::hash::Hash::hash(&key_src, &mut hasher);
-        let cache_dir = std::env::temp_dir().join("flow-cast-cache").join(format!("{:x}", std::hash::Hasher::finish(&hasher)));
+        let cache_dir = std::env::temp_dir()
+            .join("flow-cast-cache")
+            .join(format!("{:x}", std::hash::Hasher::finish(&hasher)));
         let cached = cache_dir.join("media.mp4");
-        if cache_dir.join(".done").exists() && std::fs::metadata(&cached).map(|m| m.len()).unwrap_or(0) > 100_000 {
+        if cache_dir.join(".done").exists()
+            && std::fs::metadata(&cached).map(|m| m.len()).unwrap_or(0) > 100_000
+        {
             let done = Arc::new(AtomicBool::new(true));
             let mut guard = self.state.remux.lock().await;
-            *guard = Some(RemuxSession { dir: cache_dir, done, pid: 0 });
-            info!(elapsed_ms = t0.elapsed().as_millis() as u64, "cast_remux_cache_hit");
-            return Ok(format!("{}/cast/{}/r/media.mp4", self.state.origin, self.state.token));
+            *guard = Some(RemuxSession {
+                dir: cache_dir,
+                done,
+                pid: 0,
+            });
+            info!(
+                elapsed_ms = t0.elapsed().as_millis() as u64,
+                "cast_remux_cache_hit"
+            );
+            return Ok(format!(
+                "{}/cast/{}/r/media.mp4",
+                self.state.origin, self.state.token
+            ));
         }
-        std::fs::create_dir_all(&cache_dir).map_err(|e| format!("Cast remux temp dir failed: {e}"))?;
+        std::fs::create_dir_all(&cache_dir)
+            .map_err(|e| format!("Cast remux temp dir failed: {e}"))?;
         let playlist = cache_dir.join("media.mp4");
         let _ = std::fs::remove_file(cache_dir.join(".done"));
         // Fragmented MP4: moov up front, moof fragments as they encode, so
@@ -288,14 +309,36 @@ impl CastLanRelay {
         // the growing file; CAF progressive download consumes fragments.
         let mut child = std::process::Command::new("ffmpeg")
             .args([
-                "-nostdin", "-hide_banner", "-loglevel", "error",
-                "-thread_queue_size", "1024", "-i", video_url,
-                "-thread_queue_size", "1024", "-i", audio_url,
-                "-map", "0:v:0", "-map", "1:a:0",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2",
-                "-movflags", "+frag_keyframe+empty_moov+default_base_moof+faststart",
-                "-frag_duration", "2000000",
-                "-f", "mp4",
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-thread_queue_size",
+                "1024",
+                "-i",
+                video_url,
+                "-thread_queue_size",
+                "1024",
+                "-i",
+                audio_url,
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "160k",
+                "-ac",
+                "2",
+                "-movflags",
+                "+frag_keyframe+empty_moov+default_base_moof+faststart",
+                "-frag_duration",
+                "2000000",
+                "-f",
+                "mp4",
             ])
             .arg(&playlist)
             .stdout(std::process::Stdio::null())
@@ -309,20 +352,33 @@ impl CastLanRelay {
             let marker = cache_dir.join(".done");
             std::thread::spawn(move || {
                 let ok = child.wait().map(|st| st.success()).unwrap_or(false);
-                if ok { let _ = std::fs::write(&marker, b"1"); }
+                if ok {
+                    let _ = std::fs::write(&marker, b"1");
+                }
                 done2.store(true, Ordering::Release);
             });
         }
         {
             let mut guard = self.state.remux.lock().await;
-            *guard = Some(RemuxSession { dir: cache_dir.clone(), done: done.clone(), pid });
+            *guard = Some(RemuxSession {
+                dir: cache_dir.clone(),
+                done: done.clone(),
+                pid,
+            });
         }
         // Early LOAD: first fragments enough to start; relay streams rest.
         for _ in 0..3000 {
             let bytes = std::fs::metadata(&playlist).map(|m| m.len()).unwrap_or(0);
             if bytes >= 1_000_000 || (done.load(Ordering::Acquire) && bytes > 100_000) {
-                info!(bytes, elapsed_ms = t0.elapsed().as_millis() as u64, "cast_remux_early_ready");
-                return Ok(format!("{}/cast/{}/r/media.mp4", self.state.origin, self.state.token));
+                info!(
+                    bytes,
+                    elapsed_ms = t0.elapsed().as_millis() as u64,
+                    "cast_remux_early_ready"
+                );
+                return Ok(format!(
+                    "{}/cast/{}/r/media.mp4",
+                    self.state.origin, self.state.token
+                ));
             }
             if done.load(Ordering::Acquire) {
                 return Err(format!("Cast remux MP4 too small ({bytes} bytes)"));
@@ -373,11 +429,7 @@ pub fn parse_byte_range(range: Option<&str>, len: usize) -> (usize, usize) {
     if start >= len {
         return full;
     }
-    let end = b
-        .trim()
-        .parse::<usize>()
-        .unwrap_or(len - 1)
-        .min(len - 1);
+    let end = b.trim().parse::<usize>().unwrap_or(len - 1).min(len - 1);
     if end < start {
         return full;
     }
@@ -470,7 +522,6 @@ pub fn rewrite_manifest_urls(
         .replace(&format!("http://localhost:{image_port}/"), &image_target)
 }
 
-
 fn percent_encode_component(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() * 3);
     for b in raw.bytes() {
@@ -510,13 +561,8 @@ pub fn rewrite_cast_manifest(
     token: &str,
 ) -> String {
     let filtered = filter_hls_master_to_avc1(body);
-    let loopback_rewritten = rewrite_manifest_urls(
-        &filtered,
-        media_port,
-        image_port,
-        relay_origin,
-        token,
-    );
+    let loopback_rewritten =
+        rewrite_manifest_urls(&filtered, media_port, image_port, relay_origin, token);
     let Some(proxy_token) = proxy_token_from_inner_path(inner_path) else {
         return loopback_rewritten;
     };
@@ -560,8 +606,7 @@ fn rewrite_uri_attribute(
         return line.to_string();
     };
     let uri = &line[uri_start..uri_start + end_rel];
-    if !(uri.starts_with("https://") || uri.starts_with("http://"))
-        || uri.starts_with(relay_origin)
+    if !(uri.starts_with("https://") || uri.starts_with("http://")) || uri.starts_with(relay_origin)
     {
         return line.to_string();
     }
@@ -748,11 +793,20 @@ async fn serve_remux_file(
         // progressive download, connection close ends body.
         use tokio::io::{AsyncReadExt, AsyncSeekExt};
         let start = parse_byte_range(range, usize::MAX / 2).0 as u64;
-        let mut file = tokio::fs::File::open(&path).await.map_err(|_| std::io::Error::new(std::io::ErrorKind::NotFound, "remux"))?;
+        let mut file = tokio::fs::File::open(&path)
+            .await
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::NotFound, "remux"))?;
         file.seek(std::io::SeekFrom::Start(start)).await?;
-        info!(target = "remux", file = name, range_start = start, "cast_relay_stream_growing");
+        info!(
+            target = "remux",
+            file = name,
+            range_start = start,
+            "cast_relay_stream_growing"
+        );
         socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\n{CORS_HEADERS}Cache-Control: no-store\r\nConnection: close\r\n\r\n").as_bytes()).await?;
-        if head_only { return Ok(()); }
+        if head_only {
+            return Ok(());
+        }
         let mut buf = vec![0u8; 262_144];
         loop {
             let n = file.read(&mut buf).await?;
@@ -761,7 +815,9 @@ async fn serve_remux_file(
             } else if remux_done.load(Ordering::Acquire) {
                 // One last read after done flag (final fragment flush).
                 let n = file.read(&mut buf).await?;
-                if n > 0 { socket.write_all(&buf[..n]).await?; }
+                if n > 0 {
+                    socket.write_all(&buf[..n]).await?;
+                }
                 break;
             } else {
                 tokio::time::sleep(Duration::from_millis(150)).await;
@@ -781,7 +837,14 @@ async fn serve_remux_file(
     };
     let (start, end) = parse_byte_range(range, body.len());
     let slice = &body[start..=end];
-    info!(target = "remux", file = name, bytes = slice.len(), range_start = start, range_end = end, "cast_relay_request");
+    info!(
+        target = "remux",
+        file = name,
+        bytes = slice.len(),
+        range_start = start,
+        range_end = end,
+        "cast_relay_request"
+    );
     let headers = if range.is_some() {
         format!(
             "HTTP/1.1 206 Partial Content\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{}\r\nAccept-Ranges: bytes\r\n{CORS_HEADERS}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
@@ -848,7 +911,14 @@ async fn handle_relay_connection(
 
     // Remux HLS files served from the ffmpeg temp dir.
     if let Some(file) = after_token.strip_prefix("r/") {
-        return serve_remux_file(&mut socket, &state, file, method == "HEAD", head.range.as_deref()).await;
+        return serve_remux_file(
+            &mut socket,
+            &state,
+            file,
+            method == "HEAD",
+            head.range.as_deref(),
+        )
+        .await;
     }
 
     let (upstream_port, inner_path) = if let Some(rest) = after_token.strip_prefix("m/") {
@@ -1028,7 +1098,8 @@ mod tests {
         assert!(validate_vod_playlist(growing).is_err());
         let vod = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:6.0,\nseg00000.ts\n#EXTINF:6.0,\nseg00001.ts\n#EXTINF:2.5,\nseg00002.ts\n#EXT-X-ENDLIST\n";
         assert_eq!(validate_vod_playlist(vod).unwrap(), (3, 14.5));
-        let bad_target = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:6.0,\nseg00000.ts\n#EXT-X-ENDLIST\n";
+        let bad_target =
+            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:6.0,\nseg00000.ts\n#EXT-X-ENDLIST\n";
         assert!(validate_vod_playlist(bad_target).is_err());
     }
 
@@ -1053,19 +1124,13 @@ mod tests {
     #[test]
     fn rewrites_hls_and_dash_manifest_urls_to_relay_origin() {
         let m3u8 = "#EXTM3U\n#EXTINF:6.0,\nhttp://127.0.0.1:41001/stream/seg1.ts\nhttp://localhost:41001/sabr/seg2.m4s\n";
-        let rewritten = rewrite_manifest_urls(
-            m3u8,
-            41001,
-            41002,
-            "http://192.168.1.20:55555",
-            "deadbeef",
-        );
+        let rewritten =
+            rewrite_manifest_urls(m3u8, 41001, 41002, "http://192.168.1.20:55555", "deadbeef");
         assert!(rewritten.contains("http://192.168.1.20:55555/cast/deadbeef/m/stream/seg1.ts"));
         assert!(rewritten.contains("http://192.168.1.20:55555/cast/deadbeef/m/sabr/seg2.m4s"));
         assert!(!rewritten.contains("127.0.0.1:41001"));
         assert!(!rewritten.contains("localhost:41001"));
     }
-
 
     #[test]
     fn cast_manifest_rewrites_absolute_hls_segments_through_proxy_and_filters_avc1() {
@@ -1085,7 +1150,10 @@ mod tests {
             "http://192.168.4.88:55555/cast/deadbeef/m/proxy/hlstoken123?url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%2Fid%2F360%2Findex.m3u8"
         ));
         assert!(rewritten.contains("1080%2Findex.m3u8"));
-        assert!(!rewritten.contains("vp9"), "vp9/opus variant dropped: {rewritten}");
+        assert!(
+            !rewritten.contains("vp9"),
+            "vp9/opus variant dropped: {rewritten}"
+        );
         assert!(!rewritten.contains("720%2Findex.m3u8"));
 
         // Media playlist segments rewrite the same way.
@@ -1149,7 +1217,10 @@ mod tests {
 
         // 1. Missing/wrong token -> 403
         let bad = client
-            .get(format!("{}/cast/wrongtoken/m/manifest.m3u8", relay.origin()))
+            .get(format!(
+                "{}/cast/wrongtoken/m/manifest.m3u8",
+                relay.origin()
+            ))
             .send()
             .await
             .unwrap();
