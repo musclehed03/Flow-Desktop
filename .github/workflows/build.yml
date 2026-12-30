@@ -77,9 +77,12 @@ jobs:
   # so one formatting diff silently skipped clippy and the whole Rust test
   # suite on every run. They are independent jobs now: nothing here is
   # chained behind the frontend gates or behind each other.
+  # They run on ubuntu-24.04, not 22.04: libspa cannot compile against
+  # 22.04's PipeWire 0.3.48 SPA headers (the same failure as the deb legs),
+  # and 24.04 is the base the AppImage legs already build on.
   rust-checks:
     name: Rust checks (fmt + clippy)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
 
     steps:
@@ -89,7 +92,7 @@ jobs:
       - name: Install Linux system dependencies
         uses: ./.github/actions/apt-install
         with:
-          cache-key: build-deps-ubuntu-22.04-x64
+          cache-key: build-deps-ubuntu-24.04-x64
           packages: |
             build-essential
             clang
@@ -147,7 +150,7 @@ jobs:
 
   rust-tests:
     name: Rust tests
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
 
     steps:
@@ -157,7 +160,7 @@ jobs:
       - name: Install Linux system dependencies
         uses: ./.github/actions/apt-install
         with:
-          cache-key: build-deps-ubuntu-22.04-x64
+          cache-key: build-deps-ubuntu-24.04-x64
           packages: |
             build-essential
             clang
