@@ -10,6 +10,12 @@
 # with a desktop's GTK and Mesa stack, since it leaves those to the host.
 # Rendering is Mesa's software rasterizer: no GPU is needed.
 #
+# The base set below includes PipeWire: the app links libpipewire directly
+# for its native audio path, and a stock 24.04 desktop always has it, so the
+# container provides it the same way it provides the Mesa stack. (The .deb's
+# own Depends do not cover it — the bundler's library map has no PipeWire
+# entry — so without this the loader refuses to start the app at all.)
+#
 # Usage: smoke-test-linux.sh <package.deb|package.AppImage>
 set -euo pipefail
 
@@ -17,7 +23,7 @@ if [[ "${1:-}" == --inside ]]; then
   pkg="$2"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  desktop=(ca-certificates dbus xauth xvfb libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri libgles2 libglx-mesa0)
+  desktop=(ca-certificates dbus xauth xvfb libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri libgles2 libglx-mesa0 libpipewire-0.3-0t64)
   case "$pkg" in
     *.deb)
       apt-get install -y -qq --no-install-recommends "${desktop[@]}" "$pkg" >/dev/null
