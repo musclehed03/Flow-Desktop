@@ -13,14 +13,35 @@ export function readTauriBuildConfig(args, projectRoot = process.cwd()) {
   return config;
 }
 
+// Cargo writes bundles under target/<triple>/<profile>/bundle. The profile is
+// 'release' by default, 'debug' for --debug builds, or the custom profile a
+// '--profile <name>' cargo passthrough names (the nightly legs build with
+// '-- --profile nightly', so their bundles land under nightly/). An explicit
+// profile wins over --debug: it is the directory cargo actually wrote to.
+export function resolveBuildProfile(args) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    const value = arg === '--profile' ? args[index + 1] : arg.startsWith('--profile=') ? arg.slice('--profile='.length) : null;
+    if (value) {
+      if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error('Unsupported build profile');
+      return value;
+    }
+  }
+  return args.includes('--debug') ? 'debug' : 'release';
+}
+
+export function resolveBundleDir(args, projectRoot = process.cwd()) {
+  const targetAt = args.indexOf('--target');
+  const target = targetAt >= 0 ? args[targetAt + 1] : null;
+  if (target && !['x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu'].includes(target)) throw new Error('Unsupported RPM target');
+  return resolve(projectRoot, 'src-tauri/target', ...(target ? [target] : []), resolveBuildProfile(args), 'bundle');
+}
+
 // RPM cannot represent SemVer's '-' prerelease separator. Only the RPM header
 // uses '~'; the packaged executable and all three application versions stay unchanged.
 export async function packageRpmFromDeb(args, projectRoot = process.cwd()) {
   const config = readTauriBuildConfig(args, projectRoot);
-  const targetAt = args.indexOf('--target');
-  const target = targetAt >= 0 ? args[targetAt + 1] : null;
-  if (target && !['x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu'].includes(target)) throw new Error('Unsupported RPM target');
-  const bundle = resolve(projectRoot,'src-tauri/target', ...(target ? [target] : []), args.includes('--debug') ? 'debug' : 'release', 'bundle');
+  const bundle = resolveBundleDir(args, projectRoot);
   const debs = readdirSync(join(bundle, 'deb')).filter((name) => name.endsWith('.deb') && name.startsWith(config.productName + '_') && name.includes(config.version));
   if (debs.length !== 1) throw new Error('Expected exactly one matching Debian package for RPM conversion');
   const deb = join(bundle, 'deb', debs[0]);
