@@ -4,8 +4,11 @@ import {
   PLAYER_DEFAULT_ART,
   PLAYER_MAX_ART,
   PLAYER_MIN_VISIBLE_ART,
+  VIDEO_SLID_GAP,
+  VIDEO_SLID_MIN_COLUMN_WIDTH,
   computeNowPlayingLayout,
   computePlayerViewportLayout,
+  computeSlidStage,
   getToolbarButtonMetrics,
 } from "./playerLayout";
 
@@ -167,5 +170,68 @@ describe("computeNowPlayingLayout", () => {
     // Fullscreen 1080p-class column keeps a large stage (beta7.20 retest was ~1055px).
     const full = computeNowPlayingLayout(1920, 1000);
     expect(full.videoStageWidth).toBeGreaterThanOrEqual(1000);
+  });
+});
+
+describe("computeSlidStage", () => {
+  it("floats a recognizable cover beside a full-size video on a wide TV column", () => {
+    const slid = computeSlidStage(1500, 578);
+    expect(slid).not.toBeNull();
+    expect(slid?.coverSize).toBe(450);
+    expect(slid?.videoWidth).toBe(1018);
+    expect(slid?.rowWidth).toBe(1500);
+    // Neither piece overflows the stage space the centered video already fits.
+    expect(slid!.coverSize).toBeLessThanOrEqual(578);
+    expect((slid!.videoWidth * 9) / 16).toBeLessThanOrEqual(578);
+    expect(slid!.rowWidth).toBeLessThanOrEqual(1500);
+  });
+
+  it("keeps the cover at 30% of the width and the video height-capped on a smaller wide window", () => {
+    const slid = computeSlidStage(900, 428);
+    expect(slid?.coverSize).toBe(270);
+    expect(slid?.videoWidth).toBe(598);
+    expect(slid?.rowWidth).toBe(900);
+    expect(slid!.coverSize + VIDEO_SLID_GAP + slid!.videoWidth).toBe(slid!.rowWidth);
+  });
+
+  it("refuses below the column-width breakpoint so narrow windows stay centered", () => {
+    expect(computeSlidStage(VIDEO_SLID_MIN_COLUMN_WIDTH - 1, 600)).toBeNull();
+    expect(computeSlidStage(700, 950)).toBeNull();
+  });
+
+  it("refuses when the stage space is too short for a recognizable cover or a real video", () => {
+    expect(computeSlidStage(1500, 199)).toBeNull();
+    // Height-capped video would shrink under the minimum width.
+    expect(computeSlidStage(1500, 210)).toBeNull();
+  });
+});
+
+describe("computeNowPlayingLayout slid arrangement", () => {
+  it("slides when she prefers it and the column has room", () => {
+    const layout = computeNowPlayingLayout(1500, 950, { videoSlidPreferred: true });
+    expect(layout.videoStageArrangement).toBe("slid");
+    expect(layout.slidCoverSize).toBe(450);
+    expect(layout.slidVideoWidth).toBe(1018);
+    expect(layout.slidRowWidth).toBe(1500);
+  });
+
+  it("stays centered when the preference is off, unset, or the window is narrow", () => {
+    const off = computeNowPlayingLayout(1500, 950, { videoSlidPreferred: false });
+    expect(off.videoStageArrangement).toBe("centered");
+    expect(off.slidRowWidth).toBe(0);
+
+    const unset = computeNowPlayingLayout(1500, 950);
+    expect(unset.videoStageArrangement).toBe("centered");
+
+    const narrow = computeNowPlayingLayout(700, 950, { videoSlidPreferred: true });
+    expect(narrow.videoStageArrangement).toBe("centered");
+    expect(narrow.slidCoverSize).toBe(0);
+  });
+
+  it("stays centered when unmeasured or stacked with the queue", () => {
+    expect(computeNowPlayingLayout(0, 0, { videoSlidPreferred: true }).videoStageArrangement).toBe("centered");
+    expect(
+      computeNowPlayingLayout(1500, 950, { videoSlidPreferred: true, stackedWithQueue: true }).videoStageArrangement,
+    ).toBe("centered");
   });
 });

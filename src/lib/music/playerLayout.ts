@@ -10,6 +10,12 @@ export type PlayerDensity = "regular" | "compact" | "tight";
 export type ToolbarDensity = "regular" | "compact" | "tight";
 export type TransportSize = "lg" | "md" | "sm";
 export type QueueLayoutMode = "side-pane" | "split" | "stacked";
+/**
+ * Official-video stage arrangement: "centered" is today's video inset over the
+ * blurred backdrop; "slid" floats the sharp album cover beside the video
+ * (cover left, video nudged right) over the same untouched backdrop.
+ */
+export type VideoStageArrangement = "centered" | "slid";
 
 export interface ToolbarButtonMetrics {
   size: number;
@@ -37,6 +43,8 @@ export interface NowPlayingLayoutOptions {
   compact?: boolean;
   /** True when stacked below a queue pane on a narrow window (controls-only footer). */
   stackedWithQueue?: boolean;
+  /** Her persisted stage-arrangement choice; geometry still decides if the slid pair fits. */
+  videoSlidPreferred?: boolean;
 }
 
 export interface NowPlayingLayout {
@@ -59,6 +67,14 @@ export interface NowPlayingLayout {
    * 0 when the column size is unmeasured (caller falls back to CSS sizing).
    */
   videoStageWidth: number;
+  /** Effective stage arrangement once the preference meets the geometry. */
+  videoStageArrangement: VideoStageArrangement;
+  /** Sharp cover size (square px) in the slid arrangement; 0 when centered. */
+  slidCoverSize: number;
+  /** Video width in the slid arrangement; 0 when centered. */
+  slidVideoWidth: number;
+  /** Cover + gap + video in the slid arrangement — the width the controls span. 0 when centered. */
+  slidRowWidth: number;
 }
 
 /** Vertical space the official-video slot (pill + margins) occupies per density. */
@@ -75,6 +91,38 @@ const VIDEO_SLOT_HEIGHT: Record<PlayerDensity, number> = {
 export function computeVideoStageWidth(width: number, height: number, density: PlayerDensity, reservedControlsHeight: number): number {
   const availableHeight = Math.max(0, height - reservedControlsHeight - VIDEO_SLOT_HEIGHT[density]);
   return Math.max(0, Math.floor(Math.min(width, availableHeight * (16 / 9))));
+}
+
+/** Horizontal breathing room between the slid cover and the video. */
+export const VIDEO_SLID_GAP = 32;
+/** Below this column width the slid pair would crush the cover or the video — stay centered. */
+export const VIDEO_SLID_MIN_COLUMN_WIDTH = 900;
+/** The cover must stay big enough to recognize the album at a glance. */
+const VIDEO_SLID_MIN_COVER = 200;
+/** The video must stay a real viewing window, not a thumbnail. */
+const VIDEO_SLID_MIN_VIDEO_WIDTH = 400;
+
+export interface SlidStageGeometry {
+  coverSize: number;
+  videoWidth: number;
+  rowWidth: number;
+}
+
+/**
+ * Geometry for the slid arrangement inside the same stage space the centered
+ * video already fits: the cover takes up to 30% of the column width (never
+ * taller than the stage space), the video keeps its height-capped 16:9 size
+ * in what remains. Returns null when either piece would fall below its
+ * readable minimum — the caller falls back to the centered stage.
+ */
+export function computeSlidStage(width: number, availableHeight: number): SlidStageGeometry | null {
+  const safeW = Math.max(0, width);
+  const safeH = Math.max(0, availableHeight);
+  if (safeW < VIDEO_SLID_MIN_COLUMN_WIDTH || safeH < VIDEO_SLID_MIN_COVER) return null;
+  const coverSize = Math.floor(Math.min(safeH, safeW * 0.3));
+  const videoWidth = Math.floor(Math.min(safeH * (16 / 9), safeW - coverSize - VIDEO_SLID_GAP));
+  if (coverSize < VIDEO_SLID_MIN_COVER || videoWidth < VIDEO_SLID_MIN_VIDEO_WIDTH) return null;
+  return { coverSize, videoWidth, rowWidth: coverSize + VIDEO_SLID_GAP + videoWidth };
 }
 
 export const PLAYER_MAX_ART = 520;
@@ -187,6 +235,10 @@ export function computeNowPlayingLayout(
       showSecondaryBadges: false,
       showOfficialVideoSlot: false,
       videoStageWidth: 0,
+      videoStageArrangement: "centered",
+      slidCoverSize: 0,
+      slidVideoWidth: 0,
+      slidRowWidth: 0,
     };
   }
 
@@ -222,6 +274,10 @@ export function computeNowPlayingLayout(
       showSecondaryBadges,
       showOfficialVideoSlot: true,
       videoStageWidth: 0,
+      videoStageArrangement: "centered",
+      slidCoverSize: 0,
+      slidVideoWidth: 0,
+      slidRowWidth: 0,
     };
   }
 
@@ -229,6 +285,9 @@ export function computeNowPlayingLayout(
   const rawArt = Math.min(PLAYER_MAX_ART, availableHeightForArt, safeW);
   const showArtwork = rawArt >= PLAYER_MIN_VISIBLE_ART;
   const artSize = showArtwork ? Math.floor(rawArt) : 0;
+
+  const availableStageHeight = Math.max(0, safeH - reservedControlsHeight - VIDEO_SLOT_HEIGHT[density]);
+  const slid = options.videoSlidPreferred ? computeSlidStage(safeW, availableStageHeight) : null;
 
   return {
     density,
@@ -240,5 +299,9 @@ export function computeNowPlayingLayout(
     showSecondaryBadges,
     showOfficialVideoSlot: true,
     videoStageWidth: computeVideoStageWidth(safeW, safeH, density, reservedControlsHeight),
+    videoStageArrangement: slid ? "slid" : "centered",
+    slidCoverSize: slid?.coverSize ?? 0,
+    slidVideoWidth: slid?.videoWidth ?? 0,
+    slidRowWidth: slid?.rowWidth ?? 0,
   };
 }

@@ -83,10 +83,12 @@ interface PlayerTransportProps {
   size?: "lg" | "md" | "sm";
   /** Shuffle and repeat at the ends of the row. */
   withModes?: boolean;
+  /** Spread the row across the full stage width (slid video layout) instead of a center cluster. */
+  spread?: boolean;
 }
 
 /** Previous, play/pause and next for the full player, with shuffle and repeat when asked. */
-export function PlayerTransport({ size = "lg", withModes = true }: PlayerTransportProps) {
+export function PlayerTransport({ size = "lg", withModes = true, spread = false }: PlayerTransportProps) {
   const isPlaying = useMusicPlayerStore((s) => s.isPlaying);
   const loading = useMusicPlayerStore((s) => s.isBuffering || s.loadingStreamId !== null);
   const isShuffle = useMusicPlayerStore((s) => s.isShuffle);
@@ -122,7 +124,8 @@ export function PlayerTransport({ size = "lg", withModes = true }: PlayerTranspo
     <div
       dir="ltr"
       data-player-transport-size={size}
-      className={`flex w-full min-w-0 shrink-0 items-center ${split ? `justify-center ${rowGap}` : `justify-between ${rowGap}`}`}
+      data-player-transport-spread={spread ? "true" : undefined}
+      className={`flex w-full min-w-0 shrink-0 items-center ${spread || !split ? `justify-between ${rowGap}` : `justify-center ${rowGap}`}`}
     >
       <HapticButton
         onClick={toggleShuffle}

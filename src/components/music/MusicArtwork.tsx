@@ -15,6 +15,8 @@ interface MusicArtworkProps {
   transition?: Transition;
   loading?: boolean;
   iconClassName?: string;
+  /** "contain" shows the whole cover uncropped (the slid stage cover); default fills as today. */
+  fit?: "cover" | "contain";
 }
 
 export function MusicArtwork({
@@ -26,6 +28,7 @@ export function MusicArtwork({
   transition,
   loading = false,
   iconClassName = "h-5 w-5",
+  fit = "cover",
 }: MusicArtworkProps) {
   const imageSrc = useProxiedImageUrl(upgradeMusicImageUrl(src));
   const { src: displaySrc, onError } = useImageFallback([imageSrc]);
@@ -45,7 +48,7 @@ export function MusicArtwork({
           loading="lazy"
           draggable={false}
           onError={onError}
-          className="h-full w-full object-cover"
+          className={`h-full w-full ${fit === "contain" ? "object-contain" : "object-cover"}`}
         />
       ) : (
         <div className="grid h-full w-full place-items-center text-chrome-neutral-500" aria-hidden>

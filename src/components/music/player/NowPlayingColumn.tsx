@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { motion } from "framer-motion";
-import { Heart, MoreHorizontal } from "lucide-react";
+import { Columns2, Heart, MoreHorizontal, RectangleHorizontal } from "lucide-react";
 
 import { getString } from "../../../lib/i18n/index";
 import { SETTINGS } from "../../../lib/settings/schema";
@@ -13,7 +13,7 @@ import { useMusicPlayerStore } from "../../../store/useMusicPlayerStore";
 import { useCastStore } from "../../../store/useCastStore";
 import { isLocalMediaId } from "../../../lib/localMediaId";
 import { toggleSongLikeWithToast } from "../../../lib/songLikeToast";
-import { computeNowPlayingLayout } from "../../../lib/music/playerLayout";
+import { computeNowPlayingLayout, VIDEO_SLID_GAP } from "../../../lib/music/playerLayout";
 import type { SongItem } from "../../../types/music";
 import { HapticButton } from "../HapticButton";
 import { AudioSourceBadge } from "../AudioSourceBadge";
@@ -60,8 +60,9 @@ export function NowPlayingColumn({
 }: NowPlayingColumnProps) {
   const columnRef = useRef<HTMLDivElement>(null);
   const { width, height } = useElementSize(columnRef);
-  const layout = computeNowPlayingLayout(width, height, { compact, stackedWithQueue });
-  const { density, artSize, showArtwork, transportSize, scrubberStackedTimes, showSecondaryBadges, showOfficialVideoSlot, videoStageWidth } = layout;
+  const [slidLayoutPref, setSlidLayoutPref] = useBoolPref(SETTINGS.MUSIC_VIDEO_SLID_LAYOUT);
+  const layout = computeNowPlayingLayout(width, height, { compact, stackedWithQueue, videoSlidPreferred: slidLayoutPref });
+  const { density, artSize, showArtwork, transportSize, scrubberStackedTimes, showSecondaryBadges, showOfficialVideoSlot, videoStageWidth, videoStageArrangement, slidCoverSize, slidVideoWidth, slidRowWidth } = layout;
   const metaBtn = `${META_BTN_BASE} ${density === "tight" ? "h-9 w-9" : "h-11 w-11"}`;
   const titleClass =
     density === "tight"
@@ -115,6 +116,17 @@ export function NowPlayingColumn({
   const chromeHide = useChromeHide();
   const queueSource = useMusicPlayerStore((s) => s.queueSource);
 
+  // The local video stage is on screen (not the cast plate, not audio-only).
+  const localVideoShowing = !audioOnly && videoMode && !!officialVideoId && !castingThisPlayer;
+  // Slid arrangement: the sharp cover floats beside the video over the
+  // untouched blurred backdrop — only when the solver found room for both
+  // without crushing either, and never when she hides artwork.
+  const slid = localVideoShowing && !hideArtwork && videoStageArrangement === "slid";
+  const slidVideoId = slid ? officialVideoId : null;
+  // In slid mode the reserved controls span the stage row instead of the
+  // centered max-w-2xl grouping (wide-screen elongation).
+  const controlsClass = slid ? detailsClass.replace("max-w-2xl", "max-w-none") : detailsClass;
+
   useEffect(() => {
     if (!likesLoaded) void loadLikes();
   }, [likesLoaded, loadLikes]);
@@ -133,6 +145,39 @@ export function NowPlayingColumn({
     >
       {showArtwork && (
         <VisualizerArtwork size={artSize}>
+          {slidVideoId ? (
+            <motion.div
+              layout
+              transition={LAYOUT_SPRING}
+              data-video-arrangement="slid"
+              className="relative flex shrink-0 items-center"
+              style={{ width: slidRowWidth, gap: VIDEO_SLID_GAP }}
+            >
+              {/* The sharp cover itself, whole and uncropped, floating over
+                  the blurred backdrop — no panel, no box behind it. */}
+              <div
+                data-slid-cover="true"
+                className="relative shrink-0 overflow-hidden rounded-2xl shadow-2xl"
+                style={{ width: slidCoverSize, height: slidCoverSize }}
+              >
+                <MusicArtwork
+                  src={track.thumbnail}
+                  alt={track.title}
+                  loading={loading}
+                  fit="contain"
+                  iconClassName={slidCoverSize < 120 ? "h-8 w-8" : "h-16 w-16"}
+                  className="h-full w-full"
+                />
+              </div>
+              <div
+                data-slid-video="true"
+                className="relative shrink-0 overflow-hidden rounded-2xl bg-black"
+                style={{ width: slidVideoWidth, height: Math.round((slidVideoWidth * 9) / 16) }}
+              >
+                <OfficialVideoStage videoId={slidVideoId} poster={track.thumbnail} title={track.title} />
+              </div>
+            </motion.div>
+          ) : (
           <motion.div
             layout
             transition={LAYOUT_SPRING}
@@ -168,6 +213,7 @@ export function NowPlayingColumn({
               </>
             )}
           </motion.div>
+          )}
         </VisualizerArtwork>
       )}
 
@@ -177,7 +223,27 @@ export function NowPlayingColumn({
           data-official-video-slot="true"
           className={`${videoSlotClass} transition-opacity duration-300 ${chromeHide.hidden ? "pointer-events-none opacity-0" : "opacity-100"}`}
         >
-          <OfficialVideoToggle track={track} />
+          <div className="flex items-center justify-center gap-2">
+            <OfficialVideoToggle track={track} />
+            {localVideoShowing && (
+              <button
+                type="button"
+                data-video-layout-toggle="true"
+                aria-pressed={slidLayoutPref}
+                aria-label={slidLayoutPref ? "Stage layout: cover beside the video" : "Stage layout: video centered"}
+                data-tooltip={slidLayoutPref ? "Cover beside the video" : "Video centered"}
+                onClick={() => setSlidLayoutPref(!slidLayoutPref)}
+                className="inline-flex min-h-8 shrink-0 items-center gap-2 rounded-full bg-surface-container-high px-3.5 py-1.5 text-xs font-semibold tracking-wide text-chrome-neutral-100 select-none"
+              >
+                {slidLayoutPref ? (
+                  <Columns2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <RectangleHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span className="leading-none">{slidLayoutPref ? "Cover + Video" : "Centered"}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -186,7 +252,8 @@ export function NowPlayingColumn({
         layout="position"
         transition={LAYOUT_SPRING}
         data-player-controls-reserved="true"
-        className={`${detailsClass} transition-opacity duration-300 ${chromeHide.hidden ? "pointer-events-none opacity-0" : "opacity-100"}`}
+        style={slid ? { width: slidRowWidth } : undefined}
+        className={`${controlsClass} transition-opacity duration-300 ${chromeHide.hidden ? "pointer-events-none opacity-0" : "opacity-100"}`}
       >
         {/* The "Playing from" pill lives here now (Defect G): with the
             bottom control chrome, left-aligned alongside the title —
@@ -236,7 +303,7 @@ export function NowPlayingColumn({
         </div>
 
         <MusicScrubber size="lg" showTimes stackedTimes={scrubberStackedTimes} countdown expressive suspended={chromeHide.hidden} />
-        <PlayerTransport size={transportSize} />
+        <PlayerTransport size={transportSize} spread={slid} />
       </motion.div>
     </motion.div>
   );
