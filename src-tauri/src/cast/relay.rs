@@ -1802,12 +1802,40 @@ mod tests {
             .unwrap();
         assert_eq!(bad.status(), 403);
 
-        // 2. Traversal attempt -> 400
+        // 2. Traversal attempt -> 400. Sent over a raw socket on purpose:
+        // reqwest's URL parser normalizes `..` segments away before the
+        // request leaves the client (verified on the wire:
+        // `/cast/<token>/m/../etc/passwd` is sent as
+        // `/cast/<token>/etc/passwd`), so no HTTP client can deliver a
+        // traversal to the relay. The relay's own traversal check only
+        // fires for raw requests like this one.
         let valid_url =
             relay.rewrite_url(&format!("http://127.0.0.1:{real_media_port}/manifest.m3u8"));
+        let raw_path = valid_url
+            .strip_prefix(relay.origin())
+            .unwrap()
+            .replace("manifest.m3u8", "../etc/passwd");
+        let mut raw = TcpStream::connect(relay.bind_addr()).await.unwrap();
+        let request = format!(
+            "GET {raw_path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+            relay.bind_addr()
+        );
+        raw.write_all(request.as_bytes()).await.unwrap();
+        let mut raw_resp = String::new();
+        raw.read_to_string(&mut raw_resp).await.unwrap();
+        let raw_status: u16 = raw_resp
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .expect("raw response has a status code");
+        assert_eq!(raw_status, 400);
+
+        // 2b. The same URL through reqwest arrives normalized, as the
+        // unknown route `/cast/<token>/etc/passwd`: the relay refuses it
+        // with 404 and serves nothing.
         let traversal_url = valid_url.replace("manifest.m3u8", "../etc/passwd");
         let trav = client.get(&traversal_url).send().await.unwrap();
-        assert_eq!(trav.status(), 400);
+        assert_eq!(trav.status(), 404);
 
         // 3. Valid token -> 200 + rewritten manifest body
         let ok = client.get(&valid_url).send().await.unwrap();
