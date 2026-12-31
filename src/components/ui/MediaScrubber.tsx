@@ -22,6 +22,8 @@ interface MediaScrubberProps {
   className?: string;
   /** Opt in to the Material 3 Expressive look; ignored when the user turns it off. */
   expressive?: boolean;
+  /** The bar is covered or chrome-hidden: the wavy canvas heartbeats without drawing (Defect J). */
+  squigglySuspended?: boolean;
   /** Which shape the Expressive look takes. */
   barStyle?: string;
   /**
@@ -50,6 +52,7 @@ export function MediaScrubber({
   ariaLabel = getString("music_seek"),
   className = "",
   expressive = false,
+  squigglySuspended = false,
   barStyle = "default",
   clock,
   playing = false,
@@ -245,6 +248,7 @@ export function MediaScrubber({
         readRatio={following && clock ? () => clock() / duration : undefined}
         playing={playing}
         pressed={dragging}
+        suspended={squigglySuspended}
         look={SQUIGGLY_SEEK}
       />
     </div>

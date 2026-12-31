@@ -27,6 +27,15 @@ export const SQUIGGLY_MINI: SquigglyLook = { stroke: 3, amplitude: 2, wavelength
 const INACTIVE_ALPHA = 0.24;
 /** Points along the wave per pixel of track. */
 const WAVE_STEP_PX = 2;
+/**
+ * Draws are capped at ~30/s (Defect J): the wave travels one wavelength a
+ * second, so 30 draws are visually lossless, while every draw forces the
+ * compositor to repaint the whole window — on software-rendered
+ * WebKitGTK an uncapped 60/s draw loop under a fullscreen video pegs the
+ * web process. Skipped frames still heartbeat the loop; they just do not
+ * draw.
+ */
+const SQUIGGLY_MIN_DRAW_MS = 34;
 
 /** A critically damped spring towards `target`, Material's slow effects (stiffness 800). */
 function springStep(value: number, velocity: number, target: number, dtS: number, stiffness: number): [number, number] {
@@ -47,17 +56,20 @@ interface SquigglyCanvasProps {
   pressed: boolean;
   /** Holds the wave still under the pointer, as Android does while dragging; defaults to `pressed`. */
   still?: boolean;
+  /** Covered or chrome-hidden (e.g. under fullscreen video): heartbeat only, never draw. */
+  suspended?: boolean;
   look: SquigglyLook;
   className?: string;
 }
 
-export function SquigglyCanvas({ ratio, readRatio, playing, pressed, still = pressed, look, className = "" }: SquigglyCanvasProps) {
+export function SquigglyCanvas({ ratio, readRatio, playing, pressed, still = pressed, suspended = false, look, className = "" }: SquigglyCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const live = useRef({ ratio, readRatio, playing, pressed, still, look });
-  live.current = { ratio, readRatio, playing, pressed, still, look };
+  const live = useRef({ ratio, readRatio, playing, pressed, still, suspended, look });
+  live.current = { ratio, readRatio, playing, pressed, still, suspended, look };
   const state = useRef({ phase: 0, amplitude: playing ? 1 : 0, ampV: 0, thumb: look.thumb, thumbV: 0, color: "", colorAt: 0 });
   const raf = useRef<number | null>(null);
   const last = useRef(0);
+  const lastDraw = useRef(0);
   const size = useRef({ width: 0, height: 0 });
 
   const draw = () => {
@@ -119,17 +131,27 @@ export function SquigglyCanvas({ ratio, readRatio, playing, pressed, still = pre
   };
 
   const frame = (now: number) => {
-    const dtS = Math.min(0.05, (now - last.current) / 1000);
-    last.current = now;
-    const { playing: on, pressed: held, still: hold, look: l, readRatio: read } = live.current;
+    const { playing: on, pressed: held, still: hold, look: l, readRatio: read, suspended: susp } = live.current;
     const s = state.current;
     const moving = on && !hold;
+    const settling = s.ampV !== 0 || s.thumbV !== 0;
+    if (susp || document.hidden || (lastDraw.current > 0 && now - lastDraw.current < SQUIGGLY_MIN_DRAW_MS)) {
+      // No draw this frame (suspended, hidden, or inside the draw cap):
+      // the loop heartbeats on, and the next draw integrates the whole
+      // elapsed time, so the wave's speed is unchanged.
+      if (susp || document.hidden) last.current = now;
+      raf.current = moving || settling || (on && read) ? requestAnimationFrame(frame) : null;
+      return;
+    }
+    const dtS = Math.min(0.05, (now - last.current) / 1000);
+    last.current = now;
+    lastDraw.current = now;
     if (moving) s.phase = (s.phase + dtS) % 1;
     [s.amplitude, s.ampV] = springStep(s.amplitude, s.ampV, on ? 1 : 0, dtS, 800);
     [s.thumb, s.thumbV] = springStep(s.thumb, s.thumbV, held ? l.thumbPressed : l.thumb, dtS, 1400);
     draw();
-    const settling = s.ampV !== 0 || s.thumbV !== 0;
-    raf.current = moving || settling || (on && read) ? requestAnimationFrame(frame) : null;
+    const settled = s.ampV !== 0 || s.thumbV !== 0;
+    raf.current = moving || settled || (on && read) ? requestAnimationFrame(frame) : null;
   };
 
   const wake = () => {
@@ -159,7 +181,7 @@ export function SquigglyCanvas({ ratio, readRatio, playing, pressed, still = pre
   // Any change of what is shown wakes the loop; it stops itself once nothing moves.
   useEffect(() => {
     wake();
-  }, [ratio, readRatio, playing, pressed, still, look]);
+  }, [ratio, readRatio, playing, pressed, still, suspended, look]);
 
   useEffect(
     () => () => {

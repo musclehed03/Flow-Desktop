@@ -14,6 +14,8 @@ interface MusicScrubberProps {
   countdown?: boolean;
   className?: string;
   expressive?: boolean;
+  /** The bar is covered or chrome-hidden: suspend the wavy canvas's draws (Defect J). */
+  suspended?: boolean;
 }
 
 export function MusicScrubber({
@@ -24,6 +26,7 @@ export function MusicScrubber({
   countdown = false,
   className = "",
   expressive = false,
+  suspended = false,
 }: MusicScrubberProps) {
   const progress = useMusicPlayerStore((s) => s.progress);
   const duration = useMusicPlayerStore((s) => s.duration);
@@ -45,6 +48,7 @@ export function MusicScrubber({
       countdown={countdown}
       className={className}
       expressive={expressive}
+      squigglySuspended={suspended}
       barStyle={barStyle}
       // Only the full player's large bar follows the audio frame by frame; the
       // dock's edge line moves too little per second to need it.

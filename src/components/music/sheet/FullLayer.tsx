@@ -18,6 +18,8 @@ import { useVolumeFeedback } from "../../../lib/useVolumeFeedback";
 import { VolumeFeedbackPill } from "../../ui/VolumeFeedbackPill";
 import { PlayerErrorState } from "../../ui/PlayerErrorState";
 import { getString } from "../../../lib/i18n/index";
+import { ChromeHideContext, type ChromeHideState } from "../../../lib/player/chromeHideContext";
+import { useControlsHideDelayRef } from "../../../lib/player/useControlsHideDelay";
 import { HapticButton } from "../HapticButton";
 import { MusicPresentationControls } from "../MusicPresentationControls";
 import { MusicStreamQualitySeal } from "../StreamQualitySeal";
@@ -69,7 +71,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
   const volume = useMusicPlayerStore((s) => s.volume);
   const isMuted = useMusicPlayerStore((s) => s.isMuted);
   const isPlaying = useMusicPlayerStore((s) => s.isPlaying);
-  const queueSource = useMusicPlayerStore((s) => s.queueSource);
+  const musicFullscreen = useMusicPlayerStore((s) => s.musicFullscreen);
   const { feedback: volumeFeedback, show: showVolumeFeedback } = useVolumeFeedback();
   const volumeWheelRef = useMusicWheelVolume<HTMLButtonElement>({ onFeedback: showVolumeFeedback });
   const setViewState = useMusicPlayerStore((s) => s.setViewState);
@@ -131,6 +133,53 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
     return true;
   }, [volumeOpen, eqOpen, wide, lyricsExpanded]);
   useMusicPlayerKeyboard(open, onEscape);
+
+  // The one idle-hide system for fullscreen video (Defects F+G, mirroring
+  // the Watch player's chrome pattern): after the shared hide delay with
+  // no pointer or key activity, the top bar, the bottom controls, the
+  // stage buttons and the cursor all hide together, and any activity
+  // brings them all back. Nothing overlays the frame while hidden. Only
+  // armed for a playing fullscreen video — paused, loading, an open
+  // popover, or an error keeps the chrome up.
+  const [chromeHidden, setChromeHidden] = useState(false);
+  const chromeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chromeControlsHoverRef = useRef(false);
+  const chromeHideDelayRef = useControlsHideDelayRef();
+  const chromeCanHide =
+    musicFullscreen && videoMode && isPlaying && !eqOpen && !volumeOpen && !musicError.errorInfo;
+  const chromeCanHideRef = useRef(chromeCanHide);
+  chromeCanHideRef.current = chromeCanHide;
+  const revealChrome = useCallback(() => {
+    setChromeHidden(false);
+    if (chromeTimerRef.current) {
+      clearTimeout(chromeTimerRef.current);
+      chromeTimerRef.current = null;
+    }
+    if (!chromeCanHideRef.current) return;
+    chromeTimerRef.current = setTimeout(() => {
+      chromeTimerRef.current = null;
+      if (chromeCanHideRef.current && !chromeControlsHoverRef.current) setChromeHidden(true);
+    }, chromeHideDelayRef.current);
+  }, [chromeHideDelayRef]);
+  useEffect(() => {
+    revealChrome();
+  }, [chromeCanHide, revealChrome]);
+  useEffect(
+    () => () => {
+      if (chromeTimerRef.current) clearTimeout(chromeTimerRef.current);
+    },
+    [],
+  );
+  const chromeHideValue = useMemo<ChromeHideState>(
+    () => ({
+      hidden: chromeHidden,
+      reveal: revealChrome,
+      setControlsHover: (hovering: boolean) => {
+        chromeControlsHoverRef.current = hovering;
+      },
+    }),
+    [chromeHidden, revealChrome],
+  );
 
   const fullBleedLyrics = isLyrics && (!wide || lyricsExpanded);
   const sideTab: SidePaneTab = isLyrics ? "lyrics" : "queue";
@@ -205,7 +254,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
       aria-hidden={!open}
       // While the dock is dragged or the player sinks, the pointer belongs to the dock.
       data-flow-player-surface="music"
-      className={`absolute top-0 flex h-[calc(100vh-var(--app-titlebar-height))] w-screen flex-col overflow-hidden bg-[var(--player-ground)] outline-none ${open ? "" : "pointer-events-none"}`}
+      className={`absolute top-0 flex h-[calc(100vh-var(--app-titlebar-height))] w-screen flex-col overflow-hidden bg-[var(--player-ground)] outline-none ${open ? "" : "pointer-events-none"} ${chromeHidden ? "cursor-none [&_*]:!cursor-none" : ""}`}
       // Screen coordinates, the same in either direction: the card it sits in is placed by them too.
       style={{ ...playerColors.rootStyle, left: 0, x: offsetX, y: offsetY, opacity: groundOpacity }}
       {...(open ? drag : {})}
@@ -215,7 +264,11 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
       <motion.div
         style={{ opacity: innerOpacity, y: innerRise }}
         className="relative flex min-h-0 flex-1 flex-col"
+        onPointerMove={revealChrome}
+        onPointerDown={revealChrome}
+        onKeyDown={revealChrome}
       >
+        <ChromeHideContext.Provider value={chromeHideValue}>
         <div data-sensory-decoration="true">
           <AmbientBackdrop
             imageSrc={accentSrc}
@@ -240,7 +293,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
           data-toolbar-density={viewport.toolbarDensity}
           data-toolbar-wrap={viewport.toolbarWrap ? "true" : "false"}
           style={trafficLightsRoom ? { paddingLeft: trafficLightsRoom } : undefined}
-          className={`relative z-40 w-full shrink-0 ${viewport.toolbarPaddingClass} ${
+          className={`relative z-40 w-full shrink-0 transition-opacity duration-300 ${chromeHidden ? "pointer-events-none opacity-0" : "opacity-100"} ${viewport.toolbarPaddingClass} ${
             viewport.toolbarWrap
               ? "flex flex-wrap items-center justify-between gap-x-2 gap-y-2"
               : "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3"
@@ -254,21 +307,11 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
             </GroupItem>
           </PlayerButtonGroup>
 
-          {queueSource && viewport.showQueueSource ? (
-            <p
-              className={`line-clamp-1 min-w-0 rounded-full bg-[var(--player-tonal)] px-3.5 py-1.5 text-center text-sm text-[color-mix(in_srgb,var(--player-ink)_72%,transparent)] ${
-                viewport.queueSourceOnOwnRow
-                  ? "order-3 w-full"
-                  : viewport.toolbarWrap
-                    ? "max-w-[16rem] truncate"
-                    : "max-w-md justify-self-center truncate"
-              }`}
-            >
-              {getString("playing_from")} <span className="font-medium text-[var(--player-ink)]">{queueSource}</span>
-            </p>
-          ) : !viewport.toolbarWrap ? (
-            <span />
-          ) : null}
+          {/* The "Playing from" pill no longer sits top-center (Defect G:
+              it covered the middle of the video frame). It lives with the
+              bottom control chrome in NowPlayingColumn now, alongside the
+              track title, and hides with the rest of the chrome. */}
+          {!viewport.toolbarWrap ? <span /> : null}
 
           <PlayerButtonGroup
             density={viewport.toolbarDensity}
@@ -518,6 +561,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>; 
           </motion.div>
         )}
         <VisualizerDockStrip placement="full-player" surface="music" />
+        </ChromeHideContext.Provider>
       </motion.div>
     </motion.div>
   );

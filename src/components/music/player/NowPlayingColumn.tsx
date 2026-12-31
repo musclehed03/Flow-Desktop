@@ -5,6 +5,7 @@ import { Heart, MoreHorizontal } from "lucide-react";
 import { getString } from "../../../lib/i18n/index";
 import { SETTINGS } from "../../../lib/settings/schema";
 import { useAudioOnlyMode } from "../../../lib/player/audioOnlyMode";
+import { useChromeHide } from "../../../lib/player/chromeHideContext";
 import { useBoolPref } from "../../../lib/usePreference";
 import { useElementSize } from "../../../lib/useElementSize";
 import { useLikesStore } from "../../../store/useLikesStore";
@@ -109,6 +110,10 @@ export function NowPlayingColumn({
 
   const videoId = track.videoId ?? track.id;
   const liked = likedItems.some((item) => item.kind === "music" && item.id === videoId);
+  // Fullscreen-video chrome (Defects F+G): the shared idle-hide owned by
+  // FullLayer — this column's control region fades with everything else.
+  const chromeHide = useChromeHide();
+  const queueSource = useMusicPlayerStore((s) => s.queueSource);
 
   useEffect(() => {
     if (!likesLoaded) void loadLikes();
@@ -170,7 +175,7 @@ export function NowPlayingColumn({
       {showOfficialVideoSlot && !audioOnly && (
         <div
           data-official-video-slot="true"
-          className={videoSlotClass}
+          className={`${videoSlotClass} transition-opacity duration-300 ${chromeHide.hidden ? "pointer-events-none opacity-0" : "opacity-100"}`}
         >
           <OfficialVideoToggle track={track} />
         </div>
@@ -181,8 +186,17 @@ export function NowPlayingColumn({
         layout="position"
         transition={LAYOUT_SPRING}
         data-player-controls-reserved="true"
-        className={detailsClass}
+        className={`${detailsClass} transition-opacity duration-300 ${chromeHide.hidden ? "pointer-events-none opacity-0" : "opacity-100"}`}
       >
+        {/* The "Playing from" pill lives here now (Defect G): with the
+            bottom control chrome, left-aligned alongside the title —
+            never top-center over the video frame — and it hides with
+            the chrome in fullscreen. */}
+        {queueSource && (
+          <p className="line-clamp-1 max-w-full self-start truncate rounded-full bg-[var(--player-tonal)] px-3.5 py-1.5 text-sm text-[color-mix(in_srgb,var(--player-ink)_72%,transparent)]">
+            {getString("playing_from")} <span className="font-medium text-[var(--player-ink)]">{queueSource}</span>
+          </p>
+        )}
         <div ref={menu.cardRef} onContextMenu={menu.openMenuFromContext} className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 dir="auto"
@@ -221,7 +235,7 @@ export function NowPlayingColumn({
           <MusicCardMenu actions={menuActions} anchor={menu.anchor} onClose={menu.closeMenu} show={menu.showMenu} />
         </div>
 
-        <MusicScrubber size="lg" showTimes stackedTimes={scrubberStackedTimes} countdown expressive />
+        <MusicScrubber size="lg" showTimes stackedTimes={scrubberStackedTimes} countdown expressive suspended={chromeHide.hidden} />
         <PlayerTransport size={transportSize} />
       </motion.div>
     </motion.div>
