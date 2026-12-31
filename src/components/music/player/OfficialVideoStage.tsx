@@ -496,7 +496,12 @@ export function OfficialVideoStage({ videoId, poster, title }: OfficialVideoStag
         );
       })}
       <div
-        className={`absolute end-3 top-3 flex gap-2 transition-opacity duration-300 ${chromeHide.hidden ? "pointer-events-none opacity-0" : "opacity-100"}`}
+        // z-10, above both video slots (front z-2, back z-1): since the
+        // Defect I dissolve gave the slots positive z-indexes, a z-auto
+        // cluster here paints AND hit-tests UNDER the front video — the
+        // expand/pop-out clicks landed on the video's togglePlay instead
+        // (founder defect 2026-12-31: expand paused, never fullscreened).
+        className={`absolute end-3 top-3 z-10 flex gap-2 transition-opacity duration-300 ${chromeHide.hidden ? "pointer-events-none opacity-0" : "opacity-100"}`}
         onPointerEnter={() => {
           chromeHide.setControlsHover(true);
           chromeHide.reveal();
@@ -526,7 +531,7 @@ export function OfficialVideoStage({ videoId, poster, title }: OfficialVideoStag
           }} />
       ))}
       {loading && (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/40">
+        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-black/40">
           <Loader2 className="h-8 w-8 animate-spin text-white" aria-hidden="true" />
         </div>
       )}
