@@ -643,6 +643,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     currentIndex: number,
     resume: boolean,
     positionSeconds: number,
+    itemId: string | null,
   ) => {
     if (canonicalKind === "music") {
       const music = useMusicPlayerStore.getState();
@@ -660,6 +661,15 @@ export const useCastStore = create<CastStoreState>((set, get) => {
           restoredPaused: true,
         });
       }
+      // The same item may also be open on the Watch surface (a music cast
+      // presenting the song's official video): stamp the cast position
+      // there too, so whichever surface she resumes from starts at the
+      // cast position — never a stale local one. It stays paused; the
+      // canonical store above owns the resume.
+      const video = usePlayerStore.getState();
+      if (itemId && video.currentVideo?.id === itemId && video.currentTime !== positionSeconds) {
+        usePlayerStore.setState({ currentTime: positionSeconds });
+      }
     } else if (canonicalKind === "video") {
       const video = usePlayerStore.getState();
       if (!video.currentVideo) return;
@@ -672,6 +682,16 @@ export const useCastStore = create<CastStoreState>((set, get) => {
           playing: resume,
         },
       });
+      // Symmetric stamp for the music store when it holds the same song.
+      const music = useMusicPlayerStore.getState();
+      if (
+        itemId &&
+        music.currentTrack &&
+        (music.currentTrack.videoId ?? music.currentTrack.id) === itemId &&
+        music.progress !== positionSeconds
+      ) {
+        useMusicPlayerStore.setState({ progress: positionSeconds });
+      }
     }
   };
 
@@ -890,8 +910,9 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         // back to local playback (paused — the session's state is gone),
         // instead of leaving the local stores paused on a stale queue.
         const { canonicalKind, currentIndex, currentTime } = prev;
+        const itemId = prev.queue[prev.currentIndex]?.id ?? null;
         teardownSession();
-        handBackToLocal(canonicalKind, currentIndex, false, currentTime);
+        handBackToLocal(canonicalKind, currentIndex, false, currentTime, itemId);
         return;
       }
 
@@ -1219,6 +1240,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
     stopCast: async () => {
       if (get().isLoading) return; // stop queued during remux/load would fire after LOAD and revoke relay before TV fetches
       const { canonicalKind, currentIndex } = get();
+      const itemId = get().queue[currentIndex]?.id ?? null;
 
       let resumePosition = get().currentTime;
       let shouldResume = get().playerState === "PLAYING" || get().playerState === "BUFFERING";
@@ -1233,7 +1255,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
       }
 
       teardownSession();
-      handBackToLocal(canonicalKind, currentIndex, shouldResume, resumePosition);
+      handBackToLocal(canonicalKind, currentIndex, shouldResume, resumePosition, itemId);
     },
 
     stopAndClear: async () => {
@@ -1281,6 +1303,10 @@ registerCastTransport({
   },
   mediaKind: () => useCastStore.getState().mediaKind,
   canonicalKind: () => useCastStore.getState().canonicalKind,
+  currentItemId: () => {
+    const s = useCastStore.getState();
+    return s.queue[s.currentIndex]?.id ?? null;
+  },
   loadIndex: async (index, startTimeSeconds = 0) => {
     // Canonical stores call this AFTER setting their own queue/index; the
     // mirror already holds the item. Load it on the receiver directly —

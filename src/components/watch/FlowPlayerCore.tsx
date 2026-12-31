@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { usePlayerStore } from "../../store/usePlayerStore";
+import { useCastStore } from "../../store/useCastStore";
 import { useUiStore } from "../../store/useUiStore";
 import Player from "../player/Player";
 import {
@@ -373,6 +374,38 @@ export function FlowPlayerCore({ videoId, videoDetails, onEnded }: FlowPlayerCor
   const handleOpenInBrowser = useCallback(() => {
     if (watchUrl) void openExternalOrOfferCopy(watchUrl);
   }, [watchUrl]);
+
+  // While a cast session carries this video, the TV owns the picture AND
+  // the transport: mounting the local player would decode the same video
+  // here, its play/pause hands would start a second local playback under
+  // the cast session, and its control bar would stack beneath the CastBar
+  // (founder session 2026-12-31). The music player's official-video stage
+  // already stands down the same way; the CastBar is the one control
+  // surface, and this plate just says where the video went. A session
+  // carries this video when the video store is its canonical store, or
+  // when its current item IS this video (a music cast's official video).
+  const castingThisVideo = useCastStore((s) => {
+    if (s.connectionState !== "connected" && s.connectionState !== "connecting") return false;
+    if (s.canonicalKind === "video") return true;
+    return s.queue[s.currentIndex]?.id === videoId;
+  });
+  const castDeviceName = useCastStore((s) => s.activeDevice?.name ?? null);
+
+  if (castingThisVideo) {
+    return (
+      <div
+        data-cast-stage="true"
+        className="relative grid h-full w-full place-items-center overflow-hidden bg-chrome-black"
+      >
+        {poster && (
+          <img src={poster} alt="" className="absolute inset-0 h-full w-full object-cover opacity-40" />
+        )}
+        <p className="relative px-4 text-center text-sm text-chrome-neutral-100">
+          {castDeviceName ? `Playing on ${castDeviceName}` : "Playing on TV"}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <Player

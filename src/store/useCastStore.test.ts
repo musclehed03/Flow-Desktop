@@ -117,6 +117,7 @@ vi.mock("../lib/audio/musicAudioEngine", () => ({
 
 const { useCastStore } = await import("./useCastStore");
 const { useMusicPlayerStore } = await import("./useMusicPlayerStore");
+const { usePlayerStore } = await import("./usePlayerStore");
 const { useDjSession } = await import("../lib/djSession");
 
 const DEVICE: CastDevice = {
@@ -207,6 +208,15 @@ describe("useCastStore", () => {
       isShuffle: false,
       repeatMode: "none",
       repeatModeBeforeOne: "none",
+    });
+
+    usePlayerStore.setState({
+      currentVideo: null,
+      queue: [],
+      currentIndex: 0,
+      isPlaying: false,
+      currentTime: 0,
+      pipHandoff: null,
     });
 
     // The canonical player now drives advances, so its per-session played
@@ -377,6 +387,129 @@ describe("useCastStore", () => {
       sourceKind: "remux-mp4",
       metadata: expect.objectContaining({ mediaKind: "video", title: "Track 1" }),
     }));
+  });
+
+  describe("Watch surface vs a music-canonical video cast (2026-12-31 founder session)", () => {
+    // Her exact setup: a song playing as its official video on the TV —
+    // the cast session's canonical store is MUSIC (mediaKind "video"),
+    // while the Watch surface holds the same video in the VIDEO store.
+    // Before the fix, the video store's transport gates keyed only on
+    // canonicalKind === "video", so a play press in the big window started
+    // a second, local playback while the TV sat paused.
+    async function startOfficialVideoCast() {
+      useMusicPlayerStore.setState({
+        videoMode: true,
+        officialVideoId: "official-vid-1",
+        officialVideoAuto: true,
+      });
+      mockResolveStreamInfo.mockResolvedValue({
+        streamId: "s1",
+        localUrl: "http://127.0.0.1:41001/stream/136",
+        expiresAt: "2026-12-16T00:00:00Z",
+        variants: [{
+          id: "136", localUrl: "http://127.0.0.1:41001/stream/136", qualityLabel: "720p",
+          mimeType: 'video/mp4; codecs="avc1.4D401F"', height: 720, isDefault: false,
+          isPlayable: true, hasAudio: false, isVideoOnly: true, deliveryMethod: "adaptive",
+        }],
+        captions: [],
+        audioTracks: [{ id: "a1", label: "Original", localUrl: "http://127.0.0.1:41001/stream/opus", available: true }],
+      });
+      await useCastStore.getState().startCast(DEVICE);
+      expect(useCastStore.getState().canonicalKind).toBe("music");
+      expect(useCastStore.getState().mediaKind).toBe("video");
+      expect(useCastStore.getState().queue[useCastStore.getState().currentIndex]?.id).toBe("official-vid-1");
+    }
+
+    function openSameVideoOnWatchSurface() {
+      const video = { id: "official-vid-1", title: "Track 1 (Official Video)", channelName: "Artist 1" };
+      usePlayerStore.setState({
+        currentVideo: video,
+        queue: [video],
+        currentIndex: 0,
+        isPlaying: false,
+        currentTime: 0,
+      });
+    }
+
+    it("routes a Watch-surface play press to the receiver — no local engine start", async () => {
+      await startOfficialVideoCast();
+      openSameVideoOnWatchSurface();
+
+      // She pauses via the CastBar; the TV sits paused at the cast position.
+      await useCastStore.getState().togglePlay();
+      expect(useCastStore.getState().playerState).toBe("PAUSED");
+      mockCastApi.play.mockClear();
+      mockCastApi.pause.mockClear();
+
+      // The play press in the big window (the video store's play seam).
+      usePlayerStore.getState().setIsPlaying(true);
+
+      // The receiver resumes; the local store's playing flag — the flag
+      // the local element obeys — never flips, so no local engine starts.
+      expect(mockCastApi.play).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(useCastStore.getState().playerState).toBe("PLAYING"));
+      expect(usePlayerStore.getState().isPlaying).toBe(false);
+
+      // And the pause direction routes too.
+      usePlayerStore.getState().setIsPlaying(false);
+      expect(mockCastApi.pause).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(useCastStore.getState().playerState).toBe("PAUSED"));
+      expect(usePlayerStore.getState().isPlaying).toBe(false);
+    });
+
+    it("opening the same video on the Watch surface joins the cast instead of loading locally or re-loading the TV", async () => {
+      await startOfficialVideoCast();
+      const loadsBefore = mockCastApi.load.mock.calls.length;
+
+      usePlayerStore.getState().setCurrentVideo({
+        id: "official-vid-1",
+        title: "Track 1 (Official Video)",
+        channelName: "Artist 1",
+      });
+
+      expect(mockCastApi.load.mock.calls.length).toBe(loadsBefore);
+      expect(usePlayerStore.getState().isPlaying).toBe(false);
+      expect(useCastStore.getState().connectionState).toBe("connected");
+    });
+
+    it("stopping the cast hands the position to BOTH stores when the Watch surface shows the same video", async () => {
+      const realLoadIndex = useMusicPlayerStore.getState()._loadIndex;
+      const loadIndexSpy = vi.fn(async () => {});
+      useMusicPlayerStore.setState({ _loadIndex: loadIndexSpy });
+      await startOfficialVideoCast();
+      openSameVideoOnWatchSurface();
+      usePlayerStore.setState({ currentTime: 3 }); // the Watch surface's stale local position
+
+      await useCastStore.getState().stopCast();
+
+      expect(mockCastApi.stop).toHaveBeenCalledTimes(1);
+      expect(useCastStore.getState().connectionState).toBe("idle");
+      // The canonical (music) store resumes at the cast position — the
+      // one local playback that comes back.
+      expect(loadIndexSpy).toHaveBeenCalledWith(0, { resumeAt: 42, autoplay: true });
+      // The video store does NOT play, but its position is stamped to the
+      // cast position, so a later resume from the Watch surface starts
+      // at 42 too — not at its stale 3.
+      expect(usePlayerStore.getState().isPlaying).toBe(false);
+      expect(usePlayerStore.getState().currentTime).toBe(42);
+      useMusicPlayerStore.setState({ _loadIndex: realLoadIndex });
+    });
+
+    it("stopping a PAUSED cast leaves a single paused local state at the cast position in both stores", async () => {
+      await startOfficialVideoCast();
+      openSameVideoOnWatchSurface();
+      await useCastStore.getState().togglePlay(); // paused on the TV, as she left it
+      mockCastApi.stop.mockResolvedValueOnce({ lastPositionSeconds: 42, wasPlaying: false });
+
+      await useCastStore.getState().stopCast();
+
+      const music = useMusicPlayerStore.getState();
+      expect(music.isPlaying).toBe(false);
+      expect(music.restoredPaused).toBe(true);
+      expect(music.progress).toBe(42);
+      expect(usePlayerStore.getState().isPlaying).toBe(false);
+      expect(usePlayerStore.getState().currentTime).toBe(42);
+    });
   });
 
   it("mirrors canonical queue edits to the receiver while casting", async () => {

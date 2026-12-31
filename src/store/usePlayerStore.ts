@@ -21,7 +21,7 @@ import { appendUniqueVideos } from "../lib/playlistPages";
 import { queueWith, remoteControl } from "./useRemoteControlStore";
 import { queueWithNext } from "../lib/videoQueueEdits";
 import { claimPlayback, registerPlaybackSurface } from "../lib/playbackArbiter";
-import { castOwns, castTransport } from "../lib/castBridge";
+import { castOwns, castRoutesVideo, castTransport } from "../lib/castBridge";
 import { profileStorage } from "../lib/storage/profileStorage";
 import { startsVideosPaused } from "../lib/startPaused";
 
@@ -450,6 +450,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
       set({ isPlaying: false });
       void castTransport()?.loadIndex(index, 0);
+    } else if (video && castRoutesVideo(video.id)) {
+      // A music-canonical cast is presenting THIS video on the TV (the
+      // song's official video): it is already on the receiver — claim the
+      // cast surface and keep the local element stood down. No loadIndex:
+      // the cast queue is the music queue, so this store's index means
+      // nothing there.
+      claimPlayback("cast");
+      set({ isPlaying: false });
     } else if (video && get().isPlaying) {
       claimPlayback("video");
     }
@@ -472,9 +480,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   // Play pressed on a video opened paused: from here on it behaves like any other.
   setIsPlaying: (isPlaying) => {
-    if (castOwns("video")) {
+    if (castRoutesVideo(get().currentVideo?.id)) {
       // The local element is reactive to isPlaying, so the canonical flag
       // stays false while casting — the intent routes to the receiver.
+      // castRoutesVideo also covers a music-canonical cast presenting THIS
+      // video (its official video): the Watch surface must resume the TV,
+      // never start a second local playback of the same video.
       if (isPlaying) void castTransport()?.play();
       else void castTransport()?.pause();
       return;
@@ -491,7 +502,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const next = Math.min(1, Math.max(0, volume));
     // A boost only exists at full volume; a later return to 100% must not jump back above it.
     set(next < 1 ? { volume: next, volumeBoost: 1 } : { volume: next });
-    if (castOwns("video")) void castTransport()?.setVolume(next);
+    if (castRoutesVideo(get().currentVideo?.id)) void castTransport()?.setVolume(next);
   },
   setVolumeBoost: (volumeBoost) => set({ volumeBoost }),
   setVideoAspect: (videoAspect) => set({ videoAspect }),
@@ -499,7 +510,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setMuted: (muted) =>
     set((state) => {
       const next = typeof muted === "function" ? muted(state.muted) : muted;
-      if (castOwns("video") && next !== state.muted) void castTransport()?.toggleMute();
+      if (castRoutesVideo(state.currentVideo?.id) && next !== state.muted) void castTransport()?.toggleMute();
       return { muted: next };
     }),
 
@@ -591,6 +602,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       claimPlayback("cast");
       set({ isPlaying: false });
       void castTransport()?.loadIndex(safeIndex, 0);
+    } else if (nextVideo && castRoutesVideo(nextVideo.id)) {
+      // A music-canonical cast already has THIS video on the TV: claim
+      // the cast surface, keep the local element stood down, no loadIndex
+      // (the cast queue is the music queue — this index is not its index).
+      claimPlayback("cast");
+      set({ isPlaying: false });
     } else if (nextVideo && get().isPlaying) {
       claimPlayback("video");
     }
@@ -902,6 +919,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       claimPlayback("cast");
       set({ isPlaying: false });
       void castTransport()?.loadIndex(index, 0);
+    } else if (castRoutesVideo(item.id)) {
+      // A music-canonical cast already has THIS video on the TV: claim
+      // the cast surface, keep the local element stood down, no loadIndex
+      // (the cast queue is the music queue — this index is not its index).
+      claimPlayback("cast");
+      set({ isPlaying: false });
     } else if (get().isPlaying) {
       claimPlayback("video");
     }

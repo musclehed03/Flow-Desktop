@@ -8,6 +8,7 @@ import { useContinueWatchingOnLaunch } from "../../lib/useContinueWatchingOnLaun
 import { useProxiedImageUrl } from "../../lib/useProxiedImageUrl";
 import { useVisualizerUi } from "../../lib/useVisualizer";
 import { usePlayerStore } from "../../store/usePlayerStore";
+import { useCastStore } from "../../store/useCastStore";
 
 const ICON_BUTTON =
   "grid h-8 w-8 shrink-0 place-items-center rounded-full text-chrome-neutral-300 transition-colors duration-200 ease-out hover:bg-surface-container-high hover:text-chrome-neutral-100";
@@ -20,10 +21,15 @@ export function ContinueWatchingMini() {
   const dockReservedHeight = useVisualizerUi((s) => s.dockReservedHeight);
   // The "Playing on" bar takes this corner while another device plays; the card comes back once it closes.
   const elsewhere = usePlayingElsewhere();
-  const visible = Boolean(video && !elsewhere);
+  // While casting, the CastBar owns the bottom strip: this card's play
+  // button must not sit underneath it (one bottom control surface rule).
+  const casting = useCastStore(
+    (s) => s.connectionState === "connected" || s.connectionState === "connecting",
+  );
+  const visible = Boolean(video && !elsewhere && !casting);
   const cardRef = useRef<HTMLDivElement | null>(null);
   useReserveBottomSpace(cardRef, visible, dockReservedHeight);
-  if (!video || elsewhere) return null;
+  if (!video || elsewhere || casting) return null;
 
   const playInMiniPlayer = () => {
     const player = usePlayerStore.getState();
