@@ -141,7 +141,14 @@ describe("a library file in the music player", () => {
   });
 
   it("skips a file that can't play when more of the queue follows", async () => {
-    getLocalStream.mockRejectedValueOnce({ kind: "localFileMissing", message: "gone" });
+    // A missing file is missing on every read — the transition-analysis
+    // warm-up reads it first, then the load itself (a file reads the same
+    // on a retry). A one-shot rejection would model a file that heals
+    // between the two reads, which no real file does.
+    getLocalStream.mockImplementation(async (id: string) => {
+      if (id === LOCAL_ID) throw { kind: "localFileMissing", message: "gone" };
+      return localStream();
+    });
     await useMusicPlayerStore.getState().playQueue([song(LOCAL_ID), song("local_1123456789abcdef")], 0);
     await vi.waitFor(() => expect(useMusicPlayerStore.getState().currentIndex).toBe(1));
     expect(useMusicPlayerStore.getState().streamError).toBeNull();
