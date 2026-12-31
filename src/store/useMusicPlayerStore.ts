@@ -52,6 +52,7 @@ import { musicAudioEngine } from "../lib/audio/musicAudioEngine";
 import { isAudioOnlyMode } from "../lib/player/audioOnlyMode";
 import { getOfficialVideoController } from "../lib/officialVideoPlayback";
 import type { OfficialVideoResolution } from "../lib/officialVideo";
+import { officialVideoFailureLedger } from "../lib/officialVideoFailureLedger";
 import { migrateSavedMusicVolume } from "../lib/audio/volumeCurve";
 import { preloadTrack } from "../lib/musicPreload";
 import { upcomingIndex, type QueueRepeatMode } from "../lib/musicQueueOrder";
@@ -376,6 +377,13 @@ interface MusicPlayerState {
   // --- overlay / surface ---
   viewState: MusicViewState;
   musicFullscreen: boolean;
+  /**
+   * The official-video stage's own fullscreen, held HERE — not in the
+   * stage component — so it survives the stage's unmount/remount on
+   * every track change (Defect H: local component state dropped the
+   * run out of fullscreen whenever the station advanced video→video).
+   */
+  videoStageFullscreen: boolean;
   /** In-place official music video playback on Now Playing (same queue & position). */
   videoMode: boolean;
   officialVideoId: string | null;
@@ -438,6 +446,7 @@ interface MusicPlayerState {
   pruneQueue: (shouldRemove: (track: SongItem) => boolean) => void;
 
   setViewState: (view: MusicViewState) => void;
+  setVideoStageFullscreen: (active: boolean) => void;
   openOverlay: (view?: Exclude<MusicViewState, "dock">) => void;
   closeOverlay: () => void;
   setOfficialVideoResolution: (resolution: OfficialVideoResolution | null) => void;
@@ -534,6 +543,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
 
   viewState: "dock",
   musicFullscreen: false,
+  videoStageFullscreen: false,
   videoMode: false,
   officialVideoId: null,
   officialVideoResolution: null,
@@ -615,6 +625,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
       streamErrorKind: null,
       viewState: "dock",
       videoMode: false,
+      videoStageFullscreen: false,
       officialVideoId: null,
       officialVideoResolution: null,
     });
@@ -792,6 +803,14 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
       const bridge = castTransport();
       const castAutoplay = options?.autoplay ?? true;
       if (castAutoplay) claimPlayback("cast");
+      // A video-presenting run (Official Video auto) KEEPS its presentation
+      // across the track change (castfix3, Defect E): clearing videoMode
+      // here made every advance silently drop the run back to audio — the
+      // TV "turned video mode off" mid-run. Only the per-track video
+      // id/resolution clear; the incoming track's own official video is
+      // resolved at load time and re-stamped by the resolution flow. A
+      // manual one-track video (auto off) still ends with the track.
+      const keepVideoPresentation = get().videoMode && get().officialVideoAuto;
       set({
         currentTrack: track,
         currentIndex: index,
@@ -802,7 +821,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
         streamError: null,
         streamErrorKind: null,
         loadingStreamId: null,
-        videoMode: false,
+        videoMode: keepVideoPresentation,
         officialVideoId: null,
         officialVideoResolution: null,
       });
@@ -1112,6 +1131,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
       streamErrorKind: null,
       viewState: "dock",
       videoMode: false,
+      videoStageFullscreen: false,
       officialVideoId: null,
       officialVideoResolution: null,
     });
@@ -1577,9 +1597,10 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   },
 
   setViewState: (viewState) => set({ viewState }),
+  setVideoStageFullscreen: (active) => set({ videoStageFullscreen: active }),
   openOverlay: (view = "full") => set({ viewState: view }),
   closeOverlay: () => {
-    if (get().videoMode) get().exitOfficialVideo();
+    if (get().videoMode || get().videoStageFullscreen) get().exitOfficialVideo();
     set({ viewState: "dock" });
   },
 
@@ -1587,6 +1608,10 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     set({ officialVideoResolution: resolution });
     const state = get();
     if (state.officialVideoAuto && !state.videoMode && resolution?.status === "available" && resolution.videoId) {
+      // Defect J bound: a track whose video keeps failing is not
+      // re-entered automatically forever — the failure ledger caps the
+      // fail→exit→re-enter cycle per track; a manual toggle forgives it.
+      if (state.currentTrack && !officialVideoFailureLedger.autoEnterAllowed(videoIdOf(state.currentTrack), Date.now())) return;
       state.enterOfficialVideo(resolution.videoId);
     }
   },
@@ -1597,15 +1622,23 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     claimPlayback("music");
     if (castOwns("music")) {
       // The toggle drives the TV: the mirror re-maps the queue to official
-      // videos and the receiver reloads the current track as video,
-      // restarting it — the toggle's by-design behavior, on the TV too.
+      // videos and the receiver reloads the current track as video AT THE
+      // POSITION IT IS ALREADY AT — a presentation flip must never restart
+      // the track (castfix3, Defect E: the old reload-at-0 plus automatic
+      // re-entry bounced one track video→audio→video, restarting it three
+      // times in ~50 seconds). A flip to the presentation the receiver
+      // already shows is a no-op, not a reload.
+      const position = Math.max(0, state.progress);
+      const alreadyVideo = castTransport()?.mediaKind() === "video";
       set({
         videoMode: true,
         officialVideoAuto: true,
         officialVideoId: videoId,
-        progress: 0,
+        progress: position,
       });
-      void castTransport()?.reloadCurrent();
+      if (!alreadyVideo) {
+        void castTransport()?.loadIndex(state.currentIndex, position);
+      }
       return;
     }
     const wasPlaying = state.isPlaying;
@@ -1622,20 +1655,34 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
 
   exitOfficialVideo: (options) => {
     const state = get();
+    // The stage fullscreen flag clears even when videoMode was already
+    // torn down by a track change (Defect H): the flag must never
+    // outlive the video presentation it belongs to.
+    if (state.videoStageFullscreen) set({ videoStageFullscreen: false });
     if (!state.videoMode) return;
     if (castOwns("music")) {
       // Back to audio on the TV, carrying the position the receiver
-      // reported (the canonical progress already mirrors it).
+      // reported (the canonical progress already mirrors it). Already
+      // presenting audio ⇒ flags only, no reload (Defect E no-op rule).
       const position = Math.max(0, state.progress);
       const shouldResume = options?.resumeAudio ?? state.isPlaying;
+      const alreadyAudio = castTransport()?.mediaKind() === "audio";
       set({
         videoMode: false,
         officialVideoId: null,
+        // The mirror keys video presentation on auto + a landed
+        // resolution too, so the resolution must clear or the exit is
+        // silently ineffective on the TV. Auto stays armed — the next
+        // track's own resolution flow decides for that track.
+        officialVideoResolution: null,
+        videoStageFullscreen: false,
         progress: position,
         isPlaying: shouldResume,
         isBuffering: false,
       });
-      void castTransport()?.loadIndex(state.currentIndex, position);
+      if (!alreadyAudio) {
+        void castTransport()?.loadIndex(state.currentIndex, position);
+      }
       return;
     }
     const controller = getOfficialVideoController();
@@ -1651,6 +1698,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     set({
       videoMode: false,
       officialVideoId: null,
+      videoStageFullscreen: false,
       progress: position,
       duration: audioDuration > 0 ? audioDuration : state.duration,
       isPlaying: shouldResume,
@@ -1673,6 +1721,8 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
     if (isAudioOnlyMode()) return false;
     const resolution = state.officialVideoResolution;
     if (resolution?.status === "available" && resolution.videoId) {
+      // A deliberate tap always gets its attempt, failure history or not.
+      if (state.currentTrack) officialVideoFailureLedger.forgive(videoIdOf(state.currentTrack));
       state.enterOfficialVideo(resolution.videoId);
       return true;
     }
@@ -1780,7 +1830,12 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   _setBuffering: (isBuffering) => {
     stopStallWatch();
     // A paused song that was still buffering must stay paused, so no watch.
-    if (isBuffering && get().loadingStreamId === null && !userPaused) {
+    // Defect J: no watch in video mode either — the watch samples the AUDIO
+    // engine's buffered end, which is structurally frozen while the
+    // official video presents (the engine is paused), so it would declare
+    // a stall on a healthy video and trigger a full reload cycle. The
+    // video element's own waiting/playing signals drive buffering there.
+    if (isBuffering && get().loadingStreamId === null && !userPaused && !get().videoMode) {
       let lastBuffered = musicAudioEngine.getBufferedEnd();
       let quietSince = Date.now();
       stallWatch = setInterval(() => {
@@ -1849,6 +1904,11 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   },
 
   _onPlaybackError: () => {
+    // Defect J: in video mode the presenting element is the official
+    // video, whose failures the stage handles itself. The paused audio
+    // engine's error/stall state is not evidence about the video, and
+    // recovering here would tear the video down and reload the track.
+    if (get().videoMode) return;
     if (get().loadingStreamId !== null) return;
     const { currentTrack, currentIndex, progress } = get();
     if (!currentTrack) return;

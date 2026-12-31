@@ -615,3 +615,61 @@ describe("repeat-one break on manual track changes", () => {
     expect(useMusicPlayerStore.getState().isShuffle).toBe(true);
   });
 });
+
+describe("official-video stage fullscreen (Defect H, founder session 2026-12-31)", () => {
+  it("persists across a track change and clears when video mode exits", async () => {
+    // Fullscreen is store state, not stage-component state: the stage
+    // unmounts/remounts on every track change, and the run must come
+    // back fullscreen instead of dropping to the embedded view.
+    const s1 = song("s1");
+    const s2 = song("s2");
+    useMusicPlayerStore.setState({
+      currentTrack: s1,
+      queue: [s1, s2],
+      currentIndex: 0,
+      videoMode: true,
+      officialVideoAuto: true,
+      officialVideoId: "ov-1",
+      isPlaying: true,
+    });
+    useMusicPlayerStore.getState().setVideoStageFullscreen(true);
+    expect(useMusicPlayerStore.getState().videoStageFullscreen).toBe(true);
+
+    await useMusicPlayerStore.getState().next();
+    expect(useMusicPlayerStore.getState().currentTrack?.id).toBe("s2");
+    expect(useMusicPlayerStore.getState().videoStageFullscreen).toBe(true);
+
+    useMusicPlayerStore.getState().exitOfficialVideo();
+    expect(useMusicPlayerStore.getState().videoStageFullscreen).toBe(false);
+  });
+});
+
+describe("stall watch in video mode (Defect J)", () => {
+  afterEach(() => {
+    useMusicPlayerStore.getState()._setBuffering(false);
+    vi.useRealTimers();
+  });
+
+  it("recovers a frozen audio buffer in audio mode but never arms in video mode", async () => {
+    await useMusicPlayerStore.getState().playTrack(song("stall-video-mode"));
+    vi.useFakeTimers();
+    engine.getBufferedEnd.mockReturnValue(10);
+    const baseline = vi.mocked(resolveMusicStream).mock.calls.length;
+
+    // Audio mode (contrast): the frozen buffer declares a stall after
+    // fifteen seconds and the recovery re-resolves the stream.
+    useMusicPlayerStore.getState()._setBuffering(true);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(vi.mocked(resolveMusicStream).mock.calls.length).toBe(baseline + 1);
+
+    // Video mode: the same frozen AUDIO buffer is not evidence — the
+    // engine is paused while the official video presents — so no watch
+    // may arm, no recovery may fire, and no error may surface.
+    useMusicPlayerStore.getState()._setBuffering(false);
+    useMusicPlayerStore.setState({ videoMode: true, loadingStreamId: null, isBuffering: false, streamError: null });
+    useMusicPlayerStore.getState()._setBuffering(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(vi.mocked(resolveMusicStream).mock.calls.length).toBe(baseline + 1);
+    expect(useMusicPlayerStore.getState().streamError).toBeNull();
+  });
+});
