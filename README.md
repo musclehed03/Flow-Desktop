@@ -21,6 +21,10 @@
   <img src="assets/deviants/build-order.svg" alt="Build order: Windows then Linux">
 </p>
 
+## Project status
+
+What's known, what's being worked on, and what's coming: [STATUS.md](STATUS.md)
+
 ## Dollhouse Deviants Tuned upgrades
 
 Upstream: [Flow-Tube / Flow-Desktop](https://github.com/Flow-Tube/Flow-Desktop).
