@@ -4,7 +4,7 @@ import { isMusicVideo } from "./utils";
 import { logInteraction } from "./api/recommendation";
 import { getString } from "./i18n/index";
 import { useFeedActionsStore } from "../store/useFeedActionsStore";
-import { useLikesStore } from "../store/useLikesStore";
+import { isTrackLiked, useLikesStore } from "../store/useLikesStore";
 import { useUiStore } from "../store/useUiStore";
 import { showSaveFailedToast, showSaveToast } from "./saveToast";
 import type { VideoSummary } from "../types/video";
@@ -31,9 +31,7 @@ export function useVideoReactions(video: VideoSummary | null, videoMeta: Reactio
   const showToast = useUiStore((s) => s.showToast);
   const hideVideo = useFeedActionsStore((s) => s.hideVideo);
 
-  const likedInLibrary = Boolean(
-    video && items.some((item) => item.kind === "video" && item.id === video.id),
-  );
+  const likedInLibrary = Boolean(video && isTrackLiked(items, video.id));
 
   useEffect(() => {
     if (!loaded) void loadLikes();

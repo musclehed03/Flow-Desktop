@@ -12,7 +12,7 @@ import { youtubeMusicWatchUrl } from '../../lib/youtubeUrl';
 import { shareLink } from '../../lib/clipboard';
 import { useMusicPlayerStore } from '../../store/useMusicPlayerStore';
 import { useAlbumLibraryStore } from '../../store/useAlbumLibraryStore';
-import { useLikesStore } from '../../store/useLikesStore';
+import { isTrackLiked, useLikesStore } from '../../store/useLikesStore';
 import { toggleSongLikeWithToast } from '../../lib/songLikeToast';
 import type { SongItem } from '../../types/music';
 import { MusicCardMenu, type MusicMenuAction, useMusicContextMenu } from './MusicCardMenu';
@@ -64,7 +64,7 @@ function useSongLike(track: SongItem) {
     if (!loaded) void load();
   }, [load, loaded]);
 
-  const liked = likedItems.some((item) => item.kind === 'music' && item.id === trackId);
+  const liked = isTrackLiked(likedItems, trackId);
 
   const toggle = () => toggleSongLikeWithToast(track, liked);
 

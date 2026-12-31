@@ -16,7 +16,7 @@ import { ColorWash, COLOR_WASH_HOST } from '../ui/ColorWash';
 import { useHoverWashColor } from '../../lib/useHoverWashColor';
 import { useMusicPlayerStore } from '../../store/useMusicPlayerStore';
 import { useAlbumLibraryStore } from '../../store/useAlbumLibraryStore';
-import { useLikesStore } from '../../store/useLikesStore';
+import { isTrackLiked, useLikesStore } from '../../store/useLikesStore';
 import { showSaveFailedToast, showSaveToast } from '../../lib/saveToast';
 import { toggleSongLikeWithToast } from '../../lib/songLikeToast';
 import { useSongMenuActions } from './useSongMenuActions';
@@ -150,9 +150,7 @@ function useSongLike(track: SongItem | null | undefined) {
   }, [load, loaded]);
 
   const trackId = track ? videoIdOf(track) : "";
-  const liked = Boolean(
-    track && likedItems.some((item) => item.kind === "music" && item.id === trackId),
-  );
+  const liked = Boolean(track && isTrackLiked(likedItems, trackId));
 
   const toggle = async () => {
     if (!track) return;

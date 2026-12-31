@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { isNonYoutubeId } from "../lib/titleId";
 import { getSetting, setSetting } from "../lib/api/db";
 import { getMusicQueue } from "../lib/api/music";
+import { readCachedOfficialVideo } from "../lib/officialVideo";
 import { autoDownloadLikedSong } from "../lib/autoDownload";
 import { recapLikedSong } from "../lib/recap/musicSession";
 import type { SongItem } from "../types/music";
@@ -17,6 +18,14 @@ export interface LikedVideoItem {
   id: string;
   likedAt: string;
   video: VideoSummary;
+  /**
+   * The same track's other presentation — the song (audio upload) ID when this
+   * video is a track's official video — once the one-player official-video
+   * resolution has linked them. A like belongs to the track, not to one
+   * upload, so lookups match either ID. Absent on entries liked before the
+   * pair was ever resolved; filled in additively as tracks resolve.
+   */
+  pairedId?: string;
 }
 
 export interface LikedMusicItem {
@@ -24,9 +33,27 @@ export interface LikedMusicItem {
   id: string;
   likedAt: string;
   song: SongItem;
+  /** The same track's official-video ID; see {@link LikedVideoItem.pairedId}. */
+  pairedId?: string;
 }
 
 export type LikedItem = LikedVideoItem | LikedMusicItem;
+
+/** Every upload ID a like covers: its own, plus the paired presentation's. */
+export const likeTrackIds = (item: LikedItem): string[] =>
+  item.pairedId && item.pairedId !== item.id ? [item.id, item.pairedId] : [item.id];
+
+/** True when the like covers this upload ID, as its own ID or as the pair. */
+export const likeCoversId = (item: LikedItem, id: string): boolean =>
+  item.id === id || item.pairedId === id;
+
+/** The like entry covering any of these IDs (a track's presentations), if one exists. */
+export const findTrackLike = (items: LikedItem[], ...ids: string[]): LikedItem | undefined =>
+  items.find((item) => ids.some((id) => Boolean(id) && likeCoversId(item, id)));
+
+/** Pair-aware like state for one upload ID: liked if either presentation is. */
+export const isTrackLiked = (items: LikedItem[], id: string): boolean =>
+  Boolean(id) && items.some((item) => likeCoversId(item, id));
 
 const songId = (song: SongItem) => song.videoId ?? song.id;
 const itemKey = (kind: LikedItemKind, id: string) => `${kind}:${id}`;
@@ -60,6 +87,13 @@ interface LikesState {
   isLikedSong: (song: SongItem) => boolean;
   toggleVideo: (video: VideoSummary) => Promise<boolean>;
   toggleSong: (song: SongItem) => Promise<boolean>;
+  /**
+   * Records that two upload IDs are one track's two presentations (song ↔
+   * official video), learned from official-video resolution. Stamps the pair
+   * onto the track's like entry, or merges two entries for the same track
+   * into one; a no-op when neither side is liked.
+   */
+  noteTrackPair: (audioId: string, videoId: string) => Promise<void>;
   remove: (kind: LikedItemKind, id: string) => Promise<void>;
   /** Unlikes several in one write and returns them for Undo; nothing changes if the write fails. */
   removeMany: (items: LikedItem[]) => Promise<LikedItem[]>;
@@ -126,22 +160,16 @@ export const useLikesStore = create<LikesState>((set, get) => ({
     await persist(next);
   },
 
-  isLikedVideo: (videoId) => get().items.some((item) => (
-    item.kind === "video" && item.id === videoId
-  )),
+  isLikedVideo: (videoId) => isTrackLiked(get().items, videoId),
 
-  isLikedSong: (song) => {
-    const id = songId(song);
-    return get().items.some((item) => item.kind === "music" && item.id === id);
-  },
+  isLikedSong: (song) => isTrackLiked(get().items, songId(song)),
 
   toggleVideo: async (video) => {
     if (isNonYoutubeId(video.id)) return false;
     await get().load();
-    const key = itemKey("video", video.id);
-    const exists = get().items.some((item) => itemKey(item.kind, item.id) === key);
-    const next = exists
-      ? get().items.filter((item) => itemKey(item.kind, item.id) !== key)
+    const existing = findTrackLike(get().items, video.id);
+    const next = existing
+      ? get().items.filter((item) => item !== existing)
       : [
           {
             kind: "video" as const,
@@ -153,21 +181,27 @@ export const useLikesStore = create<LikesState>((set, get) => ({
         ];
     set({ items: normalizeItems(next) });
     await persist(next);
-    return !exists;
+    return !existing;
   },
 
   toggleSong: async (song) => {
     if (isNonYoutubeId(song.videoId ?? song.id)) return false;
     await get().load();
     const id = songId(song);
-    const key = itemKey("music", id);
-    const exists = get().items.some((item) => itemKey(item.kind, item.id) === key);
-    const next = exists
-      ? get().items.filter((item) => itemKey(item.kind, item.id) !== key)
+    // If the official video for this track was already resolved this session,
+    // the new like carries the pair from birth, so the video presentation
+    // shows liked without waiting for the next resolution.
+    const cached = readCachedOfficialVideo(song);
+    const pairedId =
+      cached?.status === "available" && cached.videoId !== id ? cached.videoId : undefined;
+    const existing = findTrackLike(get().items, id, ...(pairedId ? [pairedId] : []));
+    const next = existing
+      ? get().items.filter((item) => item !== existing)
       : [
           {
             kind: "music" as const,
             id,
+            ...(pairedId ? { pairedId } : {}),
             likedAt: new Date().toISOString(),
             song,
           },
@@ -175,17 +209,58 @@ export const useLikesStore = create<LikesState>((set, get) => ({
         ];
     set({ items: normalizeItems(next) });
     await persist(next);
-    if (!exists) {
+    if (!existing) {
       void autoDownloadLikedSong(song);
       recapLikedSong(song);
     }
-    return !exists;
+    return !existing;
+  },
+
+  noteTrackPair: async (audioId, videoId) => {
+    if (!audioId || !videoId || audioId === videoId) return;
+    await get().load();
+    const items = get().items;
+    const audioEntry = findTrackLike(items, audioId);
+    const videoEntry = findTrackLike(items, videoId);
+    if (!audioEntry && !videoEntry) return;
+
+    if (audioEntry && videoEntry && audioEntry !== videoEntry) {
+      // The track was liked once per presentation before the pair was known:
+      // merge into the earlier like so the track counts exactly once.
+      const survivor =
+        Date.parse(audioEntry.likedAt) <= Date.parse(videoEntry.likedAt) ? audioEntry : videoEntry;
+      const loser = survivor === audioEntry ? videoEntry : audioEntry;
+      const merged: LikedItem = {
+        ...survivor,
+        pairedId: survivor.id === audioId ? videoId : audioId,
+      };
+      const next = items
+        .filter((item) => item !== loser)
+        .map((item) => (item === survivor ? merged : item));
+      set({ items: normalizeItems(next) });
+      await persist(next);
+      return;
+    }
+
+    const entry = (audioEntry ?? videoEntry) as LikedItem;
+    const counterpart = entry.id === audioId ? videoId : audioId;
+    if (entry.pairedId === counterpart) return;
+    const next = items.map((item) =>
+      item === entry ? ({ ...item, pairedId: counterpart } as LikedItem) : item,
+    );
+    set({ items: normalizeItems(next) });
+    await persist(next);
   },
 
   remove: async (kind, id) => {
     await get().load();
     const key = itemKey(kind, id);
-    const next = get().items.filter((item) => itemKey(item.kind, item.id) !== key);
+    const items = get().items;
+    // Exact entry first; otherwise the entry covering this ID as its pair —
+    // either way the track's one like is what goes.
+    const next = items.some((item) => itemKey(item.kind, item.id) === key)
+      ? items.filter((item) => itemKey(item.kind, item.id) !== key)
+      : items.filter((item) => !likeCoversId(item, id));
     set({ items: normalizeItems(next) });
     await persist(next);
   },
@@ -209,8 +284,16 @@ export const useLikesStore = create<LikesState>((set, get) => ({
   restore: async (items) => {
     await get().load();
     const previous = get().items;
-    const held = new Set(previous.map((item) => itemKey(item.kind, item.id)));
-    const next = normalizeItems([...previous, ...items.filter((item) => !held.has(itemKey(item.kind, item.id)))]);
+    // An item comes back only if no live entry already covers its track under
+    // either presentation — restoring a pair's other half must not resurrect
+    // a second like for the same track.
+    const held = new Set(previous.flatMap(likeTrackIds));
+    const returning = items.filter((item) => {
+      if (likeTrackIds(item).some((id) => held.has(id))) return false;
+      likeTrackIds(item).forEach((id) => held.add(id));
+      return true;
+    });
+    const next = normalizeItems([...previous, ...returning]);
     set({ items: next });
     try {
       await persist(next);

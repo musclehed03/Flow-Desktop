@@ -24,6 +24,7 @@ import { resolveStreamInfo } from "../lib/streamResolution";
 import { resolveOfficialVideo } from "../lib/officialVideo";
 import { fisherYates } from "../lib/musicShuffle";
 import { useMusicPlayerStore } from "./useMusicPlayerStore";
+import { useLikesStore } from "./useLikesStore";
 import { usePlayerStore } from "./usePlayerStore";
 import { getSettingValue } from "./useAppSettingsStore";
 import { SETTINGS } from "../lib/settings/schema";
@@ -1364,6 +1365,10 @@ export const useCastStore = create<CastStoreState>((set, get) => {
           });
           return;
         }
+        // This path resolves the pair itself and setStates the music store
+        // directly, bypassing setOfficialVideoResolution — teach the likes
+        // store the pair here too, so the like follows the song on cast too.
+        void useLikesStore.getState().noteTrackPair(track.videoId ?? track.id, resolution.videoId);
         useMusicPlayerStore.setState({
           videoMode: true,
           officialVideoAuto: true,

@@ -8,7 +8,7 @@ import { useAudioOnlyMode } from "../../../lib/player/audioOnlyMode";
 import { useChromeHide } from "../../../lib/player/chromeHideContext";
 import { useBoolPref } from "../../../lib/usePreference";
 import { useElementSize } from "../../../lib/useElementSize";
-import { useLikesStore } from "../../../store/useLikesStore";
+import { isTrackLiked, useLikesStore } from "../../../store/useLikesStore";
 import { useMusicPlayerStore } from "../../../store/useMusicPlayerStore";
 import { useCastStore } from "../../../store/useCastStore";
 import { isLocalMediaId } from "../../../lib/localMediaId";
@@ -109,7 +109,7 @@ export function NowPlayingColumn({
   const menuActions = useNowPlayingMenuActions(track, { onNavigate: closeOverlay, onOpenEqualizer });
 
   const videoId = track.videoId ?? track.id;
-  const liked = likedItems.some((item) => item.kind === "music" && item.id === videoId);
+  const liked = isTrackLiked(likedItems, videoId);
   // Fullscreen-video chrome (Defects F+G): the shared idle-hide owned by
   // FullLayer — this column's control region fades with everything else.
   const chromeHide = useChromeHide();

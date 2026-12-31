@@ -12,6 +12,7 @@ import { recallArtist, audioMusicOnly } from "../lib/musicRecall";
 import { getMusicMoodGenre } from "../lib/api/music";
 import type { ArtistItem } from "../types/music";
 import { useUiStore } from "./useUiStore";
+import { useLikesStore } from "./useLikesStore";
 import { getString } from "../lib/i18n/index";
 import { create } from "zustand";
 import { usePlayerStore } from "./usePlayerStore";
@@ -1607,6 +1608,11 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   setOfficialVideoResolution: (resolution) => {
     set({ officialVideoResolution: resolution });
     const state = get();
+    if (resolution?.status === "available" && resolution.videoId && state.currentTrack) {
+      // A resolved pair teaches the likes store that the two uploads are one
+      // track, so a like on either presentation lights up both.
+      void useLikesStore.getState().noteTrackPair(videoIdOf(state.currentTrack), resolution.videoId);
+    }
     if (state.officialVideoAuto && !state.videoMode && resolution?.status === "available" && resolution.videoId) {
       // Defect J bound: a track whose video keeps failing is not
       // re-entered automatically forever — the failure ledger caps the
@@ -1619,6 +1625,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
   enterOfficialVideo: (videoId) => {
     const state = get();
     if (isAudioOnlyMode() || !state.currentTrack || !videoId) return;
+    void useLikesStore.getState().noteTrackPair(videoIdOf(state.currentTrack), videoId);
     claimPlayback("music");
     if (castOwns("music")) {
       // The toggle drives the TV: the mirror re-maps the queue to official

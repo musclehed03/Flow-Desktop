@@ -6,7 +6,7 @@ import {
   persistStoredPlaylists,
   type StoredPlaylist,
 } from "./playlistLibrary";
-import type { LikedItem } from "../store/useLikesStore";
+import { likeTrackIds, type LikedItem } from "../store/useLikesStore";
 import type { WatchHistoryRecord } from "../types/db";
 import type { VideoSummary } from "../types/video";
 
@@ -53,7 +53,8 @@ async function readLikes(): Promise<Set<string>> {
   try {
     const raw = await getSetting(LIKES_KEY);
     const items = raw ? JSON.parse(raw) as LikedItem[] : [];
-    return new Set(items.map((item) => item.id));
+    // A like covers its paired presentation too (a like follows the song).
+    return new Set(items.flatMap((item) => likeTrackIds(item)));
   } catch { return new Set(); }
 }
 
