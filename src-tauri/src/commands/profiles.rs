@@ -191,15 +191,81 @@ pub fn profiles_take_held_link(service: State<'_, ProfileService>) -> Option<Str
     service.take_held_link()
 }
 
-/// Makes the picture at `path` (chosen in the system file dialog) the profile's avatar.
+/// Makes the picture at `path` the profile's avatar, framed as chosen in the
+/// editor (fit/fill, zoom, focal point).
 #[tauri::command]
 pub async fn profiles_set_photo(
     id: String,
     path: String,
+    frame: crate::profiles::photos::PhotoFrame,
     service: State<'_, ProfileService>,
 ) -> Result<Profile, ErrorResponse> {
     service
-        .set_photo(&id, path.into())
+        .set_photo(&id, path.into(), frame)
+        .await
+        .map_err(ErrorResponse::from)
+}
+
+/// Reframes a profile's kept original picture into a fresh avatar.
+#[tauri::command]
+pub async fn profiles_set_photo_frame(
+    id: String,
+    frame: crate::profiles::photos::PhotoFrame,
+    service: State<'_, ProfileService>,
+) -> Result<Profile, ErrorResponse> {
+    service
+        .set_photo_frame(&id, frame)
+        .await
+        .map_err(ErrorResponse::from)
+}
+
+/// The framed avatar for a picture file, as a data URL — the editor's live
+/// framing preview (same render as the save, nothing written).
+#[tauri::command]
+pub async fn profiles_photo_preview_path(
+    path: String,
+    frame: crate::profiles::photos::PhotoFrame,
+    service: State<'_, ProfileService>,
+) -> Result<String, ErrorResponse> {
+    service
+        .preview_photo_path(path.into(), frame)
+        .await
+        .map_err(ErrorResponse::from)
+}
+
+/// The framed avatar for a profile's kept original, as a data URL.
+#[tauri::command]
+pub async fn profiles_photo_preview_stored(
+    id: String,
+    frame: crate::profiles::photos::PhotoFrame,
+    service: State<'_, ProfileService>,
+) -> Result<String, ErrorResponse> {
+    service
+        .preview_photo_stored(&id, frame)
+        .await
+        .map_err(ErrorResponse::from)
+}
+
+/// Pictures in a folder for the editor's in-app grid (the native file
+/// dialog shows no thumbnails), newest first. No folder = Pictures.
+#[tauri::command]
+pub fn profiles_photo_browse(
+    folder: Option<String>,
+    service: State<'_, ProfileService>,
+) -> Result<crate::services::profile_service::PhotoBrowse, ErrorResponse> {
+    service
+        .photo_browse(folder.map(std::path::PathBuf::from))
+        .map_err(ErrorResponse::from)
+}
+
+/// A small thumbnail of a picture file as a data URL, for the grid.
+#[tauri::command]
+pub async fn profiles_photo_thumbnail(
+    path: String,
+    service: State<'_, ProfileService>,
+) -> Result<String, ErrorResponse> {
+    service
+        .photo_thumbnail(path.into())
         .await
         .map_err(ErrorResponse::from)
 }

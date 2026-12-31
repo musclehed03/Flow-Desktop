@@ -6,8 +6,10 @@ vi.mock("../lib/api/profiles", () => ({
   renameProfile: vi.fn(),
   setProfileLook: vi.fn(),
   setProfilePhoto: vi.fn(),
+  setProfilePhotoFrame: vi.fn(),
   deleteProfile: vi.fn(),
   setAskWhosWatching: vi.fn(),
+  DEFAULT_PHOTO_FRAME: { fit: "fill", zoom: 1, x: 0.5, y: 0.5 },
 }));
 
 import * as api from "../lib/api/profiles";
@@ -66,6 +68,23 @@ describe("useProfilesStore", () => {
       { settings: true, subscriptions: false, recommendations: false },
     );
     expect(localStorage.getItem("p:new:flow_theater_mode")).toBe("true");
+  });
+
+  it("sends the framing with a new photo and remembers it for the profile", async () => {
+    const frame = { fit: "fit" as const, zoom: 0.8, x: 0.5, y: 0.4 };
+    vi.mocked(api.setProfilePhoto).mockResolvedValue({ ...study, avatar: { kind: "photo", emoji: "", photoVersion: 9 } });
+    await useProfilesStore.getState().setPhoto("study", "/pics/red-dress.jpg", frame);
+    expect(api.setProfilePhoto).toHaveBeenCalledWith("study", "/pics/red-dress.jpg", frame);
+    expect(JSON.parse(localStorage.getItem("p:study:flow_avatar_frame") ?? "null")).toEqual(frame);
+  });
+
+  it("reframes through the backend and remembers the framing (bare key for Default)", async () => {
+    const frame = { fit: "fill" as const, zoom: 1.6, x: 0.3, y: 0.5 };
+    vi.mocked(api.setProfilePhotoFrame).mockResolvedValue({ ...study, id: "d" });
+    await useProfilesStore.getState().setPhotoFrame("d", frame);
+    expect(api.setProfilePhotoFrame).toHaveBeenCalledWith("d", frame);
+    expect(JSON.parse(localStorage.getItem("flow_avatar_frame") ?? "null")).toEqual(frame);
+    expect(localStorage.getItem("p:d:flow_avatar_frame")).toBeNull();
   });
 
   it("opens a fresh profile in the default theme", async () => {

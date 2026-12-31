@@ -118,7 +118,56 @@ export function takeHeldLink(): Promise<string | null> {
   return invokeBackend<string | null>("profiles_take_held_link");
 }
 
-/** Makes the picture at `path` the profile's avatar (256 px square). */
-export function setProfilePhoto(id: string, path: string): Promise<Profile> {
-  return invokeBackend<Profile>("profiles_set_photo", { id, path });
+/**
+ * How a picked picture is framed into the 256 px avatar square: "fill"
+ * crops around the focal point (the historical behaviour); "fit" shows
+ * the whole picture letterboxed. Zoom 1 is the fit's natural scale.
+ */
+export interface PhotoFrame {
+  fit: "fill" | "fit";
+  zoom: number;
+  x: number;
+  y: number;
+}
+
+export const DEFAULT_PHOTO_FRAME: PhotoFrame = { fit: "fill", zoom: 1, x: 0.5, y: 0.5 };
+
+/** Makes the picture at `path` the profile's avatar, framed as chosen. */
+export function setProfilePhoto(id: string, path: string, frame: PhotoFrame): Promise<Profile> {
+  return invokeBackend<Profile>("profiles_set_photo", { id, path, frame });
+}
+
+/** Reframes the profile's kept original picture into a fresh avatar. */
+export function setProfilePhotoFrame(id: string, frame: PhotoFrame): Promise<Profile> {
+  return invokeBackend<Profile>("profiles_set_photo_frame", { id, frame });
+}
+
+/** The framed avatar for a picture file, as a data URL (editor preview). */
+export function previewProfilePhotoPath(path: string, frame: PhotoFrame): Promise<string> {
+  return invokeBackend<string>("profiles_photo_preview_path", { path, frame });
+}
+
+/** The framed avatar for a profile's kept original, as a data URL. */
+export function previewProfilePhotoStored(id: string, frame: PhotoFrame): Promise<string> {
+  return invokeBackend<string>("profiles_photo_preview_stored", { id, frame });
+}
+
+export interface PhotoBrowseEntry {
+  path: string;
+  name: string;
+}
+
+export interface PhotoBrowse {
+  folder: string;
+  entries: PhotoBrowseEntry[];
+}
+
+/** Pictures in a folder for the editor's in-app grid; no folder = Pictures. */
+export function browseProfilePhotos(folder?: string): Promise<PhotoBrowse> {
+  return invokeBackend<PhotoBrowse>("profiles_photo_browse", { folder: folder ?? null });
+}
+
+/** A small thumbnail of a picture file as a data URL, for the grid. */
+export function profilePhotoThumbnail(path: string): Promise<string> {
+  return invokeBackend<string>("profiles_photo_thumbnail", { path });
 }

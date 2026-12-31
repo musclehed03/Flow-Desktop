@@ -97,6 +97,16 @@ export function setProfileKey(profileId: string, key: string, value: string): vo
   window.localStorage.setItem(profilePrefix(profileId) + key, value);
 }
 
+/** Reads one specific profile's key, whichever profile is active: Default's keys are bare. */
+export function readProfileKey(profileId: string, isDefault: boolean, key: string): string | null {
+  return window.localStorage.getItem(isDefault ? key : profilePrefix(profileId) + key);
+}
+
+/** Writes one specific profile's key, whichever profile is active. */
+export function writeProfileKey(profileId: string, isDefault: boolean, key: string, value: string): void {
+  window.localStorage.setItem(isDefault ? key : profilePrefix(profileId) + key, value);
+}
+
 /** Drops a deleted profile's keys. Default's bare keys are never touched here. */
 export function removeProfileKeys(profileId: string): void {
   const prefix = profilePrefix(profileId);

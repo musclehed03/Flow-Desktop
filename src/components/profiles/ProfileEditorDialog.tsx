@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ImagePlus, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { ColorSwatchPicker } from "../ui/ColorSwatchPicker";
@@ -7,13 +7,20 @@ import { EmojiPicker } from "../ui/EmojiPicker";
 import { ProfileAvatar } from "../ui/ProfileAvatar";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { TextInput } from "../ui/TextInput";
-import { PROFILE_COLOR_KEYS, PROFILE_NAME_MAX_LENGTH, type Profile } from "../../lib/api/profiles";
-import { pickFile } from "../../lib/dialogs";
+import {
+  DEFAULT_PHOTO_FRAME,
+  PROFILE_COLOR_KEYS,
+  PROFILE_NAME_MAX_LENGTH,
+  type PhotoFrame,
+  type Profile,
+} from "../../lib/api/profiles";
 import { getString, type StringKey } from "../../lib/i18n/index";
+import { photoFramesEqual, readPhotoFrame } from "../../lib/profiles/avatarFrame";
 import { profileDisplayName } from "../../lib/profiles/display";
 import { profileErrorMessage } from "../../lib/profiles/profileErrors";
 import { useProfilesStore, type CopyChoice } from "../../store/useProfilesStore";
 import { useUiStore } from "../../store/useUiStore";
+import { AvatarPhotoPicker } from "./AvatarPhotoPicker";
 
 // Android's set (strings.xml `profiles_emoji`).
 const EMOJI = ["🎧", "📚", "🎮", "🍳", "⚽", "🌙", "🎬", "🎨", "🐶", "🌱"] as const;
@@ -34,8 +41,6 @@ function nameIssue(name: string, others: Profile[], blankAllowed: boolean): Stri
   return null;
 }
 
-const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
-
 export interface ProfileEditorDialogProps {
   /** The profile to edit; absent to create one. */
   profile?: Profile;
@@ -48,6 +53,7 @@ export function ProfileEditorDialog({ profile, onClose }: ProfileEditorDialogPro
   const rename = useProfilesStore((state) => state.rename);
   const setLook = useProfilesStore((state) => state.setLook);
   const setPhoto = useProfilesStore((state) => state.setPhoto);
+  const setPhotoFrame = useProfilesStore((state) => state.setPhotoFrame);
   const switchTo = useProfilesStore((state) => state.switchTo);
   const showToast = useUiStore((state) => state.showToast);
 
@@ -60,6 +66,10 @@ export function ProfileEditorDialog({ profile, onClose }: ProfileEditorDialogPro
   const [kind, setKind] = useState<AvatarKind>((profile?.avatar.kind as AvatarKind) ?? "initial");
   const [emoji, setEmoji] = useState(profile?.avatar.emoji || EMOJI[0]);
   const [photoPath, setPhotoPath] = useState<string | null>(null);
+  const [initialFrame] = useState<PhotoFrame>(() =>
+    profile ? readPhotoFrame(profile.id, profile.id === view?.defaultId) : { ...DEFAULT_PHOTO_FRAME },
+  );
+  const [frame, setFrame] = useState<PhotoFrame>(initialFrame);
   const [start, setStart] = useState<Start>("fresh");
   const [copy, setCopy] = useState<CopyChoice>({ settings: true, subscriptions: true, recommendations: true });
   const [busy, setBusy] = useState(false);
@@ -78,13 +88,6 @@ export function ProfileEditorDialog({ profile, onClose }: ProfileEditorDialogPro
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [busy, onClose]);
 
-  const choosePhoto = async () => {
-    const path = await pickFile(getString("profiles_photo_dialog_title"), [
-      { name: getString("profiles_photo_filter"), extensions: ["png", "jpg", "jpeg", "webp"] },
-    ]);
-    if (path) setPhotoPath(path);
-  };
-
   const avatar = { kind: kind === "photo" && !existingPhoto ? "initial" : kind, emoji: kind === "emoji" ? emoji : "", photoVersion: 0 };
 
   const submit = async () => {
@@ -96,12 +99,15 @@ export function ProfileEditorDialog({ profile, onClose }: ProfileEditorDialogPro
       if (profile) {
         if (name.trim() !== profile.name) await rename(profile.id, name);
         await setLook(profile.id, colorKey, avatar);
-        if (photoPath) await setPhoto(profile.id, photoPath);
+        if (photoPath) await setPhoto(profile.id, photoPath, frame);
+        else if (kind === "photo" && existingPhoto && !photoFramesEqual(frame, initialFrame)) {
+          await setPhotoFrame(profile.id, frame);
+        }
       } else {
         const choice = start === "copy" ? copy : { settings: false, subscriptions: false, recommendations: false };
         const created = await create({ name, colorKey, avatar }, choice);
         if (photoPath) {
-          await setPhoto(created.id, photoPath).catch(() =>
+          await setPhoto(created.id, photoPath, frame).catch(() =>
             showToast({ message: getString("profiles_photo_failed"), variant: "error" }),
           );
         }
@@ -195,17 +201,15 @@ export function ProfileEditorDialog({ profile, onClose }: ProfileEditorDialogPro
             <EmojiPicker value={emoji} options={EMOJI} ariaLabel={getString("profiles_avatar_emoji")} onChange={setEmoji} />
           )}
           {kind === "photo" && (
-            <div className="flex items-center gap-3">
-              <Button variant="tonal" onClick={() => void choosePhoto()}>
-                <ImagePlus className="h-4 w-4" />
-                {getString(photoPath || existingPhoto ? "profiles_change_photo" : "profiles_choose_photo")}
-              </Button>
-              {photoPath && (
-                <span className="truncate text-xs text-chrome-neutral-400">
-                  {getString("profiles_photo_chosen", fileName(photoPath))}
-                </span>
-              )}
-            </div>
+            <AvatarPhotoPicker
+              profileId={profile?.id}
+              colorKey={colorKey}
+              existingPhoto={existingPhoto}
+              photoPath={photoPath}
+              onPick={setPhotoPath}
+              frame={frame}
+              onFrameChange={setFrame}
+            />
           )}
         </div>
 

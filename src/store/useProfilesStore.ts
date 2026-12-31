@@ -7,12 +7,15 @@ import {
   setAskWhosWatching,
   setProfileLook,
   setProfilePhoto,
+  setProfilePhotoFrame,
   type CopyParts,
   type NewProfile,
+  type PhotoFrame,
   type Profile,
   type ProfileAvatar,
   type ProfilesView,
 } from "../lib/api/profiles";
+import { writePhotoFrame } from "../lib/profiles/avatarFrame";
 import { normalizeBackendError } from "../lib/api/errors";
 import { SETTING_DEFINITIONS } from "../lib/settings/schema";
 import { copyKeysToProfile, removeProfileKeys, setProfileKey } from "../lib/storage/profileStorage";
@@ -54,7 +57,8 @@ interface ProfilesState {
   create: (draft: Omit<NewProfile, "copy">, choice: CopyChoice) => Promise<Profile>;
   rename: (id: string, name: string) => Promise<void>;
   setLook: (id: string, colorKey: string, avatar: ProfileAvatar) => Promise<void>;
-  setPhoto: (id: string, path: string) => Promise<void>;
+  setPhoto: (id: string, path: string, frame: PhotoFrame) => Promise<void>;
+  setPhotoFrame: (id: string, frame: PhotoFrame) => Promise<void>;
   remove: (id: string) => Promise<void>;
   setAsk: (ask: boolean) => Promise<void>;
   /** The profile a switch is heading to, while this window waits for the restart. */
@@ -106,8 +110,15 @@ export const useProfilesStore = create<ProfilesState>((set, get) => ({
     set({ view: replaceProfile(get().view, await setProfileLook(id, colorKey, avatar)) });
   },
 
-  setPhoto: async (id, path) => {
-    await setProfilePhoto(id, path);
+  setPhoto: async (id, path, frame) => {
+    await setProfilePhoto(id, path, frame);
+    writePhotoFrame(id, get().view?.defaultId === id, frame);
+    await get().load();
+  },
+
+  setPhotoFrame: async (id, frame) => {
+    await setProfilePhotoFrame(id, frame);
+    writePhotoFrame(id, get().view?.defaultId === id, frame);
     await get().load();
   },
 

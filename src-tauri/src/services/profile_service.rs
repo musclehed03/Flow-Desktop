@@ -102,6 +102,23 @@ pub struct ProfilesView {
     pub ask_whos_watching: bool,
 }
 
+/// One folder listing for the editor's picture grid.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoBrowse {
+    pub folder: String,
+    pub entries: Vec<photos::BrowseEntry>,
+}
+
+/// Reads a picked picture with the ingest size cap applied before decoding.
+async fn read_photo_file(path: &Path) -> AppResult<Vec<u8>> {
+    let size = tokio::fs::metadata(path).await?.len();
+    if size > photos::MAX_INPUT_BYTES {
+        return Err(AppError::ProfilePhotoInvalid("tooLarge".into()));
+    }
+    Ok(tokio::fs::read(path).await?)
+}
+
 pub struct ProfileService {
     app_data_dir: PathBuf,
     running: ActiveProfile,
@@ -279,14 +296,46 @@ impl ProfileService {
         Ok(updated)
     }
 
-    /// Makes a picture the profile's avatar.
-    pub async fn set_photo(&self, id: &str, source: PathBuf) -> AppResult<Profile> {
-        let size = tokio::fs::metadata(&source).await?.len();
-        if size > photos::MAX_INPUT_BYTES {
-            return Err(AppError::ProfilePhotoInvalid("tooLarge".into()));
-        }
-        let bytes = tokio::fs::read(&source).await?;
-        let webp = tokio::task::spawn_blocking(move || photos::encode(&bytes))
+    /// Makes a picture the profile's avatar, framed as chosen in the editor
+    /// (fit/fill, zoom, focal point). The picked original is kept, downscaled,
+    /// so the framing can change later without picking the file again.
+    pub async fn set_photo(
+        &self,
+        id: &str,
+        source: PathBuf,
+        frame: photos::PhotoFrame,
+    ) -> AppResult<Profile> {
+        let bytes = read_photo_file(&source).await?;
+        let (source_webp, webp) = tokio::task::spawn_blocking(move || {
+            Ok::<_, AppError>((
+                photos::encode_source(&bytes)?,
+                photos::encode_framed(&bytes, frame)?,
+            ))
+        })
+        .await
+        .map_err(|error| AppError::Internal(error.to_string()))??;
+        let _edit = self.edits.lock().await;
+        let mut state = self.load()?;
+        let profile = find_mut(&mut state, id)?;
+        photos::save_source(&self.app_data_dir, id, &source_webp)?;
+        photos::save(&self.app_data_dir, id, &webp)?;
+        profile.avatar = ProfileAvatar {
+            kind: "photo".into(),
+            emoji: profile.avatar.emoji.clone(),
+            photo_version: registry::now_ms(),
+        };
+        let updated = profile.clone();
+        self.save(&state)?;
+        Ok(updated)
+    }
+
+    /// Reframes a profile's kept original into a fresh avatar square. A photo
+    /// set before framing existed has no kept original: `noSource` tells the
+    /// editor to ask for a fresh pick instead.
+    pub async fn set_photo_frame(&self, id: &str, frame: photos::PhotoFrame) -> AppResult<Profile> {
+        let source = photos::load_source(&self.app_data_dir, id)
+            .ok_or_else(|| AppError::ProfilePhotoInvalid("noSource".into()))?;
+        let webp = tokio::task::spawn_blocking(move || photos::encode_from_source(&source, frame))
             .await
             .map_err(|error| AppError::Internal(error.to_string()))??;
         let _edit = self.edits.lock().await;
@@ -301,6 +350,57 @@ impl ProfileService {
         let updated = profile.clone();
         self.save(&state)?;
         Ok(updated)
+    }
+
+    /// The framed avatar for a picture file, as a data URL — the editor's live
+    /// preview, rendered by the same code path that saves it, so what she
+    /// frames is exactly what she gets.
+    pub async fn preview_photo_path(
+        &self,
+        path: PathBuf,
+        frame: photos::PhotoFrame,
+    ) -> AppResult<String> {
+        let bytes = read_photo_file(&path).await?;
+        let webp = tokio::task::spawn_blocking(move || photos::encode_framed(&bytes, frame))
+            .await
+            .map_err(|error| AppError::Internal(error.to_string()))??;
+        Ok(photos::webp_data_url(&webp))
+    }
+
+    /// The framed avatar for a profile's kept original, as a data URL.
+    pub async fn preview_photo_stored(
+        &self,
+        id: &str,
+        frame: photos::PhotoFrame,
+    ) -> AppResult<String> {
+        let source = photos::load_source(&self.app_data_dir, id)
+            .ok_or_else(|| AppError::ProfilePhotoInvalid("noSource".into()))?;
+        let webp = tokio::task::spawn_blocking(move || photos::encode_from_source(&source, frame))
+            .await
+            .map_err(|error| AppError::Internal(error.to_string()))??;
+        Ok(photos::webp_data_url(&webp))
+    }
+
+    /// A small thumbnail of a picture file as a data URL, for the in-app
+    /// picture grid (the native file dialog shows no thumbnails).
+    pub async fn photo_thumbnail(&self, path: PathBuf) -> AppResult<String> {
+        let bytes = read_photo_file(&path).await?;
+        tokio::task::spawn_blocking(move || photos::thumbnail_data_url(&bytes))
+            .await
+            .map_err(|error| AppError::Internal(error.to_string()))?
+    }
+
+    /// Pictures in a folder for the in-app grid, newest first. No folder
+    /// means the system Pictures folder.
+    pub fn photo_browse(&self, folder: Option<PathBuf>) -> AppResult<PhotoBrowse> {
+        let dir = folder
+            .or_else(dirs::picture_dir)
+            .ok_or_else(|| AppError::ProfilePhotoInvalid("noFolder".into()))?;
+        let entries = photos::browse_folder(&dir);
+        Ok(PhotoBrowse {
+            folder: dir.to_string_lossy().into_owned(),
+            entries,
+        })
     }
 
     /// Commits to a switch: from here links are held for the next process and the windows

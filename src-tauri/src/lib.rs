@@ -161,8 +161,10 @@ use commands::portable::{portable_info, portable_remove_traces, portable_reveal_
 use commands::process::relaunch_app;
 use commands::profiles::{
     profiles_cancel_switch, profiles_create, profiles_delete, profiles_hold_link, profiles_list,
-    profiles_prepare_switch, profiles_rename, profiles_reset, profiles_set_ask_whos_watching,
-    profiles_set_look, profiles_set_photo, profiles_switch, profiles_take_held_link,
+    profiles_photo_browse, profiles_photo_preview_path, profiles_photo_preview_stored,
+    profiles_photo_thumbnail, profiles_prepare_switch, profiles_rename, profiles_reset,
+    profiles_set_ask_whos_watching, profiles_set_look, profiles_set_photo,
+    profiles_set_photo_frame, profiles_switch, profiles_take_held_link,
     profiles_take_launch_question, profiles_take_reset_outcome,
 };
 use commands::recommendation::{
@@ -893,6 +895,11 @@ pub fn run() {
             profiles_rename,
             profiles_set_look,
             profiles_set_photo,
+            profiles_set_photo_frame,
+            profiles_photo_preview_path,
+            profiles_photo_preview_stored,
+            profiles_photo_browse,
+            profiles_photo_thumbnail,
             profiles_delete,
             profiles_prepare_switch,
             profiles_cancel_switch,

@@ -10,6 +10,7 @@ const REASONS: Record<string, StringKey> = {
   "profileSwitchRefused:syncRunning": "profiles_switch_refused_sync",
   "profileSwitchRefused:switching": "profiles_switch_refused_switching",
   "profileSwitchRefused:alreadyActive": "profiles_switch_refused_active",
+  "profilePhotoInvalid:noSource": "profiles_photo_reframe_hint",
 };
 
 const KINDS: Record<string, StringKey> = {
