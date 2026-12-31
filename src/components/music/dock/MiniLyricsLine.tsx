@@ -147,9 +147,20 @@ export function MiniLyricsLine({ track, artist }: { track: SongItem; artist: str
     }
     let raf: number | null = null;
     let last = performance.now();
+    let accrued = 0;
     const frame = (now: number) => {
-      const dt = now - last;
+      // The body runs at ~30Hz (Defect J): the karaoke sweep reads the
+      // accumulated dt, so motion is unchanged, but the canvas draw and
+      // the state write happen half as often — every draw forces a
+      // whole-window composite on software-rendered WebKitGTK.
+      accrued += now - last;
       last = now;
+      if (accrued < 33) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
+      const dt = accrued;
+      accrued = 0;
       const position = clock.read(now, playing) + useLyricsStore.getState().syncOffsetMs;
       setIndex(sungLineIndexAt(lines, position));
       const moving = surface.current?.step(dt, position, playing) ?? false;

@@ -127,6 +127,19 @@ export function VisualizerCanvas({ config, surface: override }: { config: Visual
       last = time;
       const begin = performance.now();
       const node = signal();
+      if (!node && !safe) {
+        // No signal source exists (the audio engine's graph is only built
+        // once audio plays, and the video surface may have no node yet).
+        // Falling through would render a zero-data frame at full rate
+        // forever — pure burn on software-rendered WebKitGTK, and the
+        // founder-session livelock signature (Defect J). Poll instead.
+        idle = true;
+        setStatus((value) => (value === "idle" ? value : "idle"));
+        element.dataset.effectiveFps = "0";
+        element.dataset.idle = "true";
+        schedule(frame);
+        return;
+      }
       const width = Math.max(1, Math.min(1440, Math.floor(element.clientWidth * quality)));
       const height = Math.max(1, Math.min(900, Math.floor(element.clientHeight * quality)));
       if (element.width !== width || element.height !== height) {
