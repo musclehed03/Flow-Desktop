@@ -10,11 +10,11 @@ sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
   # libclang for bindgen (libspa-sys generates the PipeWire bindings with it);
   # the SDK ships none.
-  - org.freedesktop.Sdk.Extension.llvm20
+  - org.freedesktop.Sdk.Extension.llvm22
 
 build-options:
-  append-path: /usr/lib/sdk/node24/bin:/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm20/bin
-  prepend-ld-library-path: /usr/lib/sdk/llvm20/lib
+  append-path: /usr/lib/sdk/node24/bin:/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
+  prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
 
 finish-args:
   - --share=ipc
@@ -67,7 +67,7 @@ modules:
         CARGO_NET_OFFLINE: 'true'
         XDG_CACHE_HOME: /run/build/flow/flatpak-node/cache
         # Where bindgen (libspa-sys' build script) finds libclang.
-        LIBCLANG_PATH: /usr/lib/sdk/llvm20/lib
+        LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
     sources:
       - type: dir
         path: ../..
