@@ -41,8 +41,8 @@ jobs:
   # Rust test suite on every run. They are independent jobs now: nothing here
   # is chained behind the JS gates or behind each other.
   # They run on ubuntu-24.04, not 22.04: libspa cannot compile against
-  # 22.04's PipeWire 0.3.48 SPA headers (the same failure as the deb legs),
-  # and 24.04 is the base the AppImage legs already build on.
+  # 22.04's PipeWire 0.3.48 SPA headers (the failure that also forced the
+  # deb legs onto 24.04), and 24.04 is the base the AppImage legs build on.
   rust-checks:
     name: Rust fmt + clippy
     runs-on: ubuntu-24.04
@@ -146,7 +146,7 @@ jobs:
       matrix:
         include:
           - kind: deb-rpm
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
             bundles: deb,rpm
           - kind: appimage
             runner: ubuntu-24.04

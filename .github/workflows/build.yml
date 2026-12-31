@@ -78,8 +78,8 @@ jobs:
   # suite on every run. They are independent jobs now: nothing here is
   # chained behind the frontend gates or behind each other.
   # They run on ubuntu-24.04, not 22.04: libspa cannot compile against
-  # 22.04's PipeWire 0.3.48 SPA headers (the same failure as the deb legs),
-  # and 24.04 is the base the AppImage legs already build on.
+  # 22.04's PipeWire 0.3.48 SPA headers (the failure that also forced the
+  # deb legs onto 24.04), and 24.04 is the base the AppImage legs build on.
   rust-checks:
     name: Rust checks (fmt + clippy)
     runs-on: ubuntu-24.04
@@ -231,7 +231,7 @@ jobs:
             runner: windows-2025
             target: x86_64-pc-windows-msvc
           - name: Linux x64
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
 
     runs-on: ${{ matrix.runner }}
@@ -244,8 +244,10 @@ jobs:
         if: runner.os == 'Linux'
         uses: ./.github/actions/apt-install
         with:
-          # Same packages and image as the quality job, so it restores that cache.
-          cache-key: build-deps-ubuntu-22.04-x64
+          # Same packages as the quality job. The image and cache key match
+          # the Rust jobs' 24.04 ones: the crate no longer compiles on 22.04
+          # (libspa vs PipeWire 0.3.48 headers), so this leg moved with them.
+          cache-key: build-deps-ubuntu-24.04-x64
           packages: |
             build-essential
             clang
@@ -309,13 +311,19 @@ jobs:
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             args: --target aarch64-pc-windows-msvc --bundles nsis
-          # .deb and .rpm use the system WebKitGTK, so they build on the oldest
-          # supported base. The AppImage bundles its own WebKitGTK and GStreamer,
-          # so it builds on 24.04 to ship a WebKitGTK that still gets security
-          # fixes and doesn't crash on COLRv1 emoji fonts (issue #70).
+          # .deb and .rpm use the system WebKitGTK. They used to build on the
+          # oldest supported base (22.04), but libspa cannot compile against
+          # 22.04's PipeWire 0.3.48 SPA headers, so they build on 24.04 like
+          # everything else. Cost: the packages' library floor is now
+          # 24.04-era (glibc 2.39, WebKitGTK 2.44+, t64 package names), so
+          # the .deb installs on Ubuntu 24.04+ / Mint 22+ class systems, not
+          # on 22.04 — the AppImage is the route for older bases. The
+          # AppImage bundles its own WebKitGTK and GStreamer and builds on
+          # 24.04 to ship a WebKitGTK that still gets security fixes and
+          # doesn't crash on COLRv1 emoji fonts (issue #70).
           - name: Linux x64
             slug: linux-x64
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             args: --target x86_64-unknown-linux-gnu --bundles deb,rpm
           - name: Linux x64 AppImage
@@ -326,7 +334,7 @@ jobs:
             args: --target x86_64-unknown-linux-gnu --bundles appimage
           - name: Linux ARM64
             slug: linux-arm64
-            runner: ubuntu-22.04-arm
+            runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             args: --target aarch64-unknown-linux-gnu --bundles deb,rpm
           - name: Linux ARM64 AppImage

@@ -4,8 +4,9 @@
 # its Linux startup line and its webview confirmed a render (the
 # startup_render_ok command, which records good_tier in startup_state.json).
 #
-# The .deb installs on 22.04, the oldest base it supports, without Recommends,
-# so a missing Depends shows up. The AppImage, built on 24.04, runs on 24.04
+# The .deb installs on 24.04, the oldest base it supports (its build moved
+# off 22.04 when libspa stopped compiling there), without Recommends, so a
+# missing Depends shows up. The AppImage, also built on 24.04, runs on 24.04
 # with a desktop's GTK and Mesa stack, since it leaves those to the host.
 # Rendering is Mesa's software rasterizer: no GPU is needed.
 #
@@ -68,7 +69,7 @@ fi
 
 pkg="$(realpath "$1")"
 case "$pkg" in
-  *.deb) image=ubuntu:22.04 ;;
+  *.deb) image=ubuntu:24.04 ;;
   *.AppImage) image=ubuntu:24.04 ;;
   *) echo "expected a .deb or .AppImage: $pkg" >&2; exit 1 ;;
 esac
