@@ -14,12 +14,15 @@ v0.1.0-beta7.21
 ### Added
 - True cross-dissolve between videos (local playback)
 - Sub-menu scrollbar sizing — every pane gets the Deviant Pink treatment, sized separately from the main bar
+- A like follows the song — like the audio track or its official video and the song is liked on both; unlike from either side unlikes the song
+- Slid stage layout — in video mode the album cover can sit beside the video instead of being replaced by it
 
 ### Fixed
 - Casting starts with the video's true duration — no more truncated casts
 - Cast sessions keep playing past the end of a queue (the DJ continuation works on cast)
 - Song/video switching while casting no longer restarts the track or drops video mode
 - Fullscreen controls, cursor, and the station pill hide when idle; fullscreen survives track changes
+- Fullscreen video controls stay on top of the picture and clickable — the expand control no longer sits under the video
 - Profile photos can be framed — fit, zoom, reposition — instead of being center-cropped
 - Settings side menu and other sub-panes get usable scrollbars
 
