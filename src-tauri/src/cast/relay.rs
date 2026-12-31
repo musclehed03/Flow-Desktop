@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use rand::Rng;
 use subtle::ConstantTimeEq;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, watch};
 
@@ -30,6 +30,17 @@ pub const DEFAULT_RELAY_TTL: Duration = Duration::from_secs(2 * 60 * 60);
 /// Total ffmpeg attempts per remux (initial fetch + retries) before the
 /// remux is declared failed instead of finalized short.
 const REMUX_MAX_ATTEMPTS: u32 = 3;
+/// Remux inputs are pre-fetched through the loopback proxy in bounded
+/// ranges of this size. googlevideo paces one open-ended request at about
+/// the media's bitrate, while ranges of 1 MiB or less come back at full
+/// speed — the same finding `streaming::fill_ahead` is built on — so a
+/// single-stream fetch (what ffmpeg did with the proxy URL) remuxes at
+/// roughly realtime, but a chunked fetch finishes in seconds.
+const REMUX_FETCH_CHUNK_BYTES: u64 = 1024 * 1024;
+/// Chunk requests kept in flight per remux input.
+const REMUX_FETCH_CONCURRENCY: usize = 4;
+/// Attempts per chunk before the input fetch is declared failed.
+const REMUX_FETCH_CHUNK_ATTEMPTS: u32 = 3;
 
 /// Returns true iff `ip` is a private LAN, link-local, or loopback address.
 /// Public routable addresses are always rejected.
@@ -273,16 +284,24 @@ impl CastLanRelay {
     }
 
     /// Remux avc1 video + any-codec audio into one muxed MP4 via system
-    /// ffmpeg (video copied, audio transcoded to AAC — light). Returns the
-    /// relay URL for the growing file; the receiver starts on the first
-    /// fragments while the fetch continues.
+    /// ffmpeg (video copied, audio transcoded to AAC — light).
+    ///
+    /// The relay URL is returned ONLY for a finished, verified-complete
+    /// file: both inputs are pre-fetched to disk in bounded ranges (a
+    /// single open-ended fetch is paced at ~the media bitrate by
+    /// googlevideo, which is what made the old growing-file LOAD show a
+    /// ~30 s-ahead "duration" and stall on any hiccup), ffmpeg remuxes
+    /// from the local files, and the result must pass the duration gate
+    /// before the caller may LOAD it. The sender holds its BUFFERING
+    /// state for the whole prepare — an honest wait, never a fragile
+    /// play from a file still being written.
     ///
     /// Completion is VERIFIED, never assumed from ffmpeg's exit code: the
     /// loopback source streams can end early at arbitrary lengths (the
     /// media proxy closes a downstream body when its upstream recovery is
     /// exhausted, which ffmpeg reads as a clean EOF and exits 0 on). A
     /// finished attempt is probed and compared with the track's known
-    /// duration; a short attempt is deleted and re-fetched, and only a
+    /// duration; a short attempt is deleted and re-run, and only a
     /// verified-complete file earns the `.done` marker — a truncated
     /// remux is never finalized or cached as complete (founder session
     /// 2026-12-31: a ~297 s video was served as 69 s, then 143 s on the
@@ -292,18 +311,18 @@ impl CastLanRelay {
         video_url: &str,
         audio_url: &str,
         expected_duration_seconds: Option<f64>,
+        cache_identity: Option<&str>,
     ) -> Result<String, String> {
         let t0 = Instant::now();
-        // Cache per source (query stripped: signed URLs rotate, path stable).
-        let key_src = format!(
-            "{}|{}",
-            video_url.split('?').next().unwrap_or(video_url),
-            audio_url.split('?').next().unwrap_or(audio_url)
-        );
+        let key_src = remux_cache_key(cache_identity, video_url, audio_url);
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         std::hash::Hash::hash(&key_src, &mut hasher);
+        // v2 namespace: every pre-castfix3 cache entry was produced by a
+        // build that could finalize truncated remuxes, so the whole class
+        // is untrusted — a fresh namespace makes those entries simply
+        // never found instead of re-verified on a maybe-missing duration.
         let cache_dir = std::env::temp_dir()
-            .join("flow-cast-cache")
+            .join("flow-cast-cache-v2")
             .join(format!("{:x}", std::hash::Hasher::finish(&hasher)));
         let cached = cache_dir.join("media.mp4");
         if cache_dir.join(".done").exists()
@@ -312,8 +331,16 @@ impl CastLanRelay {
             // A cached file is only a hit when it still verifies: a build
             // that finalized truncated remuxes may have left short files
             // marked done, and re-serving one would repeat the failure.
+            // Parity with the fresh path (castfix3): when this load's
+            // metadata carries no duration, verify against the duration
+            // the original verified remux recorded in its .done marker.
+            let recorded = std::fs::read_to_string(cache_dir.join(".done"))
+                .ok()
+                .and_then(|c| parse_done_marker_seconds(&c));
+            let cache_expected =
+                effective_expected_duration(expected_duration_seconds, &[recorded]);
             let probed = probe_remux_duration(&cached);
-            if remux_output_is_complete(probed, expected_duration_seconds) {
+            if remux_output_is_complete(probed, cache_expected) {
                 let done = Arc::new(AtomicBool::new(true));
                 let mut guard = self.state.remux.lock().await;
                 *guard = Some(RemuxSession {
@@ -333,7 +360,8 @@ impl CastLanRelay {
             }
             warn!(
                 probed_seconds = probed,
-                expected_seconds = expected_duration_seconds,
+                expected_seconds = cache_expected,
+                recorded_seconds = recorded,
                 "cast_remux_cache_rejected: cached remux is short of the track duration; re-fetching"
             );
             let _ = std::fs::remove_file(cache_dir.join(".done"));
@@ -343,22 +371,91 @@ impl CastLanRelay {
             .map_err(|e| format!("Cast remux temp dir failed: {e}"))?;
         let playlist = cache_dir.join("media.mp4");
         let _ = std::fs::remove_file(cache_dir.join(".done"));
-        // Fragmented MP4: moov up front, moof fragments as they encode, so
-        // LOAD can start after ~1MB instead of the full download+remux
-        // (was ~2min for a song, worse for multi-hour shows). Relay streams
-        // the growing file; CAF progressive download consumes fragments.
-        let mut child = spawn_remux_ffmpeg(video_url, audio_url, &playlist)?;
+        // Register the session BEFORE any work so stop/drop cancels the
+        // fetch as well as the remux (pid 0 = no ffmpeg yet).
         let done = Arc::new(AtomicBool::new(false));
-        let pid = Arc::new(std::sync::Mutex::new(child.id()));
+        let pid = Arc::new(std::sync::Mutex::new(0u32));
         let cancelled = Arc::new(AtomicBool::new(false));
+        {
+            let mut guard = self.state.remux.lock().await;
+            *guard = Some(RemuxSession {
+                dir: cache_dir.clone(),
+                done: done.clone(),
+                pid: pid.clone(),
+                cancelled: cancelled.clone(),
+            });
+        }
+        // Pre-fetch BOTH inputs to local files through the loopback proxy
+        // in bounded ranges (see REMUX_FETCH_CHUNK_BYTES). ffmpeg reading
+        // the proxy URLs directly got one paced open-ended stream per
+        // input — the remux grew at roughly realtime and the old early
+        // LOAD handed the receiver that growing edge as the "duration".
+        // From disk, ffmpeg remuxes at full speed and the LOAD below only
+        // ever names a finished, verified file.
+        let video_src = cache_dir.join("src-video");
+        let audio_src = cache_dir.join("src-audio");
+        let fetch_started = Instant::now();
+        let (video_fetch, audio_fetch) = tokio::join!(
+            fetch_remux_input(&self.state.http_client, video_url, &video_src, &cancelled,),
+            fetch_remux_input(&self.state.http_client, audio_url, &audio_src, &cancelled,),
+        );
+        let (video_stats, audio_stats) = match (video_fetch, audio_fetch) {
+            (Ok(v), Ok(a)) => (v, a),
+            (Err(err), _) | (_, Err(err)) => {
+                let _ = std::fs::remove_file(&video_src);
+                let _ = std::fs::remove_file(&audio_src);
+                let mut guard = self.state.remux.lock().await;
+                if guard
+                    .as_ref()
+                    .is_some_and(|s| s.dir == cache_dir && !s.done.load(Ordering::Acquire))
+                {
+                    *guard = None;
+                }
+                return Err(err);
+            }
+        };
+        // The gate needs a duration to check against even when the queue
+        // metadata has none: probe the byte-verified inputs and take the
+        // longest (the remux output runs to the longest stream).
+        let effective_expected = effective_expected_duration(
+            expected_duration_seconds,
+            &[
+                probe_remux_duration(&video_src),
+                probe_remux_duration(&audio_src),
+            ],
+        );
+        info!(
+            video_bytes = video_stats.bytes,
+            video_elapsed_ms = video_stats.elapsed.as_millis() as u64,
+            video_bytes_per_sec = video_stats.bytes_per_sec(),
+            video_ranged = video_stats.ranged,
+            audio_bytes = audio_stats.bytes,
+            audio_elapsed_ms = audio_stats.elapsed.as_millis() as u64,
+            audio_bytes_per_sec = audio_stats.bytes_per_sec(),
+            audio_ranged = audio_stats.ranged,
+            total_elapsed_ms = fetch_started.elapsed().as_millis() as u64,
+            expected_seconds = effective_expected,
+            "cast_remux_fetch_complete"
+        );
+        let expected_duration_seconds = effective_expected;
+        // Fragmented MP4 output (moov up front) — but the file is COMPLETE
+        // before any LOAD references it, so the receiver reads the true
+        // duration from a finished container.
+        let video_input = video_src.to_string_lossy().into_owned();
+        let audio_input = audio_src.to_string_lossy().into_owned();
+        let mut child = spawn_remux_ffmpeg(&video_input, &audio_input, &playlist)?;
+        if let Ok(mut slot) = pid.lock() {
+            *slot = child.id();
+        }
         {
             let done2 = done.clone();
             let pid2 = pid.clone();
             let cancelled2 = cancelled.clone();
             let marker = cache_dir.join(".done");
             let out_path = playlist.clone();
-            let video_url = video_url.to_string();
-            let audio_url = audio_url.to_string();
+            let video_input = video_input.clone();
+            let audio_input = audio_input.clone();
+            let src_files = [video_src.clone(), audio_src.clone()];
             std::thread::spawn(move || {
                 let mut attempt = 0u32;
                 loop {
@@ -370,7 +467,13 @@ impl CastLanRelay {
                     if ok {
                         let probed = probe_remux_duration(&out_path);
                         if remux_output_is_complete(probed, expected_duration_seconds) {
-                            let _ = std::fs::write(&marker, b"1");
+                            // Record the verified duration in the marker
+                            // so cache hits can re-verify for parity even
+                            // when a later load's metadata has no duration.
+                            let marker_content = probed
+                                .map(|p| format!("{p:.3}"))
+                                .unwrap_or_else(|| "1".to_string());
+                            let _ = std::fs::write(&marker, marker_content.as_bytes());
                             info!(
                                 attempt,
                                 probed_seconds = probed,
@@ -383,7 +486,7 @@ impl CastLanRelay {
                             attempt,
                             probed_seconds = probed,
                             expected_seconds = expected_duration_seconds,
-                            "cast_remux_truncated: source stream ended early; re-fetching instead of finalizing a short file"
+                            "cast_remux_truncated: output is short of the track duration; re-running instead of finalizing a short file"
                         );
                     } else {
                         warn!(attempt, "cast_remux_ffmpeg_failed: ffmpeg exited non-zero");
@@ -395,11 +498,11 @@ impl CastLanRelay {
                         error!(
                             attempts = attempt,
                             expected_seconds = expected_duration_seconds,
-                            "cast_remux_failed: no complete fetch after all attempts; refusing to serve a short remux as complete"
+                            "cast_remux_failed: no complete remux after all attempts; refusing to serve a short remux as complete"
                         );
                         break;
                     }
-                    match spawn_remux_ffmpeg(&video_url, &audio_url, &out_path) {
+                    match spawn_remux_ffmpeg(&video_input, &audio_input, &out_path) {
                         Ok(next) => {
                             child = next;
                             if let Ok(mut slot) = pid2.lock() {
@@ -412,26 +515,38 @@ impl CastLanRelay {
                         }
                     }
                 }
+                // Inputs are byte-verified downloads kept only for the
+                // remux; the verified media.mp4 is the cache product.
+                for src in &src_files {
+                    let _ = std::fs::remove_file(src);
+                }
                 done2.store(true, Ordering::Release);
             });
         }
-        {
-            let mut guard = self.state.remux.lock().await;
-            *guard = Some(RemuxSession {
-                dir: cache_dir.clone(),
-                done: done.clone(),
-                pid,
-                cancelled,
-            });
-        }
-        // Early LOAD: first fragments enough to start; relay streams rest.
-        for _ in 0..3000 {
+        // The LOAD waits for a VERIFIED-COMPLETE remux. The first-fragment
+        // milestone is logged as progress only — it never releases a URL —
+        // and the sender holds its BUFFERING state for the whole prepare,
+        // so the wait is honest instead of a fragile growing-file play.
+        let mut early_logged = false;
+        for tick in 0..6000 {
+            if cancelled.load(Ordering::Acquire) {
+                return Err("Cast remux was cancelled before the file was complete".to_string());
+            }
             let bytes = std::fs::metadata(&playlist).map(|m| m.len()).unwrap_or(0);
-            if bytes >= 1_000_000 || (done.load(Ordering::Acquire) && bytes > 100_000) {
+            if !early_logged && bytes >= 1_000_000 {
+                early_logged = true;
                 info!(
                     bytes,
                     elapsed_ms = t0.elapsed().as_millis() as u64,
+                    progress_only = true,
                     "cast_remux_early_ready"
+                );
+            }
+            if cache_dir.join(".done").exists() {
+                info!(
+                    bytes,
+                    total_elapsed_ms = t0.elapsed().as_millis() as u64,
+                    "cast_remux_ready"
                 );
                 return Ok(format!(
                     "{}/cast/{}/r/media.mp4",
@@ -439,17 +554,21 @@ impl CastLanRelay {
                 ));
             }
             if done.load(Ordering::Acquire) {
-                if cache_dir.join(".done").exists() {
-                    return Err(format!("Cast remux MP4 too small ({bytes} bytes)"));
-                }
                 return Err(
-                    "Cast remux could not fetch the complete stream (the source ended early on every attempt)"
+                    "Cast remux could not produce the complete stream (the source ended early on every attempt)"
                         .to_string(),
+                );
+            }
+            if tick % 50 == 49 {
+                info!(
+                    bytes,
+                    elapsed_ms = t0.elapsed().as_millis() as u64,
+                    "cast_remux_preparing"
                 );
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        Err("Cast remux did not start within 5 minutes (ffmpeg input stalled)".to_string())
+        Err("Cast remux did not finish within 10 minutes".to_string())
     }
 
     /// Revoke the token immediately and stop accepting new relay connections.
@@ -500,8 +619,246 @@ pub fn parse_byte_range(range: Option<&str>, len: usize) -> (usize, usize) {
     (start, end)
 }
 
-/// Spawn one remux attempt: fragmented MP4 (moov up front, moof fragments
-/// as they encode) so LOAD can start after ~1MB while the fetch continues.
+/// Outcome of one remux-input pre-fetch.
+struct InputFetchStats {
+    bytes: u64,
+    elapsed: Duration,
+    /// True when the body arrived via bounded range requests (full
+    /// speed); false for the single-stream fallback (paced upstream).
+    ranged: bool,
+}
+
+impl InputFetchStats {
+    fn bytes_per_sec(&self) -> u64 {
+        let secs = self.elapsed.as_secs_f64();
+        if secs <= 0.0 {
+            return self.bytes;
+        }
+        (self.bytes as f64 / secs) as u64
+    }
+}
+
+/// Parse the total length out of a `Content-Range: bytes a-b/TOTAL`
+/// header value. `*` totals and malformed values yield None.
+#[must_use]
+pub fn parse_content_range_total(value: &str) -> Option<u64> {
+    let total = value.rsplit('/').next()?.trim();
+    total.parse::<u64>().ok()
+}
+
+/// Split `total` bytes into inclusive `(start, end)` ranges of at most
+/// `chunk` bytes — the fetch plan for one remux input.
+#[must_use]
+pub fn remux_fetch_chunk_plan(total: u64, chunk: u64) -> Vec<(u64, u64)> {
+    if total == 0 || chunk == 0 {
+        return Vec::new();
+    }
+    let mut plan = Vec::new();
+    let mut start = 0u64;
+    while start < total {
+        let end = (start + chunk - 1).min(total - 1);
+        plan.push((start, end));
+        start = end + 1;
+    }
+    plan
+}
+
+/// Download one remux input from the loopback proxy to `dest`,
+/// byte-complete or Err. Bounded ranges come back at full speed from
+/// googlevideo; a single open-ended request is paced at ~the media
+/// bitrate (see `streaming::fill_ahead`), so the ranged plan is the
+/// default and the single-stream path only a fallback for sources that
+/// refuse ranges. Chunk bodies are length-checked individually, so an
+/// early-ending source fails HERE — loudly, before any remux — instead
+/// of truncating a file the receiver trusts.
+async fn fetch_remux_input(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &std::path::Path,
+    cancelled: &AtomicBool,
+) -> Result<InputFetchStats, String> {
+    let t0 = Instant::now();
+    // Probe: a 1-byte range reveals whether ranges work and the total.
+    let probe = client
+        .get(url)
+        .header("Range", "bytes=0-0")
+        .send()
+        .await
+        .map_err(|e| format!("Cast remux source probe failed: {e}"))?;
+    let total = if probe.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+        probe
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_content_range_total)
+    } else {
+        None
+    };
+    drop(probe);
+    let Some(total) = total else {
+        // No usable ranges: single-stream fallback. Still decoupled —
+        // the download finishes (or fails) before any remux starts.
+        warn!(
+            url_kind = "remux-input",
+            "cast_remux_fetch_unranged: source refused ranges; single-stream fetch (paced upstream)"
+        );
+        let mut resp = client
+            .get(url)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("Cast remux source fetch failed: {e}"))?;
+        let expected = resp.content_length();
+        let mut file = tokio::fs::File::create(dest)
+            .await
+            .map_err(|e| format!("Cast remux temp file failed: {e}"))?;
+        let mut bytes = 0u64;
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("Cast remux source stream ended early: {e}"))?
+        {
+            if cancelled.load(Ordering::Acquire) {
+                return Err("Cast remux fetch cancelled".to_string());
+            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("Cast remux temp file write failed: {e}"))?;
+            bytes += chunk.len() as u64;
+        }
+        file.flush()
+            .await
+            .map_err(|e| format!("Cast remux temp file write failed: {e}"))?;
+        if let Some(expected) = expected
+            && bytes != expected
+        {
+            return Err(format!(
+                "Cast remux source stream ended early ({bytes} of {expected} bytes)"
+            ));
+        }
+        return Ok(InputFetchStats {
+            bytes,
+            elapsed: t0.elapsed(),
+            ranged: false,
+        });
+    };
+    // Ranged plan: preallocate, then fill chunks concurrently.
+    {
+        let file = tokio::fs::File::create(dest)
+            .await
+            .map_err(|e| format!("Cast remux temp file failed: {e}"))?;
+        file.set_len(total)
+            .await
+            .map_err(|e| format!("Cast remux temp file failed: {e}"))?;
+    }
+    let plan = remux_fetch_chunk_plan(total, REMUX_FETCH_CHUNK_BYTES);
+    let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let results: Vec<Result<(), String>> =
+        futures_util::stream::iter(plan.into_iter().map(|(start, end)| {
+            let fetched = fetched.clone();
+            async move {
+                fetch_remux_chunk(client, url, dest, start, end, cancelled).await?;
+                fetched.fetch_add(end - start + 1, Ordering::Relaxed);
+                Ok::<(), String>(())
+            }
+        }))
+        .buffer_unordered(REMUX_FETCH_CONCURRENCY)
+        .collect()
+        .await;
+    for result in results {
+        result?;
+    }
+    let bytes = fetched.load(Ordering::Relaxed);
+    if bytes != total {
+        return Err(format!(
+            "Cast remux source fetch incomplete ({bytes} of {total} bytes)"
+        ));
+    }
+    Ok(InputFetchStats {
+        bytes,
+        elapsed: t0.elapsed(),
+        ranged: true,
+    })
+}
+
+/// Fetch one inclusive byte range of a remux input and write it at its
+/// offset. A short or failed chunk is retried — a chunk is only counted
+/// when its body is exactly the requested length.
+async fn fetch_remux_chunk(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &std::path::Path,
+    start: u64,
+    end: u64,
+    cancelled: &AtomicBool,
+) -> Result<(), String> {
+    let want = (end - start + 1) as usize;
+    let mut attempt = 0u32;
+    loop {
+        attempt += 1;
+        if cancelled.load(Ordering::Acquire) {
+            return Err("Cast remux fetch cancelled".to_string());
+        }
+        let body = async {
+            let resp = client
+                .get(url)
+                .header("Range", format!("bytes={start}-{end}"))
+                .send()
+                .await
+                .map_err(|e| format!("chunk request failed: {e}"))?;
+            if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+                return Err(format!(
+                    "chunk request refused (HTTP {})",
+                    resp.status().as_u16()
+                ));
+            }
+            resp.bytes()
+                .await
+                .map_err(|e| format!("chunk body ended early: {e}"))
+        }
+        .await;
+        match body {
+            Ok(body) if body.len() == want => {
+                let mut file = tokio::fs::OpenOptions::new()
+                    .write(true)
+                    .open(dest)
+                    .await
+                    .map_err(|e| format!("Cast remux temp file failed: {e}"))?;
+                file.seek(std::io::SeekFrom::Start(start))
+                    .await
+                    .map_err(|e| format!("Cast remux temp file failed: {e}"))?;
+                file.write_all(&body)
+                    .await
+                    .map_err(|e| format!("Cast remux temp file write failed: {e}"))?;
+                return Ok(());
+            }
+            Ok(body) => {
+                warn!(
+                    start,
+                    end,
+                    got = body.len(),
+                    want,
+                    attempt,
+                    "cast_remux_fetch_chunk_short: retrying"
+                );
+            }
+            Err(err) => {
+                warn!(start, end, attempt, error = %err, "cast_remux_fetch_chunk_failed: retrying");
+            }
+        }
+        if attempt >= REMUX_FETCH_CHUNK_ATTEMPTS {
+            return Err(format!(
+                "Cast remux source chunk {start}-{end} failed after {attempt} attempts"
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(150 * u64::from(attempt))).await;
+    }
+}
+
+/// Spawn one remux attempt from the pre-fetched local input files:
+/// fragmented MP4 (moov up front). The output is verified complete
+/// before it is served, so fragmentation only orders the container —
+/// no receiver ever reads this file while it grows.
 fn spawn_remux_ffmpeg(
     video_url: &str,
     audio_url: &str,
@@ -592,6 +949,61 @@ pub fn remux_output_is_complete(probed: Option<f64>, expected: Option<f64>) -> b
         return false;
     };
     probed + f64::max(3.0, expected * 0.05) >= expected
+}
+
+/// The duration a remux must reach to count as complete: the queue
+/// metadata's duration when the caller knows it, else the longest
+/// fallback candidate (a fetched input's probed duration, or a previous
+/// verified remux's recorded duration). The fallback matters for items
+/// whose metadata carries no duration — a Liked song with no duration
+/// field reached the gate with nothing to check against, and a 114.74 s
+/// early-EOF remux passed on exit status alone (founder session
+/// 2026-12-31). Fetched inputs are byte-verified downloads, so their
+/// durations are ground truth for what the remux can contain.
+#[must_use]
+pub fn effective_expected_duration(
+    metadata: Option<f64>,
+    fallbacks: &[Option<f64>],
+) -> Option<f64> {
+    metadata.filter(|e| *e > 0.0).or_else(|| {
+        fallbacks
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|d| *d > 0.0)
+            .reduce(f64::max)
+    })
+}
+
+/// The `.done` marker records the verified output duration so a later
+/// cache hit can re-verify against something even when the new load's
+/// metadata carries no duration. Older markers ("1") parse to None —
+/// no real track is under two seconds, and the legacy marker is a flag,
+/// not a duration.
+#[must_use]
+pub fn parse_done_marker_seconds(content: &str) -> Option<f64> {
+    content.trim().parse::<f64>().ok().filter(|d| *d >= 2.0)
+}
+
+/// What identifies a remux in the cache. The stream URLs themselves are
+/// useless for this: they are loopback proxy URLs minted with a fresh
+/// UUID token on EVERY resolve (commands/youtube.rs, commands/music.rs),
+/// so a URL-derived key changed on every load and the cache could only
+/// ever hit within one load's own retries — a later load of the same
+/// track re-remuxed from zero while a verified file sat on disk (founder
+/// session 2026-12-31, 11:53:47). The caller passes a stable identity
+/// (queue item id + chosen codec) whenever it has one; the URL form
+/// remains only as a fallback for callers that cannot name the item.
+#[must_use]
+pub fn remux_cache_key(identity: Option<&str>, video_url: &str, audio_url: &str) -> String {
+    if let Some(id) = identity.map(str::trim).filter(|s| !s.is_empty()) {
+        return format!("id|{id}");
+    }
+    format!(
+        "{}|{}",
+        video_url.split('?').next().unwrap_or(video_url),
+        audio_url.split('?').next().unwrap_or(audio_url)
+    )
 }
 
 /// Validate a finished remux VOD playlist: ENDLIST present (never a
@@ -936,6 +1348,12 @@ async fn serve_remux_file(
     let Some(dir) = dir else {
         return write_simple_response(socket, 404, "Not Found", "No remux session").await;
     };
+    // A `.done` marker on disk is proof of a verified-complete remux even
+    // if the session's done flag has not flipped yet — never take the
+    // growing-file branch for a file that is finished.
+    if !remux_done.load(Ordering::Acquire) && dir.join(".done").exists() {
+        remux_done.store(true, Ordering::Release);
+    }
     let path = dir.join(name);
     // Segments appear as ffmpeg writes them; wait briefly instead of 404ing
     // a segment the playlist already promised.
@@ -1451,6 +1869,106 @@ mod tests {
             parse_ffmpeg_duration("  Duration: N/A, bitrate: 1 kb/s"),
             None
         );
+    }
+
+    #[test]
+    fn content_range_total_parses_the_probe_reply() {
+        // The pre-fetch probe asks for bytes=0-0; the proxy's 206 answers
+        // with the source's full length in Content-Range.
+        assert_eq!(
+            parse_content_range_total("bytes 0-0/39393939"),
+            Some(39393939)
+        );
+        assert_eq!(parse_content_range_total("bytes 0-0/*"), None);
+        assert_eq!(parse_content_range_total("bytes */1234"), Some(1234));
+        assert_eq!(parse_content_range_total("garbage"), None);
+        assert_eq!(parse_content_range_total(""), None);
+    }
+
+    #[test]
+    fn remux_fetch_chunk_plan_covers_exactly_once() {
+        let mib = 1024 * 1024;
+        // The founder-session shape: ~37 MiB of video for ~297 s.
+        let plan = remux_fetch_chunk_plan(37 * mib + 123, mib);
+        assert_eq!(plan.len(), 38);
+        assert_eq!(plan[0], (0, mib - 1));
+        assert_eq!(plan[37], (37 * mib, 37 * mib + 122));
+        // Every byte covered exactly once, in order.
+        let mut next = 0u64;
+        for (start, end) in &plan {
+            assert_eq!(*start, next);
+            assert!(end >= start);
+            next = end + 1;
+        }
+        assert_eq!(next, 37 * mib + 123);
+        // Exact multiples have no short tail; tiny and empty inputs.
+        assert_eq!(remux_fetch_chunk_plan(2 * mib, mib).len(), 2);
+        assert_eq!(remux_fetch_chunk_plan(10, mib), vec![(0, 9)]);
+        assert!(remux_fetch_chunk_plan(0, mib).is_empty());
+    }
+
+    #[test]
+    fn effective_expected_duration_prefers_metadata_then_longest_fallback() {
+        // Metadata wins when present.
+        assert_eq!(
+            effective_expected_duration(Some(225.0), &[Some(114.74), Some(200.0)]),
+            Some(225.0)
+        );
+        // The founder-session gap: no metadata duration — the longest
+        // probed input becomes the gate, so a 114.74 s output can no
+        // longer pass against a ~225 s audio input.
+        let gate = effective_expected_duration(None, &[Some(114.74), Some(225.31)]);
+        assert_eq!(gate, Some(225.31));
+        assert!(!remux_output_is_complete(Some(114.74), gate));
+        assert!(remux_output_is_complete(Some(225.0), gate));
+        // A recorded cache duration works as the fallback too.
+        assert_eq!(
+            effective_expected_duration(None, &[Some(296.94)]),
+            Some(296.94)
+        );
+        // Nothing known anywhere: no gate (exit status stands).
+        assert_eq!(effective_expected_duration(None, &[None, None]), None);
+        assert_eq!(effective_expected_duration(Some(0.0), &[None]), None);
+    }
+
+    #[test]
+    fn remux_cache_key_is_stable_across_rotated_stream_urls() {
+        // Stream URLs are minted with a fresh UUID token per resolve, so
+        // two loads of the same item arrive with different URLs...
+        let url_a = "http://127.0.0.1:41001/stream/9b1d4f2e-1111-4000-8000-000000000001";
+        let url_b = "http://127.0.0.1:41001/stream/9b1d4f2e-2222-4000-8000-000000000002";
+        assert_ne!(
+            remux_cache_key(None, url_a, url_a),
+            remux_cache_key(None, url_b, url_b)
+        );
+        // ...but the caller's stable identity keys them identically, so
+        // the second load serves the verified file instead of re-remuxing.
+        let identity = Some("official-vid-1|avc1.640028");
+        assert_eq!(
+            remux_cache_key(identity, url_a, url_a),
+            remux_cache_key(identity, url_b, url_b)
+        );
+        // A different item (or codec choice) is a different remux.
+        assert_ne!(
+            remux_cache_key(identity, url_a, url_a),
+            remux_cache_key(Some("official-vid-2|avc1.640028"), url_a, url_a)
+        );
+        // Blank identity falls back to the URL form.
+        assert_eq!(
+            remux_cache_key(Some("  "), url_a, url_a),
+            remux_cache_key(None, url_a, url_a)
+        );
+    }
+
+    #[test]
+    fn done_marker_seconds_round_trip_and_legacy_marker() {
+        assert_eq!(parse_done_marker_seconds("296.940"), Some(296.94));
+        assert_eq!(parse_done_marker_seconds(" 114.740 \n"), Some(114.74));
+        // Legacy markers carry no duration.
+        assert_eq!(parse_done_marker_seconds("1"), None);
+        assert_eq!(parse_done_marker_seconds("ok"), None);
+        assert_eq!(parse_done_marker_seconds(""), None);
+        assert_eq!(parse_done_marker_seconds("-3.5"), None);
     }
 
     #[test]

@@ -145,6 +145,11 @@ pub struct CastLoadRequest {
     pub remux_video_url: Option<String>,
     #[serde(default)]
     pub remux_audio_url: Option<String>,
+    /// Stable per-item identity for the remux cache (queue item id +
+    /// codec). The remux URLs themselves rotate a fresh UUID token on
+    /// every resolve, so they cannot key the cache across loads.
+    #[serde(default)]
+    pub remux_cache_key: Option<String>,
     pub metadata: CastMediaMetadata,
     #[serde(default)]
     pub start_time_seconds: f64,
@@ -522,7 +527,12 @@ impl CastSessionManager {
             request.remux_audio_url.as_deref(),
         ) {
             relay
-                .start_remux(v, a, request.metadata.duration_seconds)
+                .start_remux(
+                    v,
+                    a,
+                    request.metadata.duration_seconds,
+                    request.remux_cache_key.as_deref(),
+                )
                 .await
                 .map_err(|err| CastErrorPayload::new(CastStage::Load, err))?
         } else {
@@ -897,6 +907,7 @@ mod tests {
                     codec: Some("mp4a".to_string()),
                     remux_video_url: None,
                     remux_audio_url: None,
+                    remux_cache_key: None,
                     source_kind: Some("audio".to_string()),
                     metadata: CastMediaMetadata {
                         title: "Neon Velvet".to_string(),
