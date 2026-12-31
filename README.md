@@ -1,5 +1,35 @@
 [![Title card](title-card.png)](https://github.com/musclehed03)
 
+## Which one do I download?
+
+Find the picture that matches your computer. You only need **one** file — that's it. Every button here is live: tap it and the file is yours.
+
+<img src="docs/logos/windows.svg" width="20" alt="Windows logo"> **Windows** — most laptops & desktops
+
+**[Download the Windows installer](https://github.com/musclehed03/Flow-Desktop/releases/download/v0.1.0-beta7.21/Flow_0.1.0-beta7.21_windows_x64-setup.exe)**
+
+On a Snapdragon / ARM Windows laptop? [Get the ARM installer](https://github.com/musclehed03/Flow-Desktop/releases/download/v0.1.0-beta7.21/Flow_0.1.0-beta7.21_windows_arm64-setup.exe) instead. Don't want to install anything? [There's a portable .zip](https://github.com/musclehed03/Flow-Desktop/releases/download/v0.1.0-beta7.21/Flow_0.1.0-beta7.21_windows_x64-portable.zip).
+
+<img src="docs/logos/linux.svg" width="20" alt="Linux logo"> **Linux** — don't know which file? Start here
+
+**[Easiest: get the AppImage — it works on almost any Linux](https://github.com/musclehed03/Flow-Desktop/releases/download/v0.1.0-beta7.21/Flow_0.1.0-beta7.21_linux_amd64.AppImage)**
+
+Nothing to install — make it executable and double-click it. Or find your picture below:
+
+- <img src="docs/logos/ubuntu.svg" width="20" alt="Ubuntu logo"> **Ubuntu** 22.04 and up — [get the .deb →](https://github.com/musclehed03/Flow-Desktop/releases/download/v0.1.0-beta7.21/Flow_0.1.0-beta7.21_linux_amd64.deb)
+- <img src="docs/logos/linuxmint.svg" width="20" alt="Linux Mint logo"> **Linux Mint** 21 and up — [get the .deb →](https://github.com/musclehed03/Flow-Desktop/releases/download/v0.1.0-beta7.21/Flow_0.1.0-beta7.21_linux_amd64.deb)
+- <img src="docs/logos/debian.svg" width="20" alt="Debian logo"> **Debian** 12 and up — [get the .deb →](https://github.com/musclehed03/Flow-Desktop/releases/download/v0.1.0-beta7.21/Flow_0.1.0-beta7.21_linux_amd64.deb)
+- <img src="docs/logos/fedora.svg" width="20" alt="Fedora logo"> **Fedora** — [get the .rpm →](https://github.com/musclehed03/Flow-Desktop/releases/download/v0.1.0-beta7.21/Flow_0.1.0-beta7.21_linux_x86_64.rpm)
+- <img src="docs/logos/redhat.svg" width="20" alt="Red Hat logo"> **Red Hat** — [get the .rpm →](https://github.com/musclehed03/Flow-Desktop/releases/download/v0.1.0-beta7.21/Flow_0.1.0-beta7.21_linux_x86_64.rpm)
+- <img src="docs/logos/opensuse.svg" width="20" alt="openSUSE logo"> **openSUSE** — [get the .rpm →](https://github.com/musclehed03/Flow-Desktop/releases/download/v0.1.0-beta7.21/Flow_0.1.0-beta7.21_linux_x86_64.rpm)
+- <img src="docs/logos/raspberrypi.svg" width="20" alt="Raspberry Pi logo"> **Raspberry Pi** or any ARM computer — [get the ARM version →](https://github.com/musclehed03/Flow-Desktop/releases/download/v0.1.0-beta7.21/Flow_0.1.0-beta7.21_linux_aarch64.AppImage)
+
+**Regular or ARM?** Almost every normal computer is the regular one. ARM is only for Raspberry Pi and a few special laptops — if nobody ever told you yours is ARM, it isn't.
+
+**You can ignore** the **.sig** files and **latest.json** — those are for the app's built-in updater, not for you.
+
+Something broken? [Issues are open](https://github.com/musclehed03/Flow-Desktop/issues) — tell me, and it lands on the work list.
+
 [github.com/musclehed03](https://github.com/musclehed03) · [dollhousedeviants.com](https://dollhousedeviants.com)
 
 <p align="center">
