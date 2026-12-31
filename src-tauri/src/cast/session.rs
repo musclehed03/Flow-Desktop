@@ -522,7 +522,7 @@ impl CastSessionManager {
             request.remux_audio_url.as_deref(),
         ) {
             relay
-                .start_remux(v, a)
+                .start_remux(v, a, request.metadata.duration_seconds)
                 .await
                 .map_err(|err| CastErrorPayload::new(CastStage::Load, err))?
         } else {

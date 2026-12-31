@@ -20,13 +20,16 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, watch};
 
-use tracing::info;
+use tracing::{error, info, warn};
 
 use crate::streaming::proxy::CORS_HEADERS;
 
 const MAX_HEADER_BYTES: usize = 32 * 1024;
 const MAX_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
 pub const DEFAULT_RELAY_TTL: Duration = Duration::from_secs(2 * 60 * 60);
+/// Total ffmpeg attempts per remux (initial fetch + retries) before the
+/// remux is declared failed instead of finalized short.
+const REMUX_MAX_ATTEMPTS: u32 = 3;
 
 /// Returns true iff `ip` is a private LAN, link-local, or loopback address.
 /// Public routable addresses are always rejected.
@@ -102,14 +105,21 @@ struct RelayState {
 struct RemuxSession {
     dir: std::path::PathBuf,
     done: Arc<AtomicBool>,
-    pid: u32,
+    /// The CURRENT attempt's ffmpeg pid (the completion loop respawns on a
+    /// truncated fetch), shared so Drop always kills the live process.
+    pid: Arc<std::sync::Mutex<u32>>,
+    /// Set by Drop so a respawn loop stops instead of starting another
+    /// attempt for a session nobody is listening to anymore.
+    cancelled: Arc<AtomicBool>,
 }
 
 impl Drop for RemuxSession {
     fn drop(&mut self) {
-        if !self.done.load(Ordering::Acquire) && self.pid > 0 {
+        self.cancelled.store(true, Ordering::Release);
+        let pid = *self.pid.lock().unwrap_or_else(|p| p.into_inner());
+        if !self.done.load(Ordering::Acquire) && pid > 0 {
             let _ = std::process::Command::new("kill")
-                .arg(self.pid.to_string())
+                .arg(pid.to_string())
                 .status();
         }
         // Cache dir kept for instant re-cast; only session dirs removed.
@@ -262,11 +272,27 @@ impl CastLanRelay {
         self.state.rewrite_url(raw_url)
     }
 
-    /// Remux avc1 video + any-codec audio into muxed AAC HLS via system
-    /// ffmpeg (video copied, audio transcoded — light). Returns the relay
-    /// playlist URL. Staged error when ffmpeg is missing or produces no
-    /// playlist, instead of a BUFFERING/905 TV screen.
-    pub async fn start_remux(&self, video_url: &str, audio_url: &str) -> Result<String, String> {
+    /// Remux avc1 video + any-codec audio into one muxed MP4 via system
+    /// ffmpeg (video copied, audio transcoded to AAC — light). Returns the
+    /// relay URL for the growing file; the receiver starts on the first
+    /// fragments while the fetch continues.
+    ///
+    /// Completion is VERIFIED, never assumed from ffmpeg's exit code: the
+    /// loopback source streams can end early at arbitrary lengths (the
+    /// media proxy closes a downstream body when its upstream recovery is
+    /// exhausted, which ffmpeg reads as a clean EOF and exits 0 on). A
+    /// finished attempt is probed and compared with the track's known
+    /// duration; a short attempt is deleted and re-fetched, and only a
+    /// verified-complete file earns the `.done` marker — a truncated
+    /// remux is never finalized or cached as complete (founder session
+    /// 2026-12-31: a ~297 s video was served as 69 s, then 143 s on the
+    /// repeat reload, both marked done).
+    pub async fn start_remux(
+        &self,
+        video_url: &str,
+        audio_url: &str,
+        expected_duration_seconds: Option<f64>,
+    ) -> Result<String, String> {
         let t0 = Instant::now();
         // Cache per source (query stripped: signed URLs rotate, path stable).
         let key_src = format!(
@@ -283,21 +309,35 @@ impl CastLanRelay {
         if cache_dir.join(".done").exists()
             && std::fs::metadata(&cached).map(|m| m.len()).unwrap_or(0) > 100_000
         {
-            let done = Arc::new(AtomicBool::new(true));
-            let mut guard = self.state.remux.lock().await;
-            *guard = Some(RemuxSession {
-                dir: cache_dir,
-                done,
-                pid: 0,
-            });
-            info!(
-                elapsed_ms = t0.elapsed().as_millis() as u64,
-                "cast_remux_cache_hit"
+            // A cached file is only a hit when it still verifies: a build
+            // that finalized truncated remuxes may have left short files
+            // marked done, and re-serving one would repeat the failure.
+            let probed = probe_remux_duration(&cached);
+            if remux_output_is_complete(probed, expected_duration_seconds) {
+                let done = Arc::new(AtomicBool::new(true));
+                let mut guard = self.state.remux.lock().await;
+                *guard = Some(RemuxSession {
+                    dir: cache_dir,
+                    done,
+                    pid: Arc::new(std::sync::Mutex::new(0)),
+                    cancelled: Arc::new(AtomicBool::new(false)),
+                });
+                info!(
+                    elapsed_ms = t0.elapsed().as_millis() as u64,
+                    "cast_remux_cache_hit"
+                );
+                return Ok(format!(
+                    "{}/cast/{}/r/media.mp4",
+                    self.state.origin, self.state.token
+                ));
+            }
+            warn!(
+                probed_seconds = probed,
+                expected_seconds = expected_duration_seconds,
+                "cast_remux_cache_rejected: cached remux is short of the track duration; re-fetching"
             );
-            return Ok(format!(
-                "{}/cast/{}/r/media.mp4",
-                self.state.origin, self.state.token
-            ));
+            let _ = std::fs::remove_file(cache_dir.join(".done"));
+            let _ = std::fs::remove_file(&cached);
         }
         std::fs::create_dir_all(&cache_dir)
             .map_err(|e| format!("Cast remux temp dir failed: {e}"))?;
@@ -307,53 +347,70 @@ impl CastLanRelay {
         // LOAD can start after ~1MB instead of the full download+remux
         // (was ~2min for a song, worse for multi-hour shows). Relay streams
         // the growing file; CAF progressive download consumes fragments.
-        let mut child = std::process::Command::new("ffmpeg")
-            .args([
-                "-nostdin",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-thread_queue_size",
-                "1024",
-                "-i",
-                video_url,
-                "-thread_queue_size",
-                "1024",
-                "-i",
-                audio_url,
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a:0",
-                "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "160k",
-                "-ac",
-                "2",
-                "-movflags",
-                "+frag_keyframe+empty_moov+default_base_moof+faststart",
-                "-frag_duration",
-                "2000000",
-                "-f",
-                "mp4",
-            ])
-            .arg(&playlist)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Cast remux needs ffmpeg on this machine (not found: {e})"))?;
-        let pid = child.id();
+        let mut child = spawn_remux_ffmpeg(video_url, audio_url, &playlist)?;
         let done = Arc::new(AtomicBool::new(false));
+        let pid = Arc::new(std::sync::Mutex::new(child.id()));
+        let cancelled = Arc::new(AtomicBool::new(false));
         {
             let done2 = done.clone();
+            let pid2 = pid.clone();
+            let cancelled2 = cancelled.clone();
             let marker = cache_dir.join(".done");
+            let out_path = playlist.clone();
+            let video_url = video_url.to_string();
+            let audio_url = audio_url.to_string();
             std::thread::spawn(move || {
-                let ok = child.wait().map(|st| st.success()).unwrap_or(false);
-                if ok {
-                    let _ = std::fs::write(&marker, b"1");
+                let mut attempt = 0u32;
+                loop {
+                    attempt += 1;
+                    let ok = child.wait().map(|st| st.success()).unwrap_or(false);
+                    if cancelled2.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if ok {
+                        let probed = probe_remux_duration(&out_path);
+                        if remux_output_is_complete(probed, expected_duration_seconds) {
+                            let _ = std::fs::write(&marker, b"1");
+                            info!(
+                                attempt,
+                                probed_seconds = probed,
+                                expected_seconds = expected_duration_seconds,
+                                "cast_remux_complete"
+                            );
+                            break;
+                        }
+                        error!(
+                            attempt,
+                            probed_seconds = probed,
+                            expected_seconds = expected_duration_seconds,
+                            "cast_remux_truncated: source stream ended early; re-fetching instead of finalizing a short file"
+                        );
+                    } else {
+                        warn!(attempt, "cast_remux_ffmpeg_failed: ffmpeg exited non-zero");
+                    }
+                    // Never leave a partial file where the serve path or a
+                    // later cache check could mistake it for the product.
+                    let _ = std::fs::remove_file(&out_path);
+                    if attempt >= REMUX_MAX_ATTEMPTS || cancelled2.load(Ordering::Acquire) {
+                        error!(
+                            attempts = attempt,
+                            expected_seconds = expected_duration_seconds,
+                            "cast_remux_failed: no complete fetch after all attempts; refusing to serve a short remux as complete"
+                        );
+                        break;
+                    }
+                    match spawn_remux_ffmpeg(&video_url, &audio_url, &out_path) {
+                        Ok(next) => {
+                            child = next;
+                            if let Ok(mut slot) = pid2.lock() {
+                                *slot = child.id();
+                            }
+                        }
+                        Err(err) => {
+                            error!(attempt, error = %err, "cast_remux_failed: ffmpeg respawn failed");
+                            break;
+                        }
+                    }
                 }
                 done2.store(true, Ordering::Release);
             });
@@ -364,6 +421,7 @@ impl CastLanRelay {
                 dir: cache_dir.clone(),
                 done: done.clone(),
                 pid,
+                cancelled,
             });
         }
         // Early LOAD: first fragments enough to start; relay streams rest.
@@ -381,7 +439,13 @@ impl CastLanRelay {
                 ));
             }
             if done.load(Ordering::Acquire) {
-                return Err(format!("Cast remux MP4 too small ({bytes} bytes)"));
+                if cache_dir.join(".done").exists() {
+                    return Err(format!("Cast remux MP4 too small ({bytes} bytes)"));
+                }
+                return Err(
+                    "Cast remux could not fetch the complete stream (the source ended early on every attempt)"
+                        .to_string(),
+                );
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -434,6 +498,100 @@ pub fn parse_byte_range(range: Option<&str>, len: usize) -> (usize, usize) {
         return full;
     }
     (start, end)
+}
+
+/// Spawn one remux attempt: fragmented MP4 (moov up front, moof fragments
+/// as they encode) so LOAD can start after ~1MB while the fetch continues.
+fn spawn_remux_ffmpeg(
+    video_url: &str,
+    audio_url: &str,
+    out_path: &std::path::Path,
+) -> Result<std::process::Child, String> {
+    std::process::Command::new("ffmpeg")
+        .args([
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-thread_queue_size",
+            "1024",
+            "-i",
+            video_url,
+            "-thread_queue_size",
+            "1024",
+            "-i",
+            audio_url,
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-ac",
+            "2",
+            "-movflags",
+            "+frag_keyframe+empty_moov+default_base_moof+faststart",
+            "-frag_duration",
+            "2000000",
+            "-f",
+            "mp4",
+        ])
+        .arg(out_path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Cast remux needs ffmpeg on this machine (not found: {e})"))
+}
+
+/// Parse the container duration from `ffmpeg -i` stderr
+/// (`  Duration: 00:04:57.12, start: ...`). ffmpeg is guaranteed present
+/// wherever a remux ran; ffprobe is not, so the probe uses ffmpeg itself.
+#[must_use]
+pub fn parse_ffmpeg_duration(stderr: &str) -> Option<f64> {
+    let line = stderr.lines().find(|l| l.contains("Duration:"))?;
+    let rest = line.split("Duration:").nth(1)?.trim_start();
+    let token = rest.split([',', ' ']).next()?;
+    let mut parts = token.split(':');
+    let hours: f64 = parts.next()?.parse().ok()?;
+    let minutes: f64 = parts.next()?.parse().ok()?;
+    let seconds: f64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(hours * 3600.0 + minutes * 60.0 + seconds)
+}
+
+/// Probe a finished remux's duration with `ffmpeg -i` (info dump on
+/// stderr; the non-zero exit for a missing output target is expected).
+fn probe_remux_duration(path: &std::path::Path) -> Option<f64> {
+    let output = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-i"])
+        .arg(path)
+        .output()
+        .ok()?;
+    parse_ffmpeg_duration(&String::from_utf8_lossy(&output.stderr))
+}
+
+/// Whether a finished remux counts as the COMPLETE stream. ffmpeg exits 0
+/// on a clean EOF of a truncated input, so exit status alone proves
+/// nothing: when the track's duration is known, the probed output must
+/// reach it within muxing tolerance (fragment padding / rounding —
+/// max(3 s, 5%)). With no known duration there is nothing to verify
+/// against and ffmpeg's exit status stands; an unprobeable output never
+/// verifies against a known duration.
+#[must_use]
+pub fn remux_output_is_complete(probed: Option<f64>, expected: Option<f64>) -> bool {
+    let Some(expected) = expected.filter(|e| *e > 0.0) else {
+        return true;
+    };
+    let Some(probed) = probed else {
+        return false;
+    };
+    probed + f64::max(3.0, expected * 0.05) >= expected
 }
 
 /// Validate a finished remux VOD playlist: ENDLIST present (never a
@@ -1276,5 +1434,46 @@ mod tests {
         )
         .await;
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn parse_ffmpeg_duration_reads_the_info_line() {
+        // Real `ffmpeg -i` stderr shape for the founder-session video
+        // (~297 s) and for its truncated 69 s remux.
+        let full = "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'media.mp4':\n  Duration: 00:04:57.12, start: 0.000000, bitrate: 463 kb/s\n";
+        assert_eq!(parse_ffmpeg_duration(full), Some(297.12));
+        let short = "  Duration: 00:01:09.24, start: 0.000000, bitrate: 954 kb/s";
+        assert_eq!(parse_ffmpeg_duration(short), Some(69.24));
+        let long = "  Duration: 02:00:00.50, start: 0.000000, bitrate: 100 kb/s";
+        assert_eq!(parse_ffmpeg_duration(long), Some(7200.5));
+        assert_eq!(parse_ffmpeg_duration("no duration here"), None);
+        assert_eq!(
+            parse_ffmpeg_duration("  Duration: N/A, bitrate: 1 kb/s"),
+            None
+        );
+    }
+
+    #[test]
+    fn remux_completion_gate_rejects_the_founder_session_lengths() {
+        // The two truncated files served as complete on 2026-12-31: the
+        // track is ~297 s; 69 s and 143 s must never verify.
+        assert!(!remux_output_is_complete(Some(69.236), Some(297.0)));
+        assert!(!remux_output_is_complete(Some(143.06), Some(297.0)));
+        // A full fetch verifies, including small muxing deltas.
+        assert!(remux_output_is_complete(Some(297.0), Some(297.0)));
+        assert!(remux_output_is_complete(Some(296.4), Some(297.0)));
+        assert!(remux_output_is_complete(Some(294.5), Some(297.0)));
+        // Just outside tolerance stays rejected.
+        assert!(!remux_output_is_complete(Some(280.0), Some(297.0)));
+        // Tolerance scales for long content (5%): a 2 h show may land
+        // minutes short on container rounding and still be complete.
+        assert!(remux_output_is_complete(Some(6900.0), Some(7200.0)));
+        assert!(!remux_output_is_complete(Some(6800.0), Some(7200.0)));
+        // Unprobeable output never verifies against a known duration.
+        assert!(!remux_output_is_complete(None, Some(297.0)));
+        // No known duration: ffmpeg's exit status is all there is.
+        assert!(remux_output_is_complete(Some(69.236), None));
+        assert!(remux_output_is_complete(None, None));
+        assert!(remux_output_is_complete(Some(10.0), Some(0.0)));
     }
 }
