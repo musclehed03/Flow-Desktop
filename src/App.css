@@ -280,8 +280,10 @@
 
 /* Scrollbars: Deviant Pink (default), Native, or Hidden.
    Managed containers (.deviant-scrollbar-managed) render our custom DeviantScrollbar rail
-   as a flex sibling so the gutter is reserved and content is never covered. Secondary scrollers
-   inherit themed ::-webkit-scrollbar styling when Deviant Pink or Native is active. */
+   as a flex sibling so the gutter is reserved and content is never covered. Secondary
+   (nested) scrollers — side menus, dialogs, inner lists — inherit themed ::-webkit-scrollbar
+   styling at the nested width (--dd-scrollbar-nested-width, default 30px) with real arrow
+   buttons when Deviant Pink is active, so no pane falls back to a hair-thin bar. */
 ::-webkit-scrollbar {
   width: 0;
   height: 0;
@@ -330,11 +332,12 @@
   background-color: color-mix(in srgb, var(--color-on-surface) 48%, transparent);
 }
 
-/* Deviant Pink mode: secondary scrollers get Deviant Pink bars; managed scrollers hide the
-   native bar because their dedicated DeviantScrollbar flex sibling reserves the gutter. */
+/* Deviant Pink mode: secondary scrollers get Deviant Pink bars at the nested width;
+   managed scrollers hide the native bar because their dedicated DeviantScrollbar flex
+   sibling reserves the gutter. */
 :root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar {
-  width: 14px;
-  height: 14px;
+  width: var(--dd-scrollbar-nested-width, 30px);
+  height: var(--dd-scrollbar-nested-width, 30px);
 }
 
 :root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-track {
@@ -357,6 +360,56 @@
 :root[data-scrollbars="deviant-pink"][data-color-blind-palette] ::-webkit-scrollbar-thumb {
   background-color: var(--color-primary);
   border: 2px solid var(--color-surface-container-low);
+}
+
+/* Nested bars get real arrow buttons at the same nested width — finger/mouse-sized
+   targets with white chevron glyphs on the thumb colour, mirroring the managed rail. */
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-button:single-button {
+  display: block;
+  background-color: var(--dd-pink, #FF1E89);
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 55% 55%;
+}
+
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-button:single-button:vertical {
+  height: var(--dd-scrollbar-nested-width, 30px);
+}
+
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-button:single-button:horizontal {
+  width: var(--dd-scrollbar-nested-width, 30px);
+}
+
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-button:single-button:vertical:decrement {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m18 15-6-6-6 6'/%3E%3C/svg%3E");
+}
+
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-button:single-button:vertical:increment {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-button:single-button:horizontal:decrement {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15 18-6-6 6-6'/%3E%3C/svg%3E");
+}
+
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-button:single-button:horizontal:increment {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E");
+}
+
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-button:single-button:hover,
+:root[data-scrollbars="deviant-pink"] ::-webkit-scrollbar-button:single-button:active {
+  background-color: color-mix(in srgb, var(--dd-pink, #FF1E89) 82%, var(--color-on-surface, #ffffff));
+}
+
+:root[data-scrollbars="deviant-pink"][data-color-blind-palette] ::-webkit-scrollbar-button:single-button {
+  background-color: var(--color-primary);
+}
+
+/* Managed and deliberately-hidden containers keep their native bar fully off, buttons included. */
+:root[data-scrollbars="deviant-pink"] .deviant-scrollbar-managed::-webkit-scrollbar-button,
+:root[data-scrollbars="deviant-pink"] .hide-scrollbar::-webkit-scrollbar-button,
+:root[data-scrollbars="deviant-pink"] .select-scrollbar-hidden::-webkit-scrollbar-button {
+  display: none;
 }
 
 :root[data-scrollbars="deviant-pink"] .deviant-scrollbar-managed::-webkit-scrollbar,

@@ -12,6 +12,7 @@ import {
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
 import { getString } from "../../lib/i18n/index";
 import {
+  clampNestedScrollbarWidth,
   clampScrollbarWidth,
   computeHalfSpeedScrollDelta,
   computeThumbMetrics,
@@ -33,6 +34,8 @@ export interface ScrollbarLiveMetrics {
 export interface DeviantScrollbarProps {
   targetRef: RefObject<HTMLElement | null>;
   orientation?: "vertical" | "horizontal";
+  /** "nested" sizes the rail from the nested-width setting (side menus, dialogs, inner lists). */
+  size?: "main" | "nested";
   styleOverride?: ScrollbarStyle;
   widthOverride?: number;
   /** Reserves the bar's gutter width/height even when not overflowing so content is never covered. */
@@ -92,6 +95,7 @@ function scrollElementTo(
 export function DeviantScrollbar({
   targetRef,
   orientation = "vertical",
+  size = "main",
   styleOverride,
   widthOverride,
   reserveGutter = true,
@@ -104,7 +108,10 @@ export function DeviantScrollbar({
   const safeMotion = safeMotionPref || prefersReducedMotionNow();
 
   const activeStyle = styleOverride ?? settings.effectiveStyle;
-  const barWidth = clampScrollbarWidth(widthOverride ?? settings.width);
+  const barWidth =
+    size === "nested"
+      ? clampNestedScrollbarWidth(widthOverride ?? settings.nestedWidth)
+      : clampScrollbarWidth(widthOverride ?? settings.width);
   const isVertical = orientation === "vertical";
 
   const trackRef = useRef<HTMLDivElement>(null);

@@ -1,8 +1,9 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 import { getString } from "../../../lib/i18n/index";
+import { DeviantScrollbar } from "../../ui/DeviantScrollbar";
 
 /** A dialog over the player; Escape closes it without also closing the player behind it. */
 export function LyricsDialog({
@@ -21,6 +22,8 @@ export function LyricsDialog({
   /** Wider for dialogs that show a preview beside their controls. */
   widthClass?: string;
 }) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -58,7 +61,10 @@ export function LyricsDialog({
             <X size={18} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">{children}</div>
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div ref={bodyRef} className="min-w-0 flex-1 overflow-y-auto px-4 py-4 deviant-scrollbar-managed">{children}</div>
+          <DeviantScrollbar targetRef={bodyRef} orientation="vertical" size="nested" reserveGutter />
+        </div>
         {footer && <div className="flex justify-end gap-2 border-t border-outline-soft px-6 py-3">{footer}</div>}
       </div>
     </div>,

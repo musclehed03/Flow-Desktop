@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { SettingsLayout, type SettingsTab } from "./SettingsLayout";
 import { useSettingsSearchStore } from "../../store/useSettingsSearchStore";
+import { SETTINGS } from "../../lib/settings/schema";
+import { useAppSettingsStore } from "../../store/useAppSettingsStore";
 import { getString } from "../../lib/i18n/index";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -36,6 +38,42 @@ describe("SettingsLayout", () => {
     act(() => root.unmount());
     host.remove();
     useSettingsSearchStore.getState().clearQuery();
+  });
+
+  it("gives the side nav its own nested-width Deviant Pink rail, not the thin native bar", () => {
+    const originalValues = useAppSettingsStore.getState().values;
+    useAppSettingsStore.setState({
+      values: {
+        ...originalValues,
+        [SETTINGS.SHOW_SCROLLBARS]: "true",
+        [SETTINGS.SCROLLBAR_STYLE]: "deviant-pink",
+        [SETTINGS.SCROLLBAR_WIDTH]: "50",
+        [SETTINGS.SCROLLBAR_NESTED_WIDTH]: "34",
+      },
+    });
+    try {
+      act(() => {
+        renderSettingsLayout();
+      });
+
+      const nav = host.querySelector("nav");
+      expect(nav?.id).toBe("settings-nav-pane");
+      expect(nav?.classList.contains("deviant-scrollbar-managed")).toBe(true);
+
+      // The rail is the nav's flex sibling inside the wrapper, sized by the nested setting.
+      const navRail = nav?.parentElement?.querySelector<HTMLElement>('[data-deviant-scrollbar="vertical"]');
+      expect(navRail).not.toBeNull();
+      expect(navRail?.style.width).toBe("34px");
+      // Finger-sized arrow buttons come with the rail (the thumb renders once the pane overflows).
+      expect(navRail?.querySelector('[data-scrollbar-arrow="up"]')).not.toBeNull();
+      expect(navRail?.querySelector('[data-scrollbar-arrow="down"]')).not.toBeNull();
+
+      // The content pane keeps the main-width rail — two sizes, one settings family.
+      const rails = Array.from(host.querySelectorAll<HTMLElement>('[data-deviant-scrollbar="vertical"]'));
+      expect(rails.map((rail) => rail.style.width).sort()).toEqual(["34px", "50px"]);
+    } finally {
+      useAppSettingsStore.setState({ values: originalValues });
+    }
   });
 
   it("does not render duplicate search input in the sidebar navigation", () => {

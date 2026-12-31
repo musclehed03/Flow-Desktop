@@ -99,6 +99,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     { title: "settings_show_scrollbars", summary: "settings_show_scrollbars_desc", keywords: ["scroll bar", "scroll position", "deviant pink", "off"] },
     { title: "settings_scrollbar_style", summary: "settings_scrollbar_style_desc", keywords: ["scroll bar", "deviant pink", "native", "hidden"] },
     { title: "settings_scrollbar_width", summary: "settings_scrollbar_width_desc", keywords: ["scroll bar", "size", "finger", "thumb", "width"] },
+    { title: "settings_scrollbar_nested_width", summary: "settings_scrollbar_nested_width_desc", keywords: ["scroll bar", "sub-menu", "side menu", "dialog", "nested", "smaller"], under: "settings_scrollbar_width" },
     { title: "settings_scrollbar_size", summary: "settings_scrollbar_size_desc", keywords: ["scroll bar", "wide", "thick", "drag"], under: "settings_show_scrollbars" },
     { title: "settings_app_icon", keywords: ["logo", "dock", "taskbar", "launcher", "nightly"] },
     { title: "settings_graphics_compat", summary: "settings_graphics_compat_desc", available: onLinux },

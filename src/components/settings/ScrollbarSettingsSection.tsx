@@ -3,6 +3,8 @@ import { Check } from "lucide-react";
 import { getString, type StringKey } from "../../lib/i18n/index";
 import {
   SCROLLBAR_DRAG_SPEED,
+  SCROLLBAR_NESTED_WIDTH_MAX,
+  SCROLLBAR_NESTED_WIDTH_MIN,
   SCROLLBAR_STYLES,
   SCROLLBAR_WIDTH_MAX,
   SCROLLBAR_WIDTH_MIN,
@@ -31,8 +33,10 @@ const EMPTY_METRICS: ScrollbarLiveMetrics = {
 };
 
 export function ScrollbarSettingsSection() {
-  const { enabled, effectiveStyle, width, setEnabled, setStyle, setWidth } = useScrollbarSettings();
+  const { enabled, effectiveStyle, width, nestedWidth, setEnabled, setStyle, setWidth, setNestedWidth } =
+    useScrollbarSettings();
   const previewRef = useRef<HTMLDivElement>(null);
+  const nestedPreviewRef = useRef<HTMLDivElement>(null);
   const [vMetrics, setVMetrics] = useState<ScrollbarLiveMetrics>(EMPTY_METRICS);
   const [hMetrics, setHMetrics] = useState<ScrollbarLiveMetrics>(EMPTY_METRICS);
 
@@ -141,6 +145,37 @@ export function ScrollbarSettingsSection() {
           </div>
         </SettingItem>
 
+        <SettingItem
+          title={getString("settings_scrollbar_nested_width")}
+          description={getString("settings_scrollbar_nested_width_desc")}
+        >
+          <div className="flex items-center gap-3">
+            <input
+              id="scrollbar-nested-width-slider"
+              type="range"
+              min={SCROLLBAR_NESTED_WIDTH_MIN}
+              max={SCROLLBAR_NESTED_WIDTH_MAX}
+              step={1}
+              value={nestedWidth}
+              aria-label={getString("settings_scrollbar_nested_width")}
+              aria-valuemin={SCROLLBAR_NESTED_WIDTH_MIN}
+              aria-valuemax={SCROLLBAR_NESTED_WIDTH_MAX}
+              aria-valuenow={nestedWidth}
+              aria-valuetext={`${nestedWidth} px`}
+              data-tooltip={`${getString("settings_scrollbar_nested_width")}: ${nestedWidth} px`}
+              data-tooltip-detail={getString("settings_scrollbar_nested_width_desc")}
+              onChange={(event) => setNestedWidth(Number(event.target.value))}
+              className="w-40 accent-[var(--color-primary)] cursor-pointer"
+            />
+            <span
+              data-scrollbar-nested-width-readout="true"
+              className="min-w-[3.5rem] rounded-md border border-outline-variant bg-surface-container-high px-2 py-1 text-center font-mono text-xs font-semibold text-on-surface"
+            >
+              {nestedWidth} px
+            </span>
+          </div>
+        </SettingItem>
+
         <div className="p-4" data-scrollbar-live-preview="true">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
@@ -235,6 +270,40 @@ export function ScrollbarSettingsSection() {
                 />
               </div>
             )}
+          </div>
+
+          <div className="mt-4" data-scrollbar-nested-preview="true">
+            <h4 className="text-xs font-semibold text-on-surface">
+              {getString("settings_scrollbar_nested_width")}
+            </h4>
+            <div className="mt-2 flex h-44 w-64 max-w-full overflow-hidden rounded-xl border-2 border-outline-variant bg-surface-container-low">
+              <div
+                ref={nestedPreviewRef}
+                id="scrollbar-nested-preview-viewport"
+                tabIndex={0}
+                aria-label={getString("settings_scrollbar_nested_width")}
+                className={`min-w-0 flex-1 overflow-y-auto p-2 ${isDeviantPink ? "deviant-scrollbar-managed" : ""}`}
+              >
+                <div className="flex flex-col gap-1">
+                  {PREVIEW_ROWS.map((row) => (
+                    <div
+                      key={row}
+                      className="rounded-full bg-surface-container px-3 py-2 text-xs text-on-surface"
+                    >
+                      Menu {String(row).padStart(2, "0")}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <DeviantScrollbar
+                targetRef={nestedPreviewRef}
+                orientation="vertical"
+                size="nested"
+                styleOverride={effectiveStyle}
+                controlsId="scrollbar-nested-preview-viewport"
+                reserveGutter
+              />
+            </div>
           </div>
 
           {effectiveStyle === "hidden" && (

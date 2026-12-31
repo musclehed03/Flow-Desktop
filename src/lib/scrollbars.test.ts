@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyScrollbars,
+  clampNestedScrollbarWidth,
   clampScrollbarWidth,
   computeHalfSpeedScrollDelta,
   computeThumbMetrics,
   effectiveScrollbarStyle,
   resolveScrollbarStyle,
   SCROLLBAR_DRAG_SPEED,
+  SCROLLBAR_NESTED_WIDTH_DEFAULT,
+  SCROLLBAR_NESTED_WIDTH_MAX,
+  SCROLLBAR_NESTED_WIDTH_MIN,
   SCROLLBAR_WIDTH_DEFAULT,
   SCROLLBAR_WIDTH_MAX,
   SCROLLBAR_WIDTH_MIN,
@@ -23,6 +27,15 @@ describe("scrollbar helpers", () => {
     expect(clampScrollbarWidth(10)).toBe(SCROLLBAR_WIDTH_MIN);
     expect(clampScrollbarWidth(99)).toBe(SCROLLBAR_WIDTH_MAX);
     expect(clampScrollbarWidth("36")).toBe(36);
+  });
+
+  it("clamps nested width to 20-48 with default 30 (smaller than the main bar, still grabbable)", () => {
+    expect(SCROLLBAR_NESTED_WIDTH_DEFAULT).toBeLessThan(SCROLLBAR_WIDTH_DEFAULT);
+    expect(clampNestedScrollbarWidth(undefined)).toBe(SCROLLBAR_NESTED_WIDTH_DEFAULT);
+    expect(clampNestedScrollbarWidth(8)).toBe(SCROLLBAR_NESTED_WIDTH_MIN);
+    expect(clampNestedScrollbarWidth(90)).toBe(SCROLLBAR_NESTED_WIDTH_MAX);
+    expect(clampNestedScrollbarWidth("30")).toBe(30);
+    expect(clampNestedScrollbarWidth("bogus")).toBe(SCROLLBAR_NESTED_WIDTH_DEFAULT);
   });
 
   it("resolves effective style with the off switch", () => {
@@ -68,6 +81,18 @@ describe("applyScrollbars", () => {
 
     applyScrollbars(root, { style: "hidden", width: 50 });
     expect(root.hasAttribute("data-scrollbars")).toBe(false);
+  });
+
+  it("publishes --dd-scrollbar-nested-width alongside the main width, clamped to the nested range", () => {
+    const root = document.documentElement;
+    applyScrollbars(root, { style: "deviant-pink", width: 50, nestedWidth: 34 });
+    expect(root.style.getPropertyValue("--dd-scrollbar-nested-width")).toBe("34px");
+
+    applyScrollbars(root, { style: "deviant-pink", width: 50, nestedWidth: 90 });
+    expect(root.style.getPropertyValue("--dd-scrollbar-nested-width")).toBe("48px");
+
+    applyScrollbars(root, { style: "deviant-pink", width: 50 });
+    expect(root.style.getPropertyValue("--dd-scrollbar-nested-width")).toBe("30px");
   });
 
   it("marks a wide bar only while bars show", () => {

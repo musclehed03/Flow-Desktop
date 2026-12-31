@@ -26,6 +26,7 @@ import { SETTINGS } from "../../lib/settings/schema";
 import { useNowPlayingRowStyle } from "../../lib/useNowPlayingRowStyle";
 import { usePreference } from "../../lib/usePreference";
 import type { SongItem } from "../../types/music";
+import { DeviantScrollbar } from "../ui/DeviantScrollbar";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
 import { MusicItemCard } from "./MusicItemCard";
 import { QueueSwipeRow } from "./QueueSwipeRow";
@@ -134,69 +135,72 @@ export function MusicQueuePane() {
       )}
 
       {/* Scroll area */}
-      <div ref={listRef} className="-mx-1 flex-1 overflow-y-auto overflow-x-hidden px-1">
-        {currentTrack && (
-          <>
-            <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-widest text-chrome-neutral-600">
-              {getString("music_now_playing")}
-            </p>
-            <div style={playingStyle} className="relative overflow-hidden rounded-lg bg-surface-container-high">
-              <span aria-hidden="true" className="absolute inset-y-0 start-0 w-1 bg-primary" />
-              <MusicItemCard
-                variant="track-list"
-                plain
-                item={currentTrack}
-                // The song is already loaded: clicking it resumes rather than starting it over.
-                onPlay={() => {
-                  if (!useMusicPlayerStore.getState().isPlaying) togglePlay();
-                }}
-                onNavigate={closeOverlay}
-              />
-            </div>
-          </>
-        )}
-
-        <div className="mt-4 mb-1 flex items-center justify-between px-1">
-          <p className="text-[10px] font-semibold uppercase tracking-widest text-chrome-neutral-600">
-            {getString("music_up_next")}
-          </p>
-          {radioOn && radioLoading && (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-chrome-neutral-500" />
-          )}
-        </div>
-
-        {upcoming.length > 0 ? (
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-            <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
-              <div className="flex flex-col">
-                {upcoming.map(({ track, i }) => (
-                  <QueueSwipeRow
-                    key={videoIdOf(track)}
-                    track={track}
-                    isRadio={radioSet.has(videoIdOf(track))}
-                    leftSwipe={leftSwipe}
-                    rightSwipe={rightSwipe}
-                    onPlay={() => void loadIndex(i)}
-                    onAction={(action) => handleAction(i, action)}
-                    onNavigate={closeOverlay}
-                  />
-                ))}
+      <div className="-mx-1 flex min-h-0 flex-1 px-1">
+        <div ref={listRef} className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden deviant-scrollbar-managed">
+          {currentTrack && (
+            <>
+              <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-widest text-chrome-neutral-600">
+                {getString("music_now_playing")}
+              </p>
+              <div style={playingStyle} className="relative overflow-hidden rounded-lg bg-surface-container-high">
+                <span aria-hidden="true" className="absolute inset-y-0 start-0 w-1 bg-primary" />
+                <MusicItemCard
+                  variant="track-list"
+                  plain
+                  item={currentTrack}
+                  // The song is already loaded: clicking it resumes rather than starting it over.
+                  onPlay={() => {
+                    if (!useMusicPlayerStore.getState().isPlaying) togglePlay();
+                  }}
+                  onNavigate={closeOverlay}
+                />
               </div>
-            </SortableContext>
-          </DndContext>
-        ) : radioOn && radioExhausted ? (
-          <div className="px-2 py-6 text-center">
-            <p className="text-sm text-chrome-neutral-500">{getString("music_radio_ran_out")}</p>
-            <p className="mt-1 text-xs text-chrome-neutral-600">{getString("music_radio_ran_out_hint")}</p>
-          </div>
-        ) : (
-          <div className="px-2 py-6 text-center">
-            <p className="text-sm text-chrome-neutral-500">{getString("music_queue_empty")}</p>
-            {!radioOn && (
-              <p className="mt-1 text-xs text-chrome-neutral-600">{getString("music_queue_autoplay_hint")}</p>
+            </>
+          )}
+
+          <div className="mt-4 mb-1 flex items-center justify-between px-1">
+            <p className="text-[10px] font-semibold uppercase tracking-widest text-chrome-neutral-600">
+              {getString("music_up_next")}
+            </p>
+            {radioOn && radioLoading && (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-chrome-neutral-500" />
             )}
           </div>
-        )}
+
+          {upcoming.length > 0 ? (
+            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+              <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
+                <div className="flex flex-col">
+                  {upcoming.map(({ track, i }) => (
+                    <QueueSwipeRow
+                      key={videoIdOf(track)}
+                      track={track}
+                      isRadio={radioSet.has(videoIdOf(track))}
+                      leftSwipe={leftSwipe}
+                      rightSwipe={rightSwipe}
+                      onPlay={() => void loadIndex(i)}
+                      onAction={(action) => handleAction(i, action)}
+                      onNavigate={closeOverlay}
+                    />
+                  ))}
+                </div>
+              </SortableContext>
+            </DndContext>
+          ) : radioOn && radioExhausted ? (
+            <div className="px-2 py-6 text-center">
+              <p className="text-sm text-chrome-neutral-500">{getString("music_radio_ran_out")}</p>
+              <p className="mt-1 text-xs text-chrome-neutral-600">{getString("music_radio_ran_out_hint")}</p>
+            </div>
+          ) : (
+            <div className="px-2 py-6 text-center">
+              <p className="text-sm text-chrome-neutral-500">{getString("music_queue_empty")}</p>
+              {!radioOn && (
+                <p className="mt-1 text-xs text-chrome-neutral-600">{getString("music_queue_autoplay_hint")}</p>
+              )}
+            </div>
+          )}
+        </div>
+        <DeviantScrollbar targetRef={listRef} orientation="vertical" size="nested" reserveGutter />
       </div>
 
       <GeniusControls surface="music" />

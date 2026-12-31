@@ -58,6 +58,7 @@ export const SETTINGS = {
   SHOW_SCROLLBARS: "show_scrollbars",
   SCROLLBAR_STYLE: "scrollbar_style",
   SCROLLBAR_WIDTH: "scrollbar_width",
+  SCROLLBAR_NESTED_WIDTH: "scrollbar_nested_width",
   SCROLLBAR_SIZE: "scrollbar_size",
   CUSTOM_THEMES: "custom_themes",
 
@@ -446,6 +447,7 @@ export const SETTING_SCOPES = {
   [SETTINGS.SHOW_SCROLLBARS]: "profile",
   [SETTINGS.SCROLLBAR_STYLE]: "profile",
   [SETTINGS.SCROLLBAR_WIDTH]: "profile",
+  [SETTINGS.SCROLLBAR_NESTED_WIDTH]: "profile",
   [SETTINGS.SCROLLBAR_SIZE]: "profile",
   [SETTINGS.CUSTOM_THEMES]: "profile",
   [SETTINGS.AUTOPLAY_ENABLED]: "profile",
@@ -916,6 +918,7 @@ export const SETTING_DEFINITIONS = [
   bool(SETTINGS.SHOW_SCROLLBARS, "appearance", true, "wired"),
   str(SETTINGS.SCROLLBAR_STYLE, "appearance", "deviant-pink", "wired", ["deviant-pink", "native", "hidden"]),
   num(SETTINGS.SCROLLBAR_WIDTH, "appearance", 50, "wired", 24, 64),
+  num(SETTINGS.SCROLLBAR_NESTED_WIDTH, "appearance", 30, "wired", 20, 48),
   str(SETTINGS.SCROLLBAR_SIZE, "appearance", "thin", "wired", ["thin", "wide"]),
   json(SETTINGS.CUSTOM_THEMES, "appearance", "[]", "wired"),
 

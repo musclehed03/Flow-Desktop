@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { X } from "lucide-react";
 
+import { DeviantScrollbar } from "./DeviantScrollbar";
+
 export interface InfoDialogProps {
   title: string;
   closeLabel: string;
@@ -18,6 +20,7 @@ export interface InfoDialogProps {
 /** A floating panel of things to read, closed with Escape, its X or a click outside. */
 export function InfoDialog({ title, closeLabel, onClose, wide = false, titleAccessory, footer, children }: InfoDialogProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     closeRef.current?.focus();
@@ -67,7 +70,10 @@ export function InfoDialog({ title, closeLabel, onClose, wide = false, titleAcce
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="overflow-y-auto p-6">{children}</div>
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div ref={bodyRef} className="min-w-0 flex-1 overflow-y-auto p-6 deviant-scrollbar-managed">{children}</div>
+          <DeviantScrollbar targetRef={bodyRef} orientation="vertical" size="nested" reserveGutter />
+        </div>
         {footer && <div className="flex justify-end gap-2 border-t border-outline-soft bg-surface-container-low px-6 py-3">{footer}</div>}
       </div>
     </motion.div>,
