@@ -5904,6 +5904,8 @@
   "settings_scrollbar_style_hidden": "Hidden",
   "settings_scrollbar_width": "Scrollbar width",
   "settings_scrollbar_width_desc": "Adjust bar, thumb, and arrow thickness from 24 px to 64 px (default 50 px)",
+  "settings_scrollbar_nested_width": "Sub-menu scrollbar width",
+  "settings_scrollbar_nested_width_desc": "Adjust the smaller bars on side menus, dialogs, and lists inside pages from 20 px to 48 px (default 30 px)",
   "settings_scrollbar_preview_title": "Live scrollbar test area",
   "settings_scrollbar_preview_desc": "Drag the thumb (half-speed), tap the arrows, or scroll to test your current bar style and width in place.",
   "settings_scrollbar_preview_hidden_hint": "Scrollbars are currently hidden. Wheel, trackpad, touch, and keyboard still scroll this area.",
