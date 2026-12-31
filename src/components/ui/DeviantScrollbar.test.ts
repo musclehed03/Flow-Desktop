@@ -61,6 +61,34 @@ describe("DeviantScrollbar", () => {
     await act(async () => root.unmount());
   });
 
+  it("sizes a nested rail from the nested-width setting, not the main width", async () => {
+    useAppSettingsStore.setState({
+      values: {
+        ...originalValues,
+        [SETTINGS.SHOW_SCROLLBARS]: "true",
+        [SETTINGS.SCROLLBAR_STYLE]: "deviant-pink",
+        [SETTINGS.SCROLLBAR_WIDTH]: "50",
+        [SETTINGS.SCROLLBAR_NESTED_WIDTH]: "34",
+      },
+    });
+    const target = makeScrollableElement();
+    const targetRef: RefObject<HTMLElement | null> = { current: target };
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(createElement(DeviantScrollbar, { targetRef, orientation: "vertical", size: "nested" }));
+    });
+
+    const rail = host.querySelector<HTMLElement>('[data-deviant-scrollbar="vertical"]');
+    expect(rail?.style.width).toBe("34px");
+    const upArrow = host.querySelector<HTMLButtonElement>('[data-scrollbar-arrow="up"]');
+    expect(upArrow?.style.width).toBe("34px");
+
+    await act(async () => root.unmount());
+  });
+
   it("drags thumb at half speed (0.5x)", async () => {
     const target = makeScrollableElement({ clientHeight: 300, scrollHeight: 1300 });
     const targetRef: RefObject<HTMLElement | null> = { current: target };

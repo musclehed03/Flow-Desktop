@@ -82,6 +82,7 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
   // The row a result opened, then the rows that reveal it, tried in turn until one is on the page.
   const [highlight, setHighlight] = useState<SettingEntry[] | null>(null);
   const debouncedQuery = useDebounce(query, 120);
+  const navRef = useRef<HTMLElement>(null);
   const portable = usePortableInfo() !== null;
   const searchable = useMemo(() => availableSettings({ portable }), [portable]);
   const results = useMemo(() => searchSettings(debouncedQuery, searchable), [debouncedQuery, searchable]);
@@ -137,30 +138,33 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
 
   return (
     <div className="mx-auto flex min-h-0 w-full flex-1">
-      <nav className="w-56 shrink-0 border-e border-outline-soft overflow-y-auto pt-6 pb-app-chrome px-3 flex flex-col gap-1">
-        <h2 className="text-lg font-bold text-chrome-neutral-100 px-3 mb-4">{getString('settings_title')}</h2>
-        {categories.map((cat) => (
-          <button
-            key={cat.id}
-            onClick={() => {
-              setActiveTab(cat.id);
-              clearQuery();
-              useSettingsSearchStore.getState().setOpening(null);
-            }}
-            className={`px-4 py-2.5 rounded-full flex items-center gap-3 text-sm font-medium transition-colors cursor-pointer ${
-              !searching && activeTab === cat.id
-                ? 'bg-surface-container-high text-[var(--color-primary)]'
-                : 'text-chrome-neutral-400 hover:bg-surface-container-low hover:text-chrome-neutral-200'
-            }`}
-          >
-            <span className="shrink-0">{cat.icon}</span>
-            <span className="min-w-0 truncate text-start">{getString(SETTINGS_CATEGORY_LABELS[cat.id])}</span>
-            {newCategories.has(cat.id) && (
-              <span role="img" aria-label={getString('settings_new_badge')} className="ms-auto h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
-            )}
-          </button>
-        ))}
-      </nav>
+      <div className="flex shrink-0 border-e border-outline-soft">
+        <nav ref={navRef} id="settings-nav-pane" className="w-56 shrink-0 overflow-y-auto pt-6 pb-app-chrome px-3 flex flex-col gap-1 deviant-scrollbar-managed">
+          <h2 className="text-lg font-bold text-chrome-neutral-100 px-3 mb-4">{getString('settings_title')}</h2>
+          {categories.map((cat) => (
+            <button
+              key={cat.id}
+              onClick={() => {
+                setActiveTab(cat.id);
+                clearQuery();
+                useSettingsSearchStore.getState().setOpening(null);
+              }}
+              className={`px-4 py-2.5 rounded-full flex items-center gap-3 text-sm font-medium transition-colors cursor-pointer ${
+                !searching && activeTab === cat.id
+                  ? 'bg-surface-container-high text-[var(--color-primary)]'
+                  : 'text-chrome-neutral-400 hover:bg-surface-container-low hover:text-chrome-neutral-200'
+              }`}
+            >
+              <span className="shrink-0">{cat.icon}</span>
+              <span className="min-w-0 truncate text-start">{getString(SETTINGS_CATEGORY_LABELS[cat.id])}</span>
+              {newCategories.has(cat.id) && (
+                <span role="img" aria-label={getString('settings_new_badge')} className="ms-auto h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
+              )}
+            </button>
+          ))}
+        </nav>
+        <DeviantScrollbar targetRef={navRef} orientation="vertical" size="nested" controlsId="settings-nav-pane" reserveGutter />
+      </div>
 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <div ref={paneRef} id="settings-content-pane" className="min-w-0 flex-1 overflow-y-auto pt-6 pb-app-chrome ps-10 pe-4 deviant-scrollbar-managed">
