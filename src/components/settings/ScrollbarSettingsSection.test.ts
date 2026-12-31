@@ -49,6 +49,48 @@ describe("ScrollbarSettingsSection", () => {
     await act(async () => root.unmount());
   });
 
+  it("offers a nested-width slider (20-48, default 30) driving a live sub-menu preview rail", async () => {
+    useAppSettingsStore.setState({
+      values: {
+        ...originalValues,
+        [SETTINGS.SHOW_SCROLLBARS]: "true",
+        [SETTINGS.SCROLLBAR_STYLE]: "deviant-pink",
+        [SETTINGS.SCROLLBAR_WIDTH]: "50",
+        [SETTINGS.SCROLLBAR_NESTED_WIDTH]: "30",
+      },
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    await act(async () => root.render(createElement(ScrollbarSettingsSection)));
+
+    const slider = host.querySelector<HTMLInputElement>("#scrollbar-nested-width-slider");
+    expect(slider?.min).toBe("20");
+    expect(slider?.max).toBe("48");
+    expect(slider?.value).toBe("30");
+    expect(host.querySelector<HTMLElement>('[data-scrollbar-nested-width-readout="true"]')?.textContent).toContain("30 px");
+
+    const nestedRail = () =>
+      host.querySelector<HTMLElement>('[data-scrollbar-nested-preview="true"] [data-deviant-scrollbar="vertical"]');
+    expect(nestedRail()?.style.width).toBe("30px");
+
+    // Dragging the nested slider re-sizes the sub-menu preview rail in place and persists,
+    // while the main preview rail keeps the main width.
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(slider, "40");
+      slider?.dispatchEvent(new Event("input", { bubbles: true }));
+      slider?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(useAppSettingsStore.getState().values[SETTINGS.SCROLLBAR_NESTED_WIDTH]).toBe("40");
+    expect(nestedRail()?.style.width).toBe("40px");
+    expect(host.querySelector<HTMLElement>('[data-scrollbar-nested-width-readout="true"]')?.textContent).toContain("40 px");
+    expect(host.querySelector<HTMLElement>('[data-deviant-scrollbar="vertical"]')?.style.width).toBe("50px");
+
+    await act(async () => root.unmount());
+  });
+
   it("updates live preview and persisted settings instantly on style, width, and off-switch changes", async () => {
     useAppSettingsStore.setState({
       values: {
