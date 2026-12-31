@@ -204,7 +204,12 @@ function musicOfficialVideoOn(music: ReturnType<typeof useMusicPlayerStore.getSt
   return Boolean(
     music.currentTrack &&
       ((music.videoMode && Boolean(music.officialVideoId)) ||
-        (music.officialVideoAuto && music.officialVideoResolution?.status === "available")),
+        (music.officialVideoAuto && music.officialVideoResolution?.status === "available") ||
+        // Presentation intent across a track change: video mode with auto
+        // on, the incoming track's own resolution not landed yet. Without
+        // this the mirror flipped the run back to audio on every advance
+        // (castfix3, Defect E).
+        (music.videoMode && music.officialVideoAuto)),
   );
 }
 
@@ -334,6 +339,17 @@ export const useCastStore = create<CastStoreState>((set, get) => {
   let queuedLoad: { index: number; startTimeSeconds: number; autoplay: boolean } | null = null;
   let lastAdvanceSessionId: number | null = null;
   let lastAppliedSnapshotKey: string | null = null;
+  // Boundary-load recovery (founder session 2026-12-31, Defect D): a cast
+  // load that fails — a remux fetch storm is the proven cause — used to
+  // end the run in silence: the error was set, the receiver sat IDLE, and
+  // no FINISHED would ever arrive to advance. A failed load now retries,
+  // then steps past the failed item, then runs the canonical advance
+  // (refill included) — bounded, and reset by any successful load.
+  const LOAD_RECOVERY_MAX_ATTEMPTS = 2;
+  const LOAD_RECOVERY_DELAY_MS = 2500;
+  let loadRecoveryAttempts = 0;
+  let loadRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastReceiverDeathSessionId: number | null = null;
   let mirrorUnsubscribe: (() => void) | null = null;
   // Resolved URLs warmed ahead of the boundary, keyed by queue-item id, so a
   // cast advance loads instantly instead of paying a cold resolve while the
@@ -343,6 +359,12 @@ export const useCastStore = create<CastStoreState>((set, get) => {
   const resetAdvanceBookkeeping = () => {
     lastAdvanceSessionId = null;
     lastAppliedSnapshotKey = null;
+    lastReceiverDeathSessionId = null;
+    loadRecoveryAttempts = 0;
+    if (loadRecoveryTimer) {
+      clearTimeout(loadRecoveryTimer);
+      loadRecoveryTimer = null;
+    }
     prefetchedMedia.clear();
   };
 
@@ -420,7 +442,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
   const loadIndexNow = async (index: number, startTimeSeconds = 0, autoplay = true) => {
     const state = get();
     const item = state.queue[index];
-    if (!item) return;
+    if (!item) return false;
 
     claimPlayback("cast");
     set({
@@ -446,6 +468,11 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         sourceKind: sourceKind ?? null,
         remuxVideoUrl: remuxVideoUrl ?? null,
         remuxAudioUrl: remuxAudioUrl ?? null,
+        // The remux URLs rotate a fresh UUID token on every resolve, so
+        // the backend keys its remux cache on this stable per-item
+        // identity instead — a later load of the same item reuses the
+        // verified file instead of re-remuxing from zero (castfix3).
+        remuxCacheKey: remuxVideoUrl ? `${item.id}|${codec ?? ""}` : null,
         metadata,
         startTimeSeconds,
         autoplay,
@@ -454,6 +481,28 @@ export const useCastStore = create<CastStoreState>((set, get) => {
       set({ isLoading: false });
       get().applySnapshot(snapshot);
       refreshMediaSession("cast");
+      if (
+        autoplay &&
+        snapshot.playerState === "IDLE" &&
+        snapshot.idleReason !== "FINISHED" &&
+        (snapshot.idleReason === "ERROR" || snapshot.idleReason == null)
+      ) {
+        // The receiver answered the load IDLE instead of buffering/playing
+        // — the load died on arrival (founder session 2026-12-31, Defect E:
+        // a video load answered IDLE, then the session silently bounced to
+        // audio). Surface it honestly and let the bounded recovery retry
+        // the SAME item in the SAME presentation — never a silent flip.
+        if (item.mediaKind === "video") {
+          set({
+            error: {
+              stage: "load",
+              message: "The TV didn't start the video — retrying the same video.",
+            },
+          });
+        }
+        scheduleLoadRecovery(index);
+        return false;
+      }
       if (!autoplay) {
         // A paused handoff must stay paused even if the receiver autoplays
         // a fresh load: pause explicitly and reflect it.
@@ -461,12 +510,21 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         set({ playerState: "PAUSED" });
       }
       void prefetchUpcoming();
+      // A landed load heals the run: the failure streak is over.
+      loadRecoveryAttempts = 0;
+      if (loadRecoveryTimer) {
+        clearTimeout(loadRecoveryTimer);
+        loadRecoveryTimer = null;
+      }
+      return true;
     } catch (err) {
       set({
         error: normalizeCastError(err, "load"),
         playerState: "IDLE",
         isLoading: false,
       });
+      scheduleLoadRecovery(index);
+      return false;
     }
   };
 
@@ -590,6 +648,53 @@ export const useCastStore = create<CastStoreState>((set, get) => {
   const detachMirror = () => {
     mirrorUnsubscribe?.();
     mirrorUnsubscribe = null;
+  };
+
+  /**
+   * Arm the one-shot recovery for a failed load (see LOAD_RECOVERY_*).
+   * The error stays visible while the timer runs; if the retry lands,
+   * the success path clears both.
+   */
+  const scheduleLoadRecovery = (failedIndex: number) => {
+    if (loadRecoveryTimer) return;
+    if (loadRecoveryAttempts >= LOAD_RECOVERY_MAX_ATTEMPTS) return;
+    if (get().connectionState !== "connected") return;
+    loadRecoveryAttempts++;
+    loadRecoveryTimer = setTimeout(() => {
+      loadRecoveryTimer = null;
+      void driveLoadRecovery(failedIndex);
+    }, LOAD_RECOVERY_DELAY_MS);
+  };
+
+  /**
+   * One recovery drive for a failed boundary load. Early drives retry the
+   * failed item itself — the usual cause is a transient fetch/remux
+   * storm, and neither a deliberate pick nor her repeat-one track may be
+   * skipped on a first failure. The last drive steps past the item, and
+   * at the queue's end runs the canonical advance, so the DJ/Genius
+   * refill gets its chance before the run may end. A sleep timer that
+   * claimed the boundary still wins.
+   */
+  const driveLoadRecovery = async (failedIndex: number) => {
+    const s = get();
+    if (s.connectionState !== "connected" || s.queue.length === 0 || loadInFlight) return;
+    if (s.playerState === "PLAYING" || s.playerState === "BUFFERING") return;
+    if (
+      (s.canonicalKind === "music" || s.canonicalKind === "video") &&
+      sleepTimerTakesEnd(s.canonicalKind)
+    ) {
+      return;
+    }
+    const retriesExhausted = loadRecoveryAttempts >= LOAD_RECOVERY_MAX_ATTEMPTS;
+    if (s.repeatMode === "one" || !retriesExhausted) {
+      await loadIndexOnReceiver(failedIndex, 0);
+      return;
+    }
+    if (failedIndex + 1 < s.queue.length) {
+      await loadIndexOnReceiver(failedIndex + 1, 0);
+      return;
+    }
+    await advanceAfterFinish();
   };
 
   /**
@@ -991,6 +1096,44 @@ export const useCastStore = create<CastStoreState>((set, get) => {
         }
         void advanceAfterFinish();
       }
+
+      // The receiver lost the stream mid-play and went IDLE with an ERROR
+      // instead of finishing — the remux file it was reading was deleted
+      // by a retry loop, or the relay/network hiccuped. No FINISHED will
+      // ever arrive for this item, so without this the run ends in
+      // silence (founder session 2026-12-31, Defect D). Reload the item
+      // at the position where it died, once per media session; if the
+      // reload itself fails, the load-failure recovery takes the run
+      // forward. A deliberate pause/stop never looks like this (PAUSED,
+      // or the session disconnects), so only a mid-play death qualifies.
+      if (
+        !isDuplicateSnapshot &&
+        !loadInFlight &&
+        snapshot.connected &&
+        snapshot.playerState === "IDLE" &&
+        snapshot.idleReason === "ERROR" &&
+        snapshot.mediaSessionId !== lastReceiverDeathSessionId &&
+        (prev.playerState === "PLAYING" || prev.playerState === "BUFFERING") &&
+        prev.queue.length > 0
+      ) {
+        if (snapshot.mediaSessionId != null) {
+          lastReceiverDeathSessionId = snapshot.mediaSessionId;
+        }
+        const resumeAt = Number.isFinite(snapshot.currentTime)
+          ? snapshot.currentTime
+          : prev.currentTime;
+        if (prev.mediaKind === "video") {
+          // Say so on the sender instead of letting the run quietly fall
+          // back to another presentation (Defect E).
+          set({
+            error: {
+              stage: "load",
+              message: "The TV stopped the video — reloading it where it stopped.",
+            },
+          });
+        }
+        void loadIndexOnReceiver(prev.currentIndex, Math.max(0, resumeAt));
+      }
     },
 
     togglePlay: async () => {
@@ -1204,8 +1347,9 @@ export const useCastStore = create<CastStoreState>((set, get) => {
       if (state.mediaKind === kind) return;
       // The mirror rebuild re-maps the queue in the new kind (official-video
       // items for video, plain songs for audio); reload the current index so
-      // the TV follows the toggle. Position restarts for video (the toggle's
-      // by-design restart) and carries for audio.
+      // the TV follows the toggle. The position carries in BOTH directions —
+      // a presentation flip must never restart the track (castfix3,
+      // Defect E; this replaces the old by-design restart-at-0 for video).
       const music = useMusicPlayerStore.getState();
       if (kind === "video") {
         const track = music.currentTrack;
@@ -1226,7 +1370,7 @@ export const useCastStore = create<CastStoreState>((set, get) => {
           officialVideoId: resolution.videoId,
           officialVideoResolution: resolution,
         });
-        await loadIndexOnReceiver(get().currentIndex, 0);
+        await loadIndexOnReceiver(get().currentIndex, Math.max(0, get().currentTime));
       } else {
         useMusicPlayerStore.setState({
           videoMode: false,

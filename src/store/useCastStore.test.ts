@@ -119,6 +119,7 @@ const { useCastStore } = await import("./useCastStore");
 const { useMusicPlayerStore } = await import("./useMusicPlayerStore");
 const { usePlayerStore } = await import("./usePlayerStore");
 const { useDjSession } = await import("../lib/djSession");
+const { resolveOfficialVideo } = await import("../lib/officialVideo");
 
 const DEVICE: CastDevice = {
   id: "cc-1",
@@ -790,6 +791,298 @@ describe("useCastStore", () => {
       expect(useCastStore.getState().queue).toHaveLength(3);
       expect(useCastStore.getState().currentIndex).toBe(2);
       expect(mockCastApi.load).toHaveBeenCalledTimes(loadsBefore);
+    });
+  });
+
+  describe("boundary failure recovery (Defect D, founder session 2026-12-31)", () => {
+    const flush = async (ticks = 12) => {
+      for (let i = 0; i < ticks; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    };
+
+    const waitFor = async (cond: () => boolean, timeoutMs = 9000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (!cond()) {
+        if (Date.now() > deadline) throw new Error("waitFor timed out");
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    };
+
+    const finishedSnapshot = (mediaSessionId: number) =>
+      makeSnapshot({ playerState: "IDLE", idleReason: "FINISHED", mediaSessionId, currentTime: 200 });
+
+    const lastLoadTitle = () =>
+      mockCastApi.load.mock.calls[mockCastApi.load.mock.calls.length - 1]?.[0].metadata.title;
+
+    beforeEach(() => {
+      mockStation.genius = true;
+      mockStation.fetchPage.mockImplementation(async (station: unknown) => ({
+        songs: [makeSong(7), makeSong(8)],
+        station: { ...(station as object), continuation: null },
+      }));
+      mockStation.expand.mockImplementation(async (station: unknown, songs: unknown) => ({
+        station,
+        songs,
+      }));
+      mockStation.rank.mockImplementation(async (songs: unknown[]) => songs.slice(0, 10));
+    });
+
+    const startLoneItemCast = async () => {
+      // The founder session's shape: ONE deliberately opened item in a
+      // music-canonical queue of one (hers was the song's official video;
+      // the advance path keys on the canonical kind, not the surface).
+      useMusicPlayerStore.getState().dismiss();
+      const song = makeSong(1);
+      useMusicPlayerStore.setState({
+        currentTrack: song,
+        queue: [song],
+        currentIndex: 0,
+        progress: 24,
+        isPlaying: true,
+        playedIds: [],
+        station: null,
+      });
+      useDjSession.setState({ played: [] });
+      await useCastStore.getState().startCast(DEVICE, "audio");
+      expect(useCastStore.getState().queue).toHaveLength(1);
+      expect(mockCastApi.load).toHaveBeenCalledTimes(1);
+    };
+
+    it("refills and advances when a lone-item cast queue ends", async () => {
+      await startLoneItemCast();
+
+      useCastStore.getState().applySnapshot(finishedSnapshot(42));
+      await flush();
+
+      // The DJ refill fired for a queue born as a single item, and the
+      // run stepped onto the first refilled track — never silence.
+      expect(mockStation.fetchPage).toHaveBeenCalled();
+      const state = useCastStore.getState();
+      expect(state.queue).toHaveLength(3);
+      expect(state.queue[1]?.id).toBe("vid-7");
+      expect(state.currentIndex).toBe(1);
+      expect(lastLoadTitle()).toBe("Track 7");
+    });
+
+    it("retries a boundary load that fails once (remux storm) and the run continues", async () => {
+      await startLoneItemCast();
+
+      // The advance's load of the refilled track dies in the remux storm.
+      mockCastApi.load.mockRejectedValueOnce(new Error("Cast remux could not produce the complete stream"));
+      useCastStore.getState().applySnapshot(finishedSnapshot(43));
+      await flush();
+      expect(useCastStore.getState().playerState).toBe("IDLE");
+      expect(useCastStore.getState().error).not.toBeNull();
+
+      // The bounded recovery retries the SAME item; when it lands, the
+      // run is alive again on the refilled track.
+      await waitFor(() => mockCastApi.load.mock.calls.length >= 3);
+      await flush();
+      expect(lastLoadTitle()).toBe("Track 7");
+      const state = useCastStore.getState();
+      expect(state.currentIndex).toBe(1);
+      expect(state.queue).toHaveLength(3);
+      expect(state.playerState).toBe("PLAYING");
+    }, 20000);
+
+    it("steps past a repeatedly failing item into the refill instead of ending in silence", async () => {
+      await startLoneItemCast();
+
+      // The refilled Track 7's load fails on the advance AND on the
+      // recovery's retry (the source is down, not just stormy).
+      mockCastApi.load
+        .mockRejectedValueOnce(new Error("Cast remux failed"))
+        .mockRejectedValueOnce(new Error("Cast remux failed"));
+      useCastStore.getState().applySnapshot(finishedSnapshot(44));
+      await flush();
+
+      // After the retries the recovery steps past the dead item to the
+      // next refilled track — the queue-end run survives.
+      await waitFor(() => mockCastApi.load.mock.calls.length >= 4);
+      await flush();
+      expect(lastLoadTitle()).toBe("Track 8");
+      const state = useCastStore.getState();
+      expect(state.currentIndex).toBe(2);
+      expect(state.playerState).toBe("PLAYING");
+    }, 25000);
+
+    it("reloads the current item at the death position when the receiver dies mid-play (IDLE/ERROR)", async () => {
+      await useCastStore.getState().startCast(DEVICE, "audio");
+      expect(mockCastApi.load).toHaveBeenCalledTimes(1);
+
+      useCastStore.getState().applySnapshot(
+        makeSnapshot({ playerState: "PLAYING", mediaSessionId: 55, currentTime: 80 }),
+      );
+      // The stream the receiver was reading vanished mid-play: IDLE with
+      // ERROR, never a FINISHED — the old code advanced on nothing here.
+      useCastStore.getState().applySnapshot(
+        makeSnapshot({ playerState: "IDLE", idleReason: "ERROR", mediaSessionId: 55, currentTime: 123 }),
+      );
+      await flush();
+
+      expect(mockCastApi.load).toHaveBeenCalledTimes(2);
+      const reload = mockCastApi.load.mock.calls[1]?.[0];
+      expect(reload.metadata.title).toBe("Track 1");
+      expect(reload.startTimeSeconds).toBe(123);
+
+      // The same death re-delivered (poll + event) must not reload twice.
+      useCastStore.getState().applySnapshot(
+        makeSnapshot({ playerState: "IDLE", idleReason: "ERROR", mediaSessionId: 55, currentTime: 124 }),
+      );
+      await flush();
+      expect(mockCastApi.load).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("presentation flips (Defect E, founder session 2026-12-31)", () => {
+    const flush = async (ticks = 12) => {
+      for (let i = 0; i < ticks; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    };
+
+    const waitFor = async (cond: () => boolean, timeoutMs = 9000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (!cond()) {
+        if (Date.now() > deadline) throw new Error("waitFor timed out");
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    };
+
+    const remuxStreamInfo = {
+      streamId: "s1",
+      localUrl: "http://127.0.0.1:41001/stream/136",
+      expiresAt: "2026-12-16T00:00:00Z",
+      variants: [{
+        id: "136", localUrl: "http://127.0.0.1:41001/stream/136", qualityLabel: "720p",
+        mimeType: 'video/mp4; codecs="avc1.4D401F"', height: 720, isDefault: false,
+        isPlayable: true, hasAudio: false, isVideoOnly: true, deliveryMethod: "adaptive",
+      }],
+      captions: [],
+      audioTracks: [{ id: "a1", label: "Original", localUrl: "http://127.0.0.1:41001/stream/opus", available: true }],
+    };
+
+    const loadCall = (n: number) => mockCastApi.load.mock.calls[n]?.[0];
+
+    beforeEach(() => {
+      vi.mocked(resolveOfficialVideo).mockResolvedValue({
+        status: "available",
+        videoId: "official-vid-1",
+        video: makeSong(1),
+        reason: null,
+      });
+      mockResolveStreamInfo.mockResolvedValue(remuxStreamInfo);
+    });
+
+    it("carries the position across flips and makes duplicate flips no-ops", async () => {
+      await useCastStore.getState().startCast(DEVICE, "audio");
+      expect(mockCastApi.load).toHaveBeenCalledTimes(1);
+
+      // The receiver is 42 s into the track when she flips to video.
+      useCastStore.getState().applySnapshot(
+        makeSnapshot({ playerState: "PLAYING", mediaSessionId: 60, currentTime: 42 }),
+      );
+      await useCastStore.getState().switchMediaKind("video");
+      expect(mockCastApi.load).toHaveBeenCalledTimes(2);
+      // The flip load starts where the track already was — never at 0 —
+      // and carries the stable remux cache identity.
+      expect(loadCall(1)).toEqual(expect.objectContaining({
+        startTimeSeconds: 42,
+        sourceKind: "remux-mp4",
+        remuxCacheKey: expect.stringMatching(/^official-vid-1\|/),
+      }));
+      expect(useCastStore.getState().mediaKind).toBe("video");
+
+      // Flipping to the presentation already on the TV is a no-op.
+      await useCastStore.getState().switchMediaKind("video");
+      expect(mockCastApi.load).toHaveBeenCalledTimes(2);
+
+      // Flip back to audio at 77 s: position carries in this direction too.
+      useCastStore.getState().applySnapshot(
+        makeSnapshot({ playerState: "PLAYING", mediaSessionId: 61, currentTime: 77 }),
+      );
+      await useCastStore.getState().switchMediaKind("audio");
+      expect(mockCastApi.load).toHaveBeenCalledTimes(3);
+      expect(loadCall(2).startTimeSeconds).toBe(77);
+      expect(loadCall(2).metadata.mediaKind).toBe("audio");
+
+      // The music store's own enter path (toggle / auto re-entry): the
+      // flip loads at the mirrored progress, and re-entering while the
+      // TV already shows video issues NO load at all — the re-entry
+      // storm that restarted her track three times in ~50 s is dead.
+      useMusicPlayerStore.setState({ progress: 66 });
+      useMusicPlayerStore.getState().enterOfficialVideo("official-vid-1");
+      await flush();
+      expect(mockCastApi.load).toHaveBeenCalledTimes(4);
+      expect(loadCall(3)).toEqual(expect.objectContaining({
+        startTimeSeconds: 66,
+        sourceKind: "remux-mp4",
+      }));
+      useMusicPlayerStore.getState().enterOfficialVideo("official-vid-1");
+      await flush();
+      expect(mockCastApi.load).toHaveBeenCalledTimes(4);
+
+      // Exit carries the position back to audio.
+      useMusicPlayerStore.setState({ progress: 88 });
+      useMusicPlayerStore.getState().exitOfficialVideo();
+      await flush();
+      expect(mockCastApi.load).toHaveBeenCalledTimes(5);
+      expect(loadCall(4).startTimeSeconds).toBe(88);
+      expect(loadCall(4).metadata.mediaKind).toBe("audio");
+    });
+
+    it("surfaces an IDLE answer to a video load and retries the SAME video — never bounces to audio", async () => {
+      useMusicPlayerStore.setState({
+        videoMode: true,
+        officialVideoId: "official-vid-1",
+        officialVideoAuto: true,
+      });
+      // The receiver answers the video load IDLE instead of PLAYING —
+      // her 11:44:33 load. The old session then silently fell back to an
+      // audio load; now the sender says what happened and the bounded
+      // recovery retries the same video item.
+      mockCastApi.load.mockResolvedValueOnce(
+        makeSnapshot({ playerState: "IDLE", idleReason: null, mediaSessionId: 77, currentTime: 0 }),
+      );
+      await useCastStore.getState().startCast(DEVICE);
+      expect(mockCastApi.load).toHaveBeenCalledTimes(1);
+      expect(useCastStore.getState().error?.message).toContain("didn't start the video");
+
+      await waitFor(() => mockCastApi.load.mock.calls.length >= 2);
+      await flush();
+      expect(loadCall(1).metadata.mediaKind).toBe("video");
+      expect(loadCall(1).sourceKind).toBe("remux-mp4");
+      expect(useCastStore.getState().playerState).toBe("PLAYING");
+      expect(useCastStore.getState().error).toBeNull();
+      // No load in this test ever presented audio.
+      for (const call of mockCastApi.load.mock.calls) {
+        expect(call[0].metadata.mediaKind).toBe("video");
+      }
+    }, 20000);
+
+    it("advances the RUN in video when a video presentation finishes — no audio re-presentation", async () => {
+      useMusicPlayerStore.setState({
+        videoMode: true,
+        officialVideoId: "official-vid-1",
+        officialVideoAuto: true,
+      });
+      await useCastStore.getState().startCast(DEVICE);
+      expect(mockCastApi.load).toHaveBeenCalledTimes(1);
+      expect(loadCall(0).metadata.mediaKind).toBe("video");
+
+      // Her 11:47 shape: the video item ends and the run must move on to
+      // the NEXT track in the same presentation — not drop back to audio.
+      useCastStore.getState().applySnapshot(
+        makeSnapshot({ playerState: "IDLE", idleReason: "FINISHED", mediaSessionId: 88, currentTime: 200 }),
+      );
+      await flush();
+
+      expect(mockCastApi.load).toHaveBeenCalledTimes(2);
+      expect(loadCall(1).metadata.title).toBe("Track 2");
+      expect(loadCall(1).metadata.mediaKind).toBe("video");
+      expect(loadCall(1).sourceKind).toBe("remux-mp4");
+      expect(useCastStore.getState().currentIndex).toBe(1);
     });
   });
 });
