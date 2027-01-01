@@ -25,6 +25,8 @@ v0.1.0-beta7.21
 - Fullscreen video controls stay on top of the picture and clickable — the expand control no longer sits under the video
 - Profile photos can be framed — fit, zoom, reposition — instead of being center-cropped
 - Settings side menu and other sub-panes get usable scrollbars
+- Settings opens at the top — switching categories no longer lands you halfway down the page (same for changing filters in Likes, Playlists, Downloads, Subscriptions, and History)
+- The main sidebar and every remaining sub-pane get their full-size scrollbar back — a styling conflict had quietly shrunk them to thin bars that were hard to grab
 
 ## Standing design decisions
 - **One player for everything** — music, music videos, and regular video run through a single player. It slims the app down, draws less on your machine, and there's never a question of which player is playing.
