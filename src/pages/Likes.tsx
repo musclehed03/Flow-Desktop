@@ -19,6 +19,8 @@ import {
 import { useMultiSelect } from "../lib/useMultiSelect";
 import { useMusicEnabled } from "../lib/useMusicContent";
 import { useLikes, groupLikedItemsByDate } from "../lib/useLikes";
+import { useScrollContainer } from "../lib/useScrollContainer";
+import { useResetScrollOnChange } from "../lib/useResetScrollOnChange";
 import type { PlaylistSortOrder } from "../lib/playlistSort";
 
 type LikesFilter = "all" | "videos" | "music";
@@ -33,6 +35,10 @@ export const Likes: React.FC<LikesProps> = ({ onPlay }) => {
   const [chosenFilter, setFilter] = useState<LikesFilter>("all");
   const musicEnabled = useMusicEnabled();
   const filter: LikesFilter = chosenFilter === "music" && !musicEnabled ? "all" : chosenFilter;
+  // The filter swaps the list under the page pane, which keeps its scroll otherwise;
+  // a switch opens at the top, as Explore and Search already do on a filter change.
+  const pageScrollerRef = useScrollContainer();
+  useResetScrollOnChange(pageScrollerRef, filter);
   const [sortOrder, setSortOrder] = useState<PlaylistSortOrder>(loadLikesSortOrder);
   const {
     items,

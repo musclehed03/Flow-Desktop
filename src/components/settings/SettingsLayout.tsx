@@ -31,6 +31,7 @@ import { hasSettingRow, highlightSettingRow, type SettingRowRouteState } from '.
 import { searchSettings } from '../../lib/settings/settingsSearch';
 import { useDebounce } from '../../lib/useDebounce';
 import { usePageEnterMotion } from '../../lib/usePageEnterMotion';
+import { useResetScrollOnChange } from '../../lib/useResetScrollOnChange';
 import { usePortableInfo } from '../../lib/usePortableInfo';
 import { SETTINGS } from '../../lib/settings/schema';
 import { useAppSettingsStore } from '../../store/useAppSettingsStore';
@@ -89,6 +90,13 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
   const searching = debouncedQuery.trim().length > 0;
   const paneRef = useRef<HTMLDivElement>(null);
   usePageEnterMotion(paneRef, activeTab, true);
+  // The pane below is one persistent scroller for every category, so without a reset an
+  // incoming category opens wherever the previous one was left scrolled — Settings must
+  // always land at the top. Opening a search result is the one deliberate exception: it
+  // scrolls its own row into view, so the reset stands down while that is in flight.
+  const highlightRef = useRef(false);
+  highlightRef.current = highlight !== null;
+  useResetScrollOnChange(paneRef, `${activeTab}|${searching}`, highlightRef);
 
   const newCategories = useNewSettingsStore((state) => state.categories);
   const highlightNew = useAppSettingsStore((state) => state.values[SETTINGS.HIGHLIGHT_NEW_SETTINGS] === 'true');

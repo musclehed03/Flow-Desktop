@@ -205,6 +205,63 @@ describe("SettingsLayout", () => {
     expect(highlighted()).toBe(getString("settings_titles_enabled"));
   });
 
+  it("opens every category at the top of the content pane, not where the last one was left", () => {
+    act(() => {
+      renderSettingsLayout();
+    });
+    const pane = host.querySelector<HTMLElement>("#settings-content-pane")!;
+    // The pane is one persistent scroller for all categories: leave it partway down,
+    // as a long category leaves it, then switch.
+    pane.scrollTop = 240;
+
+    const playerTabBtn = Array.from(host.querySelectorAll("nav button")).find((btn) =>
+      btn.textContent?.includes(getString("settings_player")),
+    );
+    act(() => {
+      playerTabBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(host.textContent).toContain("Tab: player");
+    expect(pane.scrollTop).toBe(0);
+  });
+
+  it("starts scrollers nested inside the incoming category at their top too", () => {
+    act(() => {
+      root.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ["/settings"] },
+          createElement(SettingsLayout, {
+            children: (tab: SettingsTab) =>
+              createElement(
+                "div",
+                null,
+                `Tab: ${tab}`,
+                createElement("div", {
+                  "data-nested-scroller": true,
+                  style: { overflowY: "auto" },
+                }),
+              ),
+          }),
+        ),
+      );
+    });
+    const pane = host.querySelector<HTMLElement>("#settings-content-pane")!;
+    const nested = host.querySelector<HTMLElement>("[data-nested-scroller]")!;
+    pane.scrollTop = 300;
+    nested.scrollTop = 120;
+
+    const musicTabBtn = Array.from(host.querySelectorAll("nav button")).find((btn) =>
+      btn.textContent?.includes(getString("settings_music")),
+    );
+    act(() => {
+      musicTabBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(pane.scrollTop).toBe(0);
+    expect(host.querySelector<HTMLElement>("[data-nested-scroller]")?.scrollTop).toBe(0);
+  });
+
   it("clears query when clicking a category tab", () => {
     act(() => {
       renderSettingsLayout();

@@ -40,6 +40,8 @@ import { useFinishedShortIds, useSubscriptionsHiddenFilter } from "../lib/useWat
 import { splitSubscriptionFeed } from "../lib/subscriptionFeedSplit";
 import { uniqueVideoKeys } from "../lib/videoKeys";
 import { useScrollAnchor } from "../lib/useScrollAnchor";
+import { useScrollContainer } from "../lib/useScrollContainer";
+import { useResetScrollOnChange } from "../lib/useResetScrollOnChange";
 import { useChunkedList } from "../lib/localMedia/useChunkedList";
 import type { SubscribedChannel, SubscriptionGroup } from "../store/useSubscriptionStore";
 import type { VideoSummary } from "../types/video";
@@ -116,6 +118,11 @@ export const Subscriptions: React.FC<SubscriptionsProps> = ({ onPlay, onAddToQue
       ? pickedChannel.id
       : null;
   const [viewMode, setViewMode] = useState<"feed" | "manage">("feed");
+  // Feed and Manage are two views over the one page pane; switching opens the new view
+  // at the top instead of wherever the other was left scrolled. The scroll anchor above
+  // is unaffected: it only holds a place while the feed itself grows or shrinks.
+  const pageScrollerRef = useScrollContainer();
+  useResetScrollOnChange(pageScrollerRef, viewMode);
   // A group picked in the side rail is picked for its videos.
   useEffect(() => setViewMode("feed"), [selectedGroupName]);
   

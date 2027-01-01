@@ -51,6 +51,36 @@ describe("Sidebar", () => {
     expect(links).not.toContain("/albums");
   });
 
+  it("gives the open side menu its own nested-width Deviant Pink rail, not the thin native bar", () => {
+    useAppSettingsStore.setState({
+      values: {
+        ...useAppSettingsStore.getState().values,
+        [SETTINGS.SHOW_SCROLLBARS]: "true",
+        [SETTINGS.SCROLLBAR_STYLE]: "deviant-pink",
+        [SETTINGS.SCROLLBAR_WIDTH]: "50",
+        [SETTINGS.SCROLLBAR_NESTED_WIDTH]: "34",
+      },
+    });
+    act(() => {
+      root.render(createElement(MemoryRouter, null, createElement(Sidebar, { mode: "overlay" })));
+    });
+
+    const menu = host.querySelector<HTMLElement>("#sidebar-nav-scroll-overlay");
+    expect(menu).not.toBeNull();
+    expect(menu?.classList.contains("deviant-scrollbar-managed")).toBe(true);
+
+    const rail = menu?.parentElement?.querySelector<HTMLElement>('[data-deviant-scrollbar="vertical"]');
+    expect(rail).not.toBeNull();
+    expect(rail?.style.width).toBe("34px");
+    expect(rail?.querySelector('[data-scrollbar-arrow="up"]')).not.toBeNull();
+    expect(rail?.querySelector('[data-scrollbar-arrow="down"]')).not.toBeNull();
+
+    // The aside grows by the rail's width so the 240 px menu itself never narrows.
+    const aside = host.querySelector("aside");
+    expect(aside?.dataset.hasRail).toBe("true");
+    expect(aside?.style.width).toBe("calc(240px + var(--dd-scrollbar-nested-width, 30px))");
+  });
+
   it("lists the groups as a tree once its setting is on, and picks one", () => {
     useSubscriptionStore.setState({
       subscriptionGroupsLoaded: true,

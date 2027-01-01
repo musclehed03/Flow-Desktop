@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { useUiStore } from '../../store/useUiStore';
@@ -19,6 +19,8 @@ import { useMusicEnabled } from '../../lib/useMusicContent';
 import { SETTINGS } from '../../lib/settings/schema';
 import { useNotesEnabled } from '../../lib/useNotes';
 import { useTitlesEnabled } from '../../lib/titles/useTitlesEnabled';
+import { DeviantScrollbar } from '../ui/DeviantScrollbar';
+import { useScrollbarSettings } from '../../lib/scrollbars';
 
 type SidebarProps = {
   mode?: 'normal' | 'overlay';
@@ -76,6 +78,16 @@ export function Sidebar({ mode = 'normal' }: SidebarProps) {
   const expanded = isOverlay || isSidebarExpanded;
   const collapsed = !expanded;
   const syncing = useSyncActivityStore((state) => state.syncing);
+  // The side menu scrolls on the nested Deviant Pink rail — a real DOM bar at the nested
+  // width, like the Settings nav — whenever it is open wide enough to show it. Collapsed
+  // to the icon strip (or in the native/hidden scrollbar styles) the menu keeps the
+  // CSS-tier bar instead, so it never ends up with no bar at all.
+  const navScrollRef = useRef<HTMLDivElement>(null);
+  const { effectiveStyle } = useScrollbarSettings();
+  const showRail = expanded && effectiveStyle === 'deviant-pink';
+  // The rail and the overlay drawer can both be in the tree at once; their panes need
+  // distinct ids for the rail's aria-controls to name the right one.
+  const scrollId = isOverlay ? 'sidebar-nav-scroll-overlay' : 'sidebar-nav-scroll';
 
   if (
     !isOverlay &&
@@ -94,14 +106,25 @@ export function Sidebar({ mode = 'normal' }: SidebarProps) {
   return (
     <aside
       data-expanded={expanded}
+      data-has-rail={showRail ? 'true' : undefined}
+      style={
+        isOverlay
+          ? { width: showRail ? 'calc(240px + var(--dd-scrollbar-nested-width, 30px))' : '240px' }
+          : undefined
+      }
       className={
         isOverlay
-          ? 'flex h-full w-60 shrink-0 flex-col bg-background'
+          ? 'flex h-full shrink-0 bg-background'
           : 'sidebar-rail hidden shrink-0 overflow-hidden bg-background sm:flex'
       }
     >
-      {/* Always 240 px wide, so labels never rewrap while the rail opens and closes. */}
-      <div className="flex min-h-0 w-60 flex-1 flex-col overflow-y-auto overflow-x-hidden py-2">
+      <div className="flex min-h-0 flex-1">
+        {/* Always 240 px wide, so labels never rewrap while the rail opens and closes. */}
+        <div
+          ref={navScrollRef}
+          id={scrollId}
+          className={`flex min-h-0 w-60 flex-col overflow-y-auto overflow-x-hidden py-2 ${showRail ? 'deviant-scrollbar-managed' : ''}`}
+        >
         <nav className="flex flex-col gap-1.5">
           <SidebarItem onOpenInNewTab={openInNewTab} to="/" end {...navIconPair('home')} label={getString('home')} onClick={handleHomeClick} collapsed={collapsed} />
           <SidebarItem onOpenInNewTab={openInNewTab} to="/feed" {...navIconPair('feed')} label={getString('sidebar_flowneuron')} onClick={closeOverlay} collapsed={collapsed} />
@@ -187,6 +210,16 @@ export function Sidebar({ mode = 'normal' }: SidebarProps) {
             <SidebarItem onOpenInNewTab={openInNewTab} to="/support" {...navIconPair('support')} label={getString('sidebar_support')} onClick={closeOverlay} collapsed={collapsed} />
           </nav>
         </div>
+        </div>
+        {showRail && (
+          <DeviantScrollbar
+            targetRef={navScrollRef}
+            orientation="vertical"
+            size="nested"
+            controlsId={scrollId}
+            reserveGutter
+          />
+        )}
       </div>
     </aside>
   );

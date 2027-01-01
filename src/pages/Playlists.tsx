@@ -13,6 +13,8 @@ import { Select } from "../components/ui/Select";
 import { OpenPlaylistFileButton } from "../components/playlist/OpenPlaylistFileButton";
 import { PlaylistFormDialog } from "../components/playlist/PlaylistFormDialog";
 import { useGridStyle } from "../lib/useGridColumns";
+import { useScrollContainer } from "../lib/useScrollContainer";
+import { useResetScrollOnChange } from "../lib/useResetScrollOnChange";
 import { resolveDragMove, sortableRowStyle, useListDragSensors } from "../lib/sortableList";
 import {
   loadPlaylistCustomOrder,
@@ -67,6 +69,10 @@ export const Playlists: React.FC<PlaylistsProps> = ({ onPlay: _onPlay }) => {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [filter, setFilter] = useState<PlaylistFilter>("All");
+  // The filter swaps the list under the page pane, which keeps its scroll otherwise;
+  // a switch opens at the top, as Explore and Search already do on a filter change.
+  const pageScrollerRef = useScrollContainer();
+  useResetScrollOnChange(pageScrollerRef, filter);
   const [order, setOrder] = useState<PlaylistListOrder>(loadPlaylistListOrder);
   const [customOrder, setCustomOrder] = useState<string[]>(loadPlaylistCustomOrder);
   const dragSensors = useListDragSensors();

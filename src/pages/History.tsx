@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Clock, Loader2, Trash2 } from "lucide-react";
 import { VList, type VListHandle } from "virtua";
 import type { VideoSummary } from "../types/video";
@@ -63,6 +63,16 @@ export const History: React.FC<HistoryProps> = ({ onPlay }) => {
 
   const listRef = useRef<VListHandle>(null);
   const listShape = JSON.stringify([filter, year, sort, debouncedQuery, [...expandedGroups].sort()]);
+  // The list keeps its offset when the filter swaps what it shows, so a different filter
+  // would open wherever the previous one was left. A different filter is a different list
+  // and opens at the top; the virtual-list memory below only restores a place on arrival
+  // (it matches by shape) and never moves a list already on screen.
+  const shownFilterRef = useRef(filter);
+  useLayoutEffect(() => {
+    if (shownFilterRef.current === filter) return;
+    shownFilterRef.current = filter;
+    listRef.current?.scrollTo(0);
+  }, [filter]);
   const handleListScroll = useCallback(() => {
     const el = listRef.current;
     if (!el || !hasMore) return;

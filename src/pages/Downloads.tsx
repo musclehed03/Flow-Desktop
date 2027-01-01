@@ -27,6 +27,8 @@ import { Select } from "../components/ui/Select";
 import { SearchInput } from "../components/ui/SearchInput";
 import { CategoryChips } from "../components/layout/CategoryChips";
 import { useDebounce } from "../lib/useDebounce";
+import { useScrollContainer } from "../lib/useScrollContainer";
+import { useResetScrollOnChange } from "../lib/useResetScrollOnChange";
 import {
   DOWNLOAD_SORTS,
   downloadDetail,
@@ -122,6 +124,11 @@ export const Downloads: React.FC<DownloadsProps> = ({ onPlay }) => {
   const titlesEnabled = useTitlesEnabled();
   const filter: DownloadsFilter =
     (!musicEnabled && (chosenFilter === "music" || chosenFilter === "albums")) || (!titlesEnabled && chosenFilter === "titles") ? "all" : chosenFilter;
+  // The filter swaps the list under the page pane, which keeps its scroll otherwise;
+  // a switch opens at the top. The dock's deep link below scrolls its title into view
+  // from a passive effect after this reset, so it still lands on its title.
+  const pageScrollerRef = useScrollContainer();
+  useResetScrollOnChange(pageScrollerRef, filter);
   const savedTitles = useTitleDownloadsStore((state) => state.saved);
   // The dock links here at a movie or show; the key makes a second click on the same link scroll again.
   useEffect(() => {

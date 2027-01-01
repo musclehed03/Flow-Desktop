@@ -605,10 +605,17 @@
 }
 
 /* Firefox draws its bars from scrollbar-color (the ::-webkit-scrollbar rules above do not
-   apply there); the fork keeps its zinc thumb. scrollbar-width stays unset on purpose —
-   upstream #893: setting it makes WebKitGTK pick its native bar inconsistently. */
-* {
-  scrollbar-color: var(--color-chrome-zinc-800, #27272a) transparent;
+   apply there); the fork keeps its zinc thumb. The rule is kept away from WebKit on
+   purpose: WebKit drops ::-webkit-scrollbar styling on any element that carries a
+   non-auto scrollbar-color or scrollbar-width (the upstream #893 hazard), so handing
+   this rule to WebKitGTK switches off the whole Deviant Pink tier above — every
+   unmanaged scroller falls back to the native thin bar, and managed containers can no
+   longer hide theirs. @supports selector() tells the engines apart: only Firefox
+   (no ::-webkit-scrollbar) ever sees the rule. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-color: var(--color-chrome-zinc-800, #27272a) transparent;
+  }
 }
 
 .active-nav-item {
@@ -1680,6 +1687,12 @@
 
 .sidebar-rail[data-expanded="true"] {
   width: 240px;
+}
+
+/* With its nested Deviant Pink rail beside the menu, the expanded sidebar grows by the
+   rail's width so the 240 px menu itself never narrows or rewraps. */
+.sidebar-rail[data-expanded="true"][data-has-rail="true"] {
+  width: calc(240px + var(--dd-scrollbar-nested-width, 30px));
 }
 
 /* Hidden content keeps no height, so the rail never scrolls through it. */
