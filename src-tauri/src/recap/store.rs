@@ -736,8 +736,17 @@ mod tests {
             let key = format!("20{i:02}-01");
             backup.video.months.insert(key, VideoMonth::default());
         }
-        restore(&pool, &backup, now()).await.unwrap();
-        apply_batch(&pool, &[view("v", "c", true)], &HashMap::new(), &[], now())
+        // The batch's month is pinned past the last fixture month: on the wall clock it
+        // coincided with a fixture January every January, shifting the expected oldest month.
+        let at = chrono::DateTime::parse_from_rfc3339("2040-06-15T12:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        restore(&pool, &backup, at).await.unwrap();
+        let mut entry = view("v", "c", true);
+        if let RecapEntry::View { at_ms, .. } = &mut entry {
+            *at_ms = at;
+        }
+        apply_batch(&pool, &[entry], &HashMap::new(), &[], at)
             .await
             .unwrap();
         let video = read_months::<VideoMonth>(&pool, true).await.unwrap();
