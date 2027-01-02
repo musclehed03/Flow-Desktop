@@ -169,11 +169,7 @@ impl VoiceService {
         let (model, cancel, progress) = {
             let slot = self.download.lock().unwrap();
             match slot.as_ref() {
-                Some(handle) => (
-                    handle.model,
-                    handle.cancel.clone(),
-                    handle.progress.clone(),
-                ),
+                Some(handle) => (handle.model, handle.cancel.clone(), handle.progress.clone()),
                 None => return,
             }
         };
@@ -245,12 +241,7 @@ impl VoiceService {
     /// takes seconds on modest hardware) — async callers should run it on a
     /// blocking thread.
     pub fn finish_listening(&self, model_id: &str) -> Result<VoiceTranscript, String> {
-        let session = self
-            .session
-            .lock()
-            .unwrap()
-            .take()
-            .ok_or("Not listening")?;
+        let session = self.session.lock().unwrap().take().ok_or("Not listening")?;
         let audio = session.stop();
         self.transcribe_samples(model_id, &audio.samples, audio.sample_rate)
     }
@@ -280,7 +271,9 @@ impl VoiceService {
         let model = model::model_by_id(model_id)
             .ok_or_else(|| format!("Unknown voice model: {model_id}"))?;
         if samples.is_empty() {
-            return Ok(VoiceTranscript { text: String::new() });
+            return Ok(VoiceTranscript {
+                text: String::new(),
+            });
         }
         let samples_16k = resample::to_16k_mono(samples, sample_rate)?;
         let path = model::model_path(&self.models_dir, &model);
@@ -336,9 +329,11 @@ mod tests {
     fn unknown_model_is_an_error_not_a_guess() {
         let service = service_with_fake_engine(PathBuf::from("/tmp/flow-voice-test"));
         assert!(service.model_status("no-such-model").is_err());
-        assert!(service
-            .transcribe_samples("no-such-model", &[0.0; 100], 16_000)
-            .is_err());
+        assert!(
+            service
+                .transcribe_samples("no-such-model", &[0.0; 100], 16_000)
+                .is_err()
+        );
     }
 
     #[test]

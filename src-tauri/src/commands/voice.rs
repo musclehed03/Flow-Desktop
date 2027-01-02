@@ -74,7 +74,9 @@ pub fn voice_model_download(
     service.begin_download(&model).map_err(voice_error)?;
     let service = service.inner().clone();
     tauri::async_runtime::spawn(async move {
-        service.run_download(crate::api::http::shared_client()).await;
+        service
+            .run_download(crate::api::http::shared_client())
+            .await;
     });
     Ok(())
 }

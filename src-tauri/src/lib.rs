@@ -51,8 +51,8 @@ mod streaming;
 pub mod sync;
 pub mod sync2;
 pub mod titles;
-pub mod voice;
 mod update_support;
+pub mod voice;
 #[cfg(any(target_os = "linux", test))]
 mod web_process;
 #[cfg(any(windows, test))]

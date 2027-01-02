@@ -12,8 +12,7 @@ use std::time::Duration;
 /// What the app says when a build without the engine is asked to listen.
 /// The frontend hides the button in that case, so this is a backstop, not
 /// a user-facing path.
-pub const UNAVAILABLE_MESSAGE: &str =
-    "Voice recognition is not available in this build of Flow";
+pub const UNAVAILABLE_MESSAGE: &str = "Voice recognition is not available in this build of Flow";
 
 pub trait Transcriber: Send + Sync {
     /// Whether this build can transcribe at all.
@@ -79,16 +78,14 @@ mod whisper {
                     return Ok(());
                 }
             }
-            let context = WhisperContext::new_with_params(
-                model_path,
-                WhisperContextParameters::default(),
-            )
-            .map_err(|error| {
-                format!(
-                    "The voice model at {} could not be loaded: {error}",
-                    model_path.display()
-                )
-            })?;
+            let context =
+                WhisperContext::new_with_params(model_path, WhisperContextParameters::default())
+                    .map_err(|error| {
+                        format!(
+                            "The voice model at {} could not be loaded: {error}",
+                            model_path.display()
+                        )
+                    })?;
             *loaded = Some(Loaded {
                 model_path: model_path.to_path_buf(),
                 context,
