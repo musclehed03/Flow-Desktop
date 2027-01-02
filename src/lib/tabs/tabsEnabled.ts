@@ -1,7 +1,7 @@
 import { useAppSettingsStore } from "../../store/useAppSettingsStore";
 import { SETTINGS } from "../settings/schema";
 
-/** Tabs are opt-in (Settings > Content); without them Flow works as a single page per window. */
+/** Tabs are on unless turned off (Settings > Content); without them Flow works as a single page per window. */
 export function tabsEnabled(): boolean {
   return useAppSettingsStore.getState().values[SETTINGS.TABS_ENABLED] === "true";
 }

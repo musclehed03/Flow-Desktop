@@ -1,8 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check, Plus } from 'lucide-react';
 import { useSubscriptionStore } from '../../store/useSubscriptionStore';
 import { Button } from '../ui/Button';
+import { MediaMenu } from '../ui/MediaMenu';
+import type { MenuAnchor } from '../ui/AnchoredPortalMenu';
+import { openActions } from '../common/openActions';
+import { growFromPoint } from '../../lib/direction';
 import { getString } from '../../lib/i18n/index';
 import { upgradeAvatarUrl } from '../../lib/thumbnails';
 import { useImageFallback } from '../../lib/useImageFallback';
@@ -68,6 +72,17 @@ export function ChannelCard({
   const subscribed = isSubscribed(cleanId);
 
   const route = `/channel/${cleanId}`;
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
+
+  // Same right-click menu the video and playlist cards carry, so a channel
+  // found in search can be opened in a new tab or window too.
+  const handleContextMenu = (e: React.MouseEvent) => {
+    if (!cleanId || onOpen) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setMenuAnchor({ top: e.clientY, ...growFromPoint(e.clientX) });
+  };
+
   const open = (event?: React.MouseEvent) => {
     if (onOpen) {
       onOpen();
@@ -88,11 +103,13 @@ export function ChannelCard({
   };
 
   return (
+    <>
     <div
       role="button"
       tabIndex={0}
       {...{ [CARD_FOCUS_ATTR]: "" }}
       onClick={open}
+      onContextMenu={handleContextMenu}
       {...(cleanId && !onOpen ? backgroundTabClickProps(route, name) : {})}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -138,6 +155,10 @@ export function ChannelCard({
         )}
       </Button>
     </div>
+    {menuAnchor && (
+      <MediaMenu anchor={menuAnchor} onClose={() => setMenuAnchor(null)} actions={openActions(route, name)} />
+    )}
+    </>
   );
 }
 
