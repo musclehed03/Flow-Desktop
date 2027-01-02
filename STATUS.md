@@ -39,6 +39,8 @@ v0.1.0-beta7.21
 - First paint after a restart matches your palette and theme — no flash of the wrong colors while the app opens
 - The station builder keeps your picks where you put them — a picked artist stays in the list marked Added, your search stays put instead of wiping, and saving a long playlist in shows Saving right away; it can't be double-clicked or closed out from under you mid-save
 - Big playlists no longer re-draw every row on each keystroke in the filter — on a 2-core test machine, typing in a 414-video playlist filter went from about 3.6 CPU-seconds with a 2.6-second settle to 0.45 CPU-seconds and a 0.4-second settle
+- Voice dictation crashed the app on older machines the first time it understood speech — the speech engine is now built for the machines Flow runs on, not the newer machines that built it
+- A quick tap on the Voice button could take an extra tap to stop listening — one tap starts, the next tap stops, every time
 
 ## Standing design decisions
 - **One player for everything** — music, music videos, and regular video run through a single player. It slims the app down, draws less on your machine, and there's never a question of which player is playing.
