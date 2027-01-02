@@ -6,3 +6,18 @@ rustflags = ["--cfg", "reqwest_unstable"]
 # crate's known sharp edge.
 [env]
 WHISPER_DONT_GENERATE_BINDINGS = "1"
+
+# ggml must NOT be built -march=native: CI runners are newer CPUs than the
+# machines Flow ships to, and a native build baked AVX-512/VNNI instructions
+# that killed the app with SIGILL (invalid opcode) on a Haswell i5 the first
+# time it decoded. Pin the x86-64 baseline every supported machine has:
+# AVX2 + FMA + F16C (Haswell and later). whisper-rs-sys forwards every GGML_*
+# env var to its CMake build as a define. The workflows set the same vars at
+# the top level so no invocation can miss them.
+GGML_NATIVE = "OFF"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+GGML_AVX512 = "OFF"
+GGML_AVX_VNNI = "OFF"
+GGML_AVX512_VNNI = "OFF"

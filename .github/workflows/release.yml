@@ -15,6 +15,18 @@ permissions: {}
 
 env:
   CARGO_TERM_COLOR: always
+  # ggml (whisper.cpp) must not be built -march=native: runners are newer
+  # CPUs than the shipped machines, and a native build SIGILL-crashed a
+  # Haswell i5 during decode. AVX2+FMA+F16C is the fleet baseline; mirrors
+  # src-tauri/.cargo/config.toml. whisper-rs-sys forwards GGML_* env vars
+  # to its CMake build.
+  GGML_NATIVE: "OFF"
+  GGML_AVX2: "ON"
+  GGML_FMA: "ON"
+  GGML_F16C: "ON"
+  GGML_AVX512: "OFF"
+  GGML_AVX_VNNI: "OFF"
+  GGML_AVX512_VNNI: "OFF"
 
 jobs:
   prepare:
