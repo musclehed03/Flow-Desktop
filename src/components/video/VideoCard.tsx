@@ -4,7 +4,7 @@ import { useBlockedKeywordMatch, useFeedActionsStore } from '../../store/useFeed
 import { useBlockedRevealStore } from '../../lib/blockedContent';
 import { BlockedVideoCard } from './BlockedVideoCard';
 import { useLiveStore } from '../../store/useLiveStore';
-import { Plus, Ban, Bell, BellRing, Check, Info, ListStart, MoreVertical, Trash2, GripHorizontal, ThumbsUp, Eye, EyeOff, Clock, ListPlus, ListVideo, Download, User, Play, Share2 } from 'lucide-react';
+import { Plus, Ban, Bell, BellRing, Check, FolderPlus, Info, ListStart, MoreVertical, Trash2, GripHorizontal, ThumbsUp, Eye, EyeOff, Clock, ListPlus, ListVideo, Download, User, Play, Share2 } from 'lucide-react';
 import type { VideoSummary } from '../../types/video';
 import { Button } from '../ui/Button';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -37,6 +37,7 @@ import { showSaveToast, type SavedItem } from '../../lib/saveToast';
 import { toggleWatchLaterWithToast } from '../../lib/watchLaterToggle';
 import { useFeedbackToasts } from './useFeedbackToasts';
 import { usePlaylistModalStore } from '../../store/usePlaylistModalStore';
+import { useFolderModalStore } from '../../store/useFolderModalStore';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useDownloadStore } from '../../store/useDownloadStore';
 import { useDownloadsLibraryStore } from '../../store/useDownloadsLibraryStore';
@@ -173,6 +174,7 @@ function VideoCardComponent({
   const feedback = useFeedbackToasts();
   const showToast = useUiStore((s) => s.showToast);
   const openAddToPlaylist = usePlaylistModalStore((s) => s.openAddToPlaylist);
+  const openAddToFolder = useFolderModalStore((s) => s.openAddToFolder);
   const openVideoDownload = useDownloadStore((s) => s.openVideo);
   const removeDownloads = useDownloadsLibraryStore((s) => s.remove);
   const isDownloaded = useIsDownloaded(video.id);
@@ -507,6 +509,14 @@ function VideoCardComponent({
       icon: <ListVideo size={18} />,
       group: "quick",
       onSelect: () => openAddToPlaylist(video),
+    },
+    {
+      id: "folder",
+      label: getString("video_add_to_folder"),
+      tileLabel: getString("menu_tile_folder"),
+      icon: <FolderPlus size={18} />,
+      group: "quick",
+      onSelect: () => openAddToFolder(video),
     },
     isDownloaded
       ? {

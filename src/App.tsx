@@ -81,6 +81,8 @@ import AlbumsLibrary from "./pages/AlbumsLibrary";
 import SavedShorts from "./pages/SavedShorts";
 import Notes from "./pages/Notes";
 import Playlists from "./pages/Playlists";
+import Folders from "./pages/Folders";
+import FolderDetailsPage from "./pages/FolderDetailsPage";
 import PlaylistDetailsPage from "./pages/PlaylistDetailsPage";
 import Channel from "./pages/Channel";
 import DiscoverChannels from "./pages/DiscoverChannels";
@@ -104,6 +106,7 @@ import { AddToAlbumModal } from "./components/music/AddToAlbumModal";
 import { SongDetailsDialog } from "./components/music/SongDetailsDialog";
 import { AddTracksToAlbumModal } from "./components/music/AddTracksToAlbumModal";
 import { AddToPlaylistModal } from "./components/playlist/AddToPlaylistModal";
+import { AddToFolderModal } from "./components/folder/AddToFolderModal";
 import { DeepFlowController } from "./components/deep-flow/DeepFlowController";
 import { DeepLinkController } from "./components/handoff/DeepLinkController";
 import { DiscordPresenceController } from "./components/discord/DiscordPresenceController";
@@ -411,6 +414,8 @@ function App() {
               onAddToQueue={handleAddToQueue}
             />
           } />
+          <Route path="folders" element={<Folders />} />
+          <Route path="folder/:folderId" element={<FolderDetailsPage />} />
           <Route path="library" element={
             <LibraryPage onPlay={handlePlayVideo} onAddToQueue={handleAddToQueue} />
           } />
@@ -509,6 +514,7 @@ function App() {
       <SongDetailsDialog />
       <AddTracksToAlbumModal />
       <AddToPlaylistModal />
+      <AddToFolderModal />
       <DiscordPresenceController />
       <LayoutGroup id="downloads">
         <DownloadDialog />

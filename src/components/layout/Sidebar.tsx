@@ -9,6 +9,7 @@ import { SidebarItem } from '../ui/SidebarItem';
 import { SidebarNavIcon, type SidebarNavIconName } from '../ui/SidebarNavIcon';
 import { ShortsIcon, ShortsAIcon } from '../ui/ShortsIcon';
 import { SectionHeader, SubscriptionsNav } from './SidebarSections';
+import { SidebarFolders } from './SidebarFolders';
 import { SidebarGroups } from './SidebarGroups';
 import { SidebarTabs } from './SidebarTabs';
 import { getString } from '../../lib/i18n/index';
@@ -173,6 +174,7 @@ export function Sidebar({ mode = 'normal' }: SidebarProps) {
               <nav className="mt-1 flex flex-col gap-1.5">
                 <SidebarItem onOpenInNewTab={openInNewTab} to="/history" {...navIconPair('history')} label={getString('library_history_label')} onClick={closeOverlay} />
                 <SidebarItem onOpenInNewTab={openInNewTab} to="/playlists" {...navIconPair('playlists')} label={getString('library_playlists_label')} onClick={closeOverlay} />
+                <SidebarFolders closeOverlay={closeOverlay} />
                 {musicEnabled && <SidebarItem onOpenInNewTab={openInNewTab} to="/albums" {...navIconPair('albums')} label={getString('albums_title')} onClick={closeOverlay} />}
                 <SidebarItem onOpenInNewTab={openInNewTab} to="/watch-later" {...navIconPair('watchLater')} label={getString('library_watch_later_label')} onClick={closeOverlay} />
                 {shortsEnabled && <SidebarItem onOpenInNewTab={openInNewTab} to="/saved-shorts" {...shortsNavIconPair} label={getString('library_saved_shorts_label')} onClick={closeOverlay} />}

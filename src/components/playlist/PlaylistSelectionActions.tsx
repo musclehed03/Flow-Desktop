@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Download, ListMusic, ListPlus, Trash2 } from "lucide-react";
+import { Download, FolderPlus, ListMusic, ListPlus, Trash2 } from "lucide-react";
 import { confirmAction } from "../../lib/dialogs";
 import { downloadManyWithToast } from "../../lib/downloadMany";
 import { getPlural, getString } from "../../lib/i18n/index";
@@ -13,6 +13,7 @@ import { usePlayerStore } from "../../store/usePlayerStore";
 import { useUiStore } from "../../store/useUiStore";
 import type { VideoSummary } from "../../types/video";
 import { SelectionBar } from "../ui/SelectionBar";
+import { AddAllToFolderDialog } from "../folder/AddAllToFolderDialog";
 import { AddAllToPlaylistDialog } from "./AddAllToPlaylistDialog";
 
 /** Queues `videos` and says how many went in. */
@@ -47,6 +48,7 @@ export function PlaylistSelectionActions({
   onTracksChanged,
 }: PlaylistSelectionActionsProps) {
   const [adding, setAdding] = useState(false);
+  const [filing, setFiling] = useState(false);
   const showToast = useUiStore((state) => state.showToast);
   const count = selected.length;
 
@@ -112,6 +114,12 @@ export function PlaylistSelectionActions({
             onClick: () => setAdding(true),
           },
           {
+            key: "folder",
+            icon: <FolderPlus size={16} />,
+            label: getString("video_add_to_folder"),
+            onClick: () => setFiling(true),
+          },
+          {
             key: "download",
             icon: <Download size={16} />,
             label: getString("download"),
@@ -138,6 +146,16 @@ export function PlaylistSelectionActions({
           loadVideos={() => Promise.resolve(selected)}
           onClose={() => {
             setAdding(false);
+            onDone();
+          }}
+        />
+      )}
+      {filing && (
+        <AddAllToFolderDialog
+          title={getPlural("playlist_add_selected_title", count)}
+          loadVideos={() => Promise.resolve(selected)}
+          onClose={() => {
+            setFiling(false);
             onDone();
           }}
         />

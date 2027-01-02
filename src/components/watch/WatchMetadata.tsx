@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ThumbsUp, ThumbsDown, Share2, Bookmark, BookmarkCheck, Download, Check, WandSparkles } from "lucide-react";
+import { ThumbsUp, ThumbsDown, Share2, Bookmark, BookmarkCheck, Download, Check, FolderPlus, WandSparkles } from "lucide-react";
 import { Button } from "../ui/Button";
 import { WatchOwner } from "./WatchOwner";
 import { WatchNoteButton } from "../note/WatchNote";
 import { useSettingsStore } from "../../store/useSettingsStore";
 import { usePlaylistModalStore } from "../../store/usePlaylistModalStore";
+import { useFolderModalStore } from "../../store/useFolderModalStore";
 import { useDownloadStore } from "../../store/useDownloadStore";
 import { useIsDownloaded } from "../../lib/useDownloads";
 import { useVideoReactions } from "../../lib/useVideoReactions";
@@ -30,6 +31,7 @@ export function WatchMetadata({
   const dearrowBadgeEnabled = useSettingsStore((s) => s.dearrowBadgeEnabled);
   const rytdEnabled = useSettingsStore((s) => s.rytdEnabled);
   const openAddToPlaylist = usePlaylistModalStore((s) => s.openAddToPlaylist);
+  const openAddToFolder = useFolderModalStore((s) => s.openAddToFolder);
   const openVideoDownload = useDownloadStore((s) => s.openVideo);
   const isDownloaded = useIsDownloaded(currentVideo.id);
   const isSaved = useVideoSaved(currentVideo.id);
@@ -39,6 +41,7 @@ export function WatchMetadata({
     if (command === "like") reactions.like();
     else if (command === "dislike") reactions.dislike();
     else if (command === "add-to-playlist") openAddToPlaylist(saveTarget);
+    else if (command === "add-to-folder") openAddToFolder(saveTarget);
     else if (command === "watch-later") {
       void toggleWatchLaterWithToast(currentVideo, { title: currentVideo.title, image: currentVideo.thumbnailUrl, shape: "landscape" });
     }
@@ -190,6 +193,10 @@ export function WatchMetadata({
           <Button variant="tonal" onClick={() => openAddToPlaylist(saveTarget)}>
             {isSaved ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}
             {getString(isSaved ? "watch_saved" : "save")}
+          </Button>
+          <Button variant="tonal" onClick={() => openAddToFolder(saveTarget)}>
+            <FolderPlus size={18} />
+            {getString("video_add_to_folder")}
           </Button>
           <Button variant="tonal" onClick={() => openVideoDownload(saveTarget)}>
             {isDownloaded ? <Check size={18} /> : <Download size={18} />}
