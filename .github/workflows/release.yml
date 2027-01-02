@@ -151,6 +151,10 @@ jobs:
       # clang + the PipeWire/SPA dev packages are for the Designer
       # Core-Engine™ hands' pipewire-backend feature, enabled in Flow's
       # Linux builds (src-tauri/Cargo.toml) — bindgen needs them.
+      # cmake + libasound2-dev are for Voice (src-tauri/src/voice):
+      # whisper-rs builds whisper.cpp with CMake, and cpal's ALSA backend
+      # needs the ALSA dev headers (acceptance run 53298951486 failed in
+      # alsa-sys's build script without them).
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: |
@@ -158,6 +162,7 @@ jobs:
           sudo apt-get install -y \
             build-essential \
             clang \
+            cmake \
             curl \
             file \
             gstreamer1.0-alsa \
@@ -167,6 +172,7 @@ jobs:
             gstreamer1.0-plugins-base \
             gstreamer1.0-plugins-good \
             gstreamer1.0-pulseaudio \
+            libasound2-dev \
             libayatana-appindicator3-dev \
             libfuse2 \
             libgtk-3-dev \
