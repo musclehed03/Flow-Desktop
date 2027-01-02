@@ -22,6 +22,7 @@ v0.1.0-beta7.21
 - Tab groups — the groups formerly called Stacks get their plain name everywhere in the app. Groups keep their names, colors, and collapsed state, same as before
 - Tab controls stay reachable when the sidebar is collapsed — new tab and search tabs live in the thin rail as icons with tooltips instead of vanishing
 - Channel cards get their right-click menu — open in new tab included, same as video, playlist, and short cards already had
+- Voice dictation — a Voice button in the top bar, right after the back and forward buttons. Hold it (or tap to latch) and talk; what you said fills the search box and runs the search. It listens and understands on your own machine with a small Whisper model that downloads once — nothing you say ever leaves the computer. Turn it off any time in Settings → Appearance, and pick the bigger, slower model there too if your machine can carry it
 
 ### Fixed
 - Casting starts with the video's true duration — no more truncated casts
