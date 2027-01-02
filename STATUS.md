@@ -1,6 +1,6 @@
 # Project status — Dollhouse Deviants Tuned
 
-*Kept current by Sonja-On-Fire. Last updated Jan 1, 2027.*
+*Kept current by Sonja-On-Fire. Last updated Jan 2, 2027.*
 
 ## Current public build
 v0.1.0-beta7.21
@@ -16,6 +16,12 @@ v0.1.0-beta7.21
 - Sub-menu scrollbar sizing — every pane gets the Deviant Pink treatment, sized separately from the main bar
 - A like follows the song — like the audio track or its official video and the song is liked on both; unlike from either side unlikes the song
 - Slid stage layout — in video mode the album cover can sit beside the video instead of being replaced by it
+- Saved searches — pin a whole search, words and filters together, and run it again any time from the Search page. Saved searches never expire and never get pushed out by the history limit, saving works even when history is paused, and each profile keeps its own list
+- Folders — make your own folders in the sidebar, name them whatever you want, and file videos into them from a video's menu, the watch page, search results, or a multi-select. A folder is a filing cabinet, not a playlist — and deleting a folder never deletes the videos in it
+- Tabs are on by default — no settings switch to hunt down first. A profile that deliberately turned tabs off keeps them off
+- Tab groups — the groups formerly called Stacks get their plain name everywhere in the app. Groups keep their names, colors, and collapsed state, same as before
+- Tab controls stay reachable when the sidebar is collapsed — new tab and search tabs live in the thin rail as icons with tooltips instead of vanishing
+- Channel cards get their right-click menu — open in new tab included, same as video, playlist, and short cards already had
 
 ### Fixed
 - Casting starts with the video's true duration — no more truncated casts
@@ -31,6 +37,7 @@ v0.1.0-beta7.21
 - The achromatopsia palette keeps your dark or light theme instead of flipping you to light — the charcoal dark set is reachable again, and picking a palette never rewrites your saved theme setting
 - First paint after a restart matches your palette and theme — no flash of the wrong colors while the app opens
 - The station builder keeps your picks where you put them — a picked artist stays in the list marked Added, your search stays put instead of wiping, and saving a long playlist in shows Saving right away; it can't be double-clicked or closed out from under you mid-save
+- Big playlists no longer re-draw every row on each keystroke in the filter — on a 2-core test machine, typing in a 414-video playlist filter went from about 3.6 CPU-seconds with a 2.6-second settle to 0.45 CPU-seconds and a 0.4-second settle
 
 ## Standing design decisions
 - **One player for everything** — music, music videos, and regular video run through a single player. It slims the app down, draws less on your machine, and there's never a question of which player is playing.
