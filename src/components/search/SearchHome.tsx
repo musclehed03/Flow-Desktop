@@ -14,6 +14,8 @@ import { musicSeeAllRoute } from '../../lib/musicRoutes';
 import { useRunSearch } from '../../lib/useRunSearch';
 import { formatTimeAgo } from '../../lib/timeAgo';
 import { useSearchHistoryStore, useVisibleSearchHistory } from '../../store/useSearchHistoryStore';
+import { SavedSearches } from './SavedSearches';
+import { SaveSearchIconButton } from './SaveSearchButton';
 import type { ExploreDestinationId } from '../../types/video';
 
 const DESTINATION_ICONS: Record<ExploreDestinationId, ComponentType<{ className?: string }>> = {
@@ -67,7 +69,7 @@ function RecentSearches() {
               <button
                 type="button"
                 onClick={() => runSearch(entry.query, entry.filters)}
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-2 pe-12 text-start transition-colors duration-200 ease-out hover:bg-surface-container-high focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-2 pe-20 text-start transition-colors duration-200 ease-out hover:bg-surface-container-high focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <Clock className="h-4 w-4 shrink-0 text-chrome-neutral-500" aria-hidden="true" />
                 <span className="flex min-w-0 flex-1 flex-col">
@@ -78,6 +80,11 @@ function RecentSearches() {
                   {formatTimeAgo(entry.at, now)}
                 </span>
               </button>
+              <SaveSearchIconButton
+                query={entry.query}
+                filters={entry.filters}
+                className="absolute end-10 top-1/2 -translate-y-1/2"
+              />
               <button
                 type="button"
                 aria-label={getString('search_remove_history')}
@@ -135,7 +142,10 @@ export function SearchHome() {
     <div className="flex flex-col gap-6 pb-12 pt-6">
       <h1 className="text-3xl font-bold tracking-tight text-chrome-neutral-100">{getString('search_home_title')}</h1>
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-        <RecentSearches />
+        <div className="flex min-w-0 flex-col gap-8">
+          <SavedSearches />
+          <RecentSearches />
+        </div>
         <div className="flex min-w-0 flex-col gap-8">
           <section>
             <SectionTitle title={getString('search_home_explore')} />

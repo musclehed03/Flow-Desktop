@@ -27,6 +27,8 @@ interface SearchControlBarProps {
   onLayoutChange: (layout: SearchLayout) => void;
   /** At the end of the tabs row, such as the Movies & TV switch. */
   tabsEnd?: ReactNode;
+  /** After `tabsEnd` in the tabs row, such as the Save search button. */
+  saveAction?: ReactNode;
 }
 
 // Shorts second, as YouTube has it, so the tab people reach for most is never far.
@@ -45,6 +47,7 @@ export function SearchControlBar({
   layout,
   onLayoutChange,
   tabsEnd,
+  saveAction,
 }: SearchControlBarProps) {
   const shortsEnabled = useShortsEnabled();
   const musicEnabled = useMusicEnabled();
@@ -79,18 +82,13 @@ export function SearchControlBar({
 
   return (
     <div className="sticky top-0 z-20 -mx-8 mb-6 flex flex-col bg-background px-8">
-      {tabsEnd ? (
-        <div className="-mx-8 flex items-center gap-3 border-b border-outline-soft px-8">
-          <div className="min-w-0 flex-1">
-            <UnderlineTabs label={getString('search_tabs_label')} groups={groups} active={filterType} onChange={onFilterChange} />
-          </div>
-          {tabsEnd}
-        </div>
-      ) : (
-        <div className="-mx-8 border-b border-outline-soft px-8">
+      <div className="-mx-8 flex items-center gap-3 border-b border-outline-soft px-8">
+        <div className="min-w-0 flex-1">
           <UnderlineTabs label={getString('search_tabs_label')} groups={groups} active={filterType} onChange={onFilterChange} />
         </div>
-      )}
+        {tabsEnd}
+        {saveAction}
+      </div>
 
       {filtered && (
         <div className="flex flex-col gap-3 py-3">
