@@ -82,32 +82,34 @@ export function ThemeController() {
   const settingsLoaded = useAppSettingsStore((state) => state.loaded);
   useThemeFileSync(themeId === THEME_FILE_ID);
 
+  const palette = resolveColorBlindPalette(paletteValue);
+  // A typed palette recolors the variant the user picked; it never picks one for them.
+  // Every palette ships a light and a dark set, so the chosen variant always applies as-is.
+  const colors = colorBlindEnabled
+    ? COLOR_BLIND_PALETTES[palette][variant === "light" ? "light" : "dark"]
+    : theme.variants[variant] ?? DEFAULT_THEME.variants.dark;
+
   // Only once settings are in: the schema defaults shown before must not replace the snapshot.
+  // The snapshot carries the very colors the effect below applies — palette included — so the
+  // first paint after a restart is already the palette in the user's variant, with no flash
+  // of the un-paletted theme (or of a variant the user never chose) in between.
   useEffect(() => {
     if (!settingsLoaded) return;
-    saveBootTheme(theme.id, theme.variants[variant] ?? DEFAULT_THEME.variants.dark, variant);
-  }, [settingsLoaded, theme, variant]);
+    saveBootTheme(theme.id, colors, variant);
+  }, [settingsLoaded, theme.id, colors, variant]);
 
   useEffect(() => {
     const root = document.documentElement;
-    const palette = resolveColorBlindPalette(paletteValue);
-    const effectiveVariant: ThemeVariant = palette === "achromatopsia" && colorBlindEnabled
-      ? "light"
-      : variant;
-    const paletteVariant = effectiveVariant === "light" ? "light" : "dark";
-    const colors = colorBlindEnabled
-      ? COLOR_BLIND_PALETTES[palette][paletteVariant]
-      : theme.variants[effectiveVariant] ?? DEFAULT_THEME.variants.dark;
-    const variables = themeCssVariables(colors, effectiveVariant);
+    const variables = themeCssVariables(colors, variant);
     const priority = colorBlindEnabled ? "important" : "";
     Object.entries(variables).forEach(([name, value]) => root.style.setProperty(name, value, priority));
     root.style.setProperty("--dd-focus", colors.primary, priority);
     root.style.setProperty("--color-interactive-accent", colors.primary, priority);
     root.dataset.theme = theme.id;
-    root.dataset.themeVariant = effectiveVariant;
+    root.dataset.themeVariant = variant;
     if (colorBlindEnabled) root.dataset.colorBlindPalette = palette;
     else delete root.dataset.colorBlindPalette;
-    root.style.colorScheme = effectiveVariant === "light" ? "light" : "dark";
+    root.style.colorScheme = variant === "light" ? "light" : "dark";
     const appearance = "appearance" in theme ? theme.appearance : null;
     for (const region of ["frame", "buttons", "containers"] as const) {
       const style = appearance?.regions[region];
@@ -134,7 +136,7 @@ export function ThemeController() {
     let disposed = false;
     const appWindow = getCurrentWindow();
     // A window forced to a mode makes the system query report that mode, so Follow system lets go of it.
-    void appWindow.setTheme(followSystem ? null : effectiveVariant === "light" ? "light" : "dark")
+    void appWindow.setTheme(followSystem ? null : variant === "light" ? "light" : "dark")
       .then(async () => {
         if (!disposed) await setNativeWindowBackground(colors.background);
       })
@@ -146,7 +148,7 @@ export function ThemeController() {
       window.removeEventListener("focus", updateFocus);
       window.removeEventListener("blur", updateFocus);
     };
-  }, [colorBlindEnabled, followSystem, paletteValue, theme, variant]);
+  }, [colorBlindEnabled, colors, followSystem, palette, theme, variant]);
 
   useAppFont();
   useScrollbars();

@@ -39,7 +39,6 @@ function ReducedFlashSetting() {
 function ColorBlindSettings() {
   const [enabled, setEnabled] = useBoolPref(SETTINGS.COLOR_BLIND_ENABLED);
   const [rawPalette, setPalette] = usePreference(SETTINGS.COLOR_BLIND_PALETTE);
-  const [, setVariant] = usePreference(SETTINGS.THEME_VARIANT);
   const palette = resolveColorBlindPalette(rawPalette);
   return <>
     <SensoryButton name="colorBlind" enabled={enabled} toggle={() => setEnabled(!enabled)} />
@@ -47,8 +46,9 @@ function ColorBlindSettings() {
       <label htmlFor="colorblind-palette" className="mb-2 block text-xs font-semibold text-on-surface">{getString('sensory_colorBlind_palette')}</label>
       <select id="colorblind-palette" aria-describedby="colorblind-palette-description" value={palette}
         onChange={(event) => {
+          // Picking a palette only picks a palette: every palette ships light and dark
+          // sets, so the user's light/dark choice is never this control's to change.
           setPalette(event.target.value);
-          if (event.target.value === 'achromatopsia') setVariant('light');
         }}
         className="h-10 w-full rounded-lg border-2 border-outline-variant bg-surface-container-high px-3 text-sm text-on-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
         {COLOR_BLIND_PALETTE_IDS.map((id) => <option key={id} value={id}>{getString(`sensory_colorBlind_palettes_${id}` as StringKey)}</option>)}
