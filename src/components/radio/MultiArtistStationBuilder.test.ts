@@ -74,4 +74,63 @@ describe("MultiArtistStationBuilder", () => {
     await act(async () => { buttonNamed("New multi-artist station")?.click(); });
     expect(buttonNamed("Start station")?.disabled).toBe(true);
   });
+
+  it("keeps the search and marks a picked artist added where it sits", async () => {
+    mocks.catalog.mockResolvedValue([artist("g", "Gamma"), artist("h", "Gamut")]);
+    render();
+    await act(async () => { buttonNamed("New multi-artist station")?.click(); });
+    const input = host.querySelector("input")!;
+    const focusSpy = vi.spyOn(input, "focus");
+    await act(async () => { setInput(input, "gam"); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+    const rowFor = (title: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>("ul li button")].find((button) => button.textContent?.includes(title));
+    await act(async () => { rowFor("Gamma")?.click(); });
+    // The click paints at once, in place: the search is untouched, the row
+    // stays where it was as a disabled Added row, and refocusing the search
+    // box does not scroll the page to it.
+    expect(input.value).toBe("gam");
+    const gammaRow = rowFor("Gamma")!;
+    expect(gammaRow.disabled).toBe(true);
+    expect(gammaRow.textContent).toContain("Added");
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+    // A second pick from the same results needs no retyping, and clicking
+    // the added row again cannot add it twice.
+    await act(async () => { gammaRow.click(); });
+    await act(async () => { rowFor("Gamut")?.click(); });
+    await act(async () => { buttonNamed("Start station")?.click(); });
+    expect(mocks.start).toHaveBeenCalledWith([artist("g", "Gamma"), artist("h", "Gamut")]);
+  });
+
+  it("does not flash the library-empty message after adding the only match", async () => {
+    mocks.library.mockResolvedValue([artist("a", "Alpha")]);
+    render();
+    await act(async () => { buttonNamed("New multi-artist station")?.click(); });
+    const input = host.querySelector("input")!;
+    await act(async () => { setInput(input, "alp"); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+    await act(async () => { buttonNamed("Alpha")?.click(); });
+    expect(host.textContent).not.toContain("No library artists yet");
+    expect(host.textContent).not.toContain("No artists found");
+    const row = [...host.querySelectorAll<HTMLButtonElement>("ul li button")].find((button) => button.textContent?.includes("Alpha"))!;
+    expect(row.disabled).toBe(true);
+    expect(row.textContent).toContain("Added");
+  });
+
+  it("shows a searching status while the catalog request is in flight", async () => {
+    let resolveCatalog!: (artists: ReturnType<typeof artist>[]) => void;
+    mocks.catalog.mockImplementation(
+      () => new Promise<ReturnType<typeof artist>[]>((resolve) => { resolveCatalog = resolve; }),
+    );
+    render();
+    await act(async () => { buttonNamed("New multi-artist station")?.click(); });
+    const input = host.querySelector("input")!;
+    await act(async () => { setInput(input, "shawn"); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+    const statuses = () => [...host.querySelectorAll("[role='status']")].map((el) => el.textContent);
+    expect(statuses()).toContain("Searching…");
+    expect(host.querySelector("ul")?.getAttribute("aria-busy")).toBe("true");
+    await act(async () => { resolveCatalog([]); });
+    expect(statuses()).not.toContain("Searching…");
+  });
 });

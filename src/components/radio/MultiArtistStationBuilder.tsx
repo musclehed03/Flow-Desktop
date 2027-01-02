@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Check } from "lucide-react";
 import { getString } from "../../lib/i18n/index";
 import { fetchLibraryArtists, searchCatalogArtists } from "../../lib/multiArtistSearch";
 import { useDebounce } from "../../lib/useDebounce";
@@ -19,6 +20,7 @@ export function MultiArtistStationBuilder() {
   const [catalog, setCatalog] = useState<ArtistItem[]>([]);
   const [selected, setSelected] = useState<ArtistItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [error, setError] = useState(false);
   const [libraryAttempt, setLibraryAttempt] = useState(0);
   const [starting, setStarting] = useState(false);
@@ -38,26 +40,30 @@ export function MultiArtistStationBuilder() {
   }, [open, libraryAttempt]);
 
   useEffect(() => {
-    if (!debouncedQuery.trim()) { setCatalog([]); return; }
+    if (!debouncedQuery.trim()) { setCatalog([]); setSearching(false); return; }
     let live = true;
-    searchCatalogArtists(debouncedQuery).then((artists) => { if (live) setCatalog(artists); })
-      .catch(() => { if (live) setError(true); });
+    setSearching(true);
+    searchCatalogArtists(debouncedQuery).then((artists) => { if (live) { setCatalog(artists); setSearching(false); } })
+      .catch(() => { if (live) { setError(true); setSearching(false); } });
     return () => { live = false; };
   }, [debouncedQuery]);
 
   const selectedIds = useMemo(() => new Set(selected.map((artist) => artist.id)), [selected]);
+  // Picked artists stay in the list, marked added: the row she clicked must
+  // not vanish from under her cursor, and the list must not change shape
+  // while she is deciding whether the click landed.
   const candidates = useMemo(() => {
     const needle = debouncedQuery.trim().toLowerCase();
     const seen = new Set<string>();
     const out: ArtistItem[] = [];
     for (const artist of [...library, ...catalog]) {
-      if (selectedIds.has(artist.id) || seen.has(artist.id)) continue;
+      if (seen.has(artist.id)) continue;
       seen.add(artist.id);
       if (needle && !artist.title.toLowerCase().includes(needle)) continue;
       out.push(artist);
     }
     return out;
-  }, [library, catalog, selectedIds, debouncedQuery]);
+  }, [library, catalog, debouncedQuery]);
 
   const start = async () => {
     if (!selected.length || starting) return;
@@ -93,14 +99,21 @@ export function MultiArtistStationBuilder() {
         data-tooltip={getString('settings_radio_multiArtistSearch')}
         className="mt-3 w-full rounded-lg border border-outline-variant bg-surface px-2 py-1 text-on-surface" />
       {loading && <p role="status" className="mt-2 text-sm text-on-surface-variant">{getString('settings_radio_multiArtistLoading')}</p>}
-      <ul className="mt-2 flex flex-col gap-1">
-        {candidates.map((artist) => <li key={artist.id}>
-          <button type="button" data-tooltip={getString('settings_radio_multiArtistAdd', artist.title)}
-            onClick={() => { setSelected((roots) => [...roots, artist]); setQuery(""); searchRef.current?.focus(); }}
-            className="w-full rounded-lg border border-outline-variant px-3 py-2 text-start">
-            {artist.title}
-          </button>
-        </li>)}
+      {searching && <p role="status" className="mt-2 text-sm text-on-surface-variant">{getString('settings_radio_multiArtistSearching')}</p>}
+      <ul aria-busy={searching} className="mt-2 flex flex-col gap-1">
+        {candidates.map((artist) => {
+          const added = selectedIds.has(artist.id);
+          return <li key={artist.id}>
+            <button type="button" disabled={added}
+              data-tooltip={getString(added ? 'settings_radio_multiArtistAdded' : 'settings_radio_multiArtistAdd', artist.title)}
+              onClick={() => { setSelected((roots) => [...roots, artist]); searchRef.current?.focus({ preventScroll: true }); }}
+              className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-start ${added ? "border-[var(--color-primary)]" : "border-outline-variant"}`}>
+              <span>{artist.title}</span>
+              {added && <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--color-primary)]">
+                <Check size={14} />{getString('settings_radio_multiArtistAddedLabel')}</span>}
+            </button>
+          </li>;
+        })}
       </ul>
       {!loading && !candidates.length && <p className="mt-2 text-sm text-on-surface-variant">
         {getString(query.trim() ? 'settings_radio_multiArtistEmpty' : 'settings_radio_multiArtistLibraryEmpty')}</p>}
