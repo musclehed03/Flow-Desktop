@@ -1,2 +1,8 @@
 [build]
 rustflags = ["--cfg", "reqwest_unstable"]
+
+# whisper-rs-sys compiles whisper.cpp with CMake; use its checked-in bindings
+# instead of running bindgen, whose silent fallback to stale bindings is the
+# crate's known sharp edge.
+[env]
+WHISPER_DONT_GENERATE_BINDINGS = "1"

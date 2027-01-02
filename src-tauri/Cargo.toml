@@ -9,8 +9,13 @@ license = "GPL-3.0-only"
 repository = "https://github.com/Flow-Tube/Flow-Desktop"
 
 [features]
-default = ["media-ext"]
+default = ["media-ext", "voice"]
 media-ext = ["dep:rquickjs", "dep:scraper", "dep:url", "dep:regex", "dep:aes", "dep:cbc", "dep:ctr", "dep:ecb", "dep:p256", "dep:salsa20", "dep:poly1305"]
+# Voice dictation (src/voice): whisper.cpp in-process via whisper-rs, cpal capture,
+# rubato resampling. The crates are Linux-only in v1 (target-gated optional deps
+# below), so this feature pulls them in only on Linux; elsewhere the voice module
+# builds its stub and the mic button never renders.
+voice = ["dep:whisper-rs", "dep:cpal", "dep:rubato"]
 # The `flow-ext` developer CLI (run and test extensions on the real host). Never bundled.
 flow-ext-cli = ["media-ext"]
 
@@ -228,6 +233,13 @@ libc = "0.2"
 # libpipewire-0.3-dev, libspa-0.2-dev and clang (the release workflow's
 # Linux jobs install them).
 deviant-audio-engine = { git = "https://github.com/musclehed03/Deviant-Multimedia-Engine", rev = "1aacba3246f3a053a815edbd5ab534c28b2c58ed", features = ["pipewire-backend"] }
+# Voice dictation (src/voice), Linux v1: pinned exactly — whisper-rs builds
+# whisper.cpp from source with CMake at build time (WHISPER_DONT_GENERATE_BINDINGS=1
+# is set in .cargo/config.toml so the checked-in bindings are used), cpal speaks
+# ALSA (which PipeWire answers), rubato resamples the capture to whisper's 16 kHz.
+whisper-rs = { version = "=0.16.0", optional = true }
+cpal = { version = "=0.18.2", optional = true }
+rubato = { version = "=5.2.0", optional = true }
 
 [profile.release]
 # Keep production binaries compact without sacrificing the normal release optimizer.

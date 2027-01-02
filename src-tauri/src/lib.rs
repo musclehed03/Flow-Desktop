@@ -51,6 +51,7 @@ mod streaming;
 pub mod sync;
 pub mod sync2;
 pub mod titles;
+pub mod voice;
 mod update_support;
 #[cfg(any(target_os = "linux", test))]
 mod web_process;
@@ -194,6 +195,10 @@ use commands::sync::{
 use commands::tray::{
     music_tray_hide, music_tray_supported, music_tray_update, set_download_progress,
     set_shell_pages, take_launch_link, take_launch_page,
+};
+use commands::voice::{
+    voice_available, voice_begin, voice_cancel, voice_finish, voice_model_download,
+    voice_model_download_cancel, voice_model_status,
 };
 use commands::window::{PlayerFullscreenState, set_player_fullscreen};
 use commands::youtube::{
@@ -503,6 +508,13 @@ pub fn run() {
                 app_data_dir.clone(),
                 active_profile.clone(),
             ));
+            // Voice dictation: one service per install (models are the
+            // device's, not a profile's), plus the reaper that unloads the
+            // warm whisper context after its idle timeout.
+            let voice_service =
+                commands::voice::voice_service(app.handle(), app_data_dir.clone());
+            app.manage(voice_service.clone());
+            commands::voice::spawn_engine_reaper(voice_service);
             let retry_dir = app_data_dir.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 services::profile_service::retry_keychain_deletes(&retry_dir);
@@ -1233,6 +1245,13 @@ pub fn run() {
             update_package_check,
             updates_supported,
             set_player_fullscreen,
+            voice_available,
+            voice_model_status,
+            voice_model_download,
+            voice_model_download_cancel,
+            voice_begin,
+            voice_finish,
+            voice_cancel,
             window_chrome::set_window_buttons,
             window_chrome::window_buttons_at_launch,
             commands::window::set_window_background,
