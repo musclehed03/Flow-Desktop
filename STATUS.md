@@ -1,6 +1,6 @@
 # Project status — Dollhouse Deviants Tuned
 
-*Kept current by Sonja-On-Fire. Last updated Dec 31, 2026.*
+*Kept current by Sonja-On-Fire. Last updated Jan 1, 2027.*
 
 ## Current public build
 v0.1.0-beta7.21
@@ -27,6 +27,9 @@ v0.1.0-beta7.21
 - Settings side menu and other sub-panes get usable scrollbars
 - Settings opens at the top — switching categories no longer lands you halfway down the page (same for changing filters in Likes, Playlists, Downloads, Subscriptions, and History)
 - The main sidebar and every remaining sub-pane get their full-size scrollbar back — a styling conflict had quietly shrunk them to thin bars that were hard to grab
+- The mini player's grab handle is the one at the top left — and it's the only one. The drag button that sat in the right-hand cluster and the decorative grip that never did anything are gone
+- The achromatopsia palette keeps your dark or light theme instead of flipping you to light — the charcoal dark set is reachable again, and picking a palette never rewrites your saved theme setting
+- First paint after a restart matches your palette and theme — no flash of the wrong colors while the app opens
 
 ## Standing design decisions
 - **One player for everything** — music, music videos, and regular video run through a single player. It slims the app down, draws less on your machine, and there's never a question of which player is playing.
