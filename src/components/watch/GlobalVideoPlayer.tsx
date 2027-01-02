@@ -424,18 +424,23 @@ export function GlobalVideoPlayer() {
       >
         {isFloating && (
           <>
-            <div
-              className={`pointer-events-none absolute left-2 top-2 z-40 flex items-center justify-center rounded-full bg-chrome-black/80 px-2 py-1 text-chrome-white/60 transition-opacity duration-200 ease-out ${chromeShown ? "opacity-100" : "opacity-0"}`}
-              aria-hidden="true"
+            <button
+              type="button"
+              aria-label={getString("surface_drag")}
+              title={getString("surface_drag")}
+              onPointerDown={pipSurface.beginMove}
+              onKeyDown={pipSurface.keyboardMove}
+              onPointerEnter={() => setOverButtons(true)}
+              onPointerLeave={() => setOverButtons(false)}
+              className={`absolute left-2 top-2 z-40 grid h-7 w-7 touch-none place-items-center rounded-full bg-chrome-black/80 text-chrome-white transition-opacity duration-200 ease-out hover:bg-chrome-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${chromeShown ? "opacity-100" : "pointer-events-none opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100"}`}
             >
-              <GripHorizontal size={14} />
-            </div>
+              <GripHorizontal size={16} />
+            </button>
             <div
               onPointerEnter={() => setOverButtons(true)}
               onPointerLeave={() => setOverButtons(false)}
               className={`absolute right-2 top-2 z-40 flex items-center gap-1 rounded-full bg-chrome-black/80 p-1 transition-opacity duration-200 ease-out focus-within:pointer-events-auto focus-within:opacity-100 ${chromeShown ? "opacity-100" : "pointer-events-none opacity-0"}`}
             >
-            <button type="button" aria-label={getString("surface_drag")} title={getString("surface_drag")} onPointerDown={pipSurface.beginMove} onKeyDown={pipSurface.keyboardMove} className="grid h-7 w-7 touch-none place-items-center rounded-full text-chrome-white hover:bg-chrome-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><GripHorizontal size={16} /></button>
             <button type="button" aria-label={getString("surface_reset")} title={getString("surface_reset")} onClick={pipSurface.reset} className="grid h-7 w-7 place-items-center rounded-full text-chrome-white hover:bg-chrome-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><RotateCcw size={15} /></button>
             <button
               type="button"

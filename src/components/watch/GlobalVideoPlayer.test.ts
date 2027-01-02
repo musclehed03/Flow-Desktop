@@ -63,17 +63,52 @@ describe("GlobalVideoPlayer mini player buttons", () => {
   });
 
   const buttons = () => host.querySelector('button[aria-label="Expand video"]')!.parentElement!;
-  const grip = () => host.querySelector('[aria-hidden="true"]')!;
+  const dragHandle = () => host.querySelector('button[aria-label="Drag surface"]')!;
+  const frame = () => host.querySelector<HTMLElement>('[data-flow-player-surface="video"]')!;
 
   it("fades with the player's controls", () => {
     act(() => root.render(createElement(MemoryRouter, { initialEntries: ["/"] }, createElement(GlobalVideoPlayer))));
     expect(buttons().className).toContain("opacity-100");
-    expect(grip().className).toContain("opacity-100");
+    expect(dragHandle().className).toContain("opacity-100");
 
     act(() => usePlayerStore.setState({ isPlayerChromeShown: false }));
     expect(buttons().className).toContain("opacity-0");
     expect(buttons().className).toContain("pointer-events-none");
-    expect(grip().className).toContain("opacity-0");
+    expect(dragHandle().className).toContain("opacity-0");
+  });
+
+  it("has exactly one drag handle, at the top left", () => {
+    act(() => root.render(createElement(MemoryRouter, { initialEntries: ["/"] }, createElement(GlobalVideoPlayer))));
+    const handles = host.querySelectorAll('button[aria-label="Drag surface"]');
+    expect(handles).toHaveLength(1);
+    const onlyHandle = handles[0]!;
+    expect(onlyHandle.className).toContain("left-2");
+    expect(onlyHandle.className).toContain("top-2");
+    // The right-hand cluster keeps reset/expand/close only — no second handle hides there.
+    expect(buttons().querySelector('button[aria-label="Drag surface"]')).toBeNull();
+    expect(buttons().querySelectorAll("button")).toHaveLength(3);
+    // No decorative grip icon is left anywhere in the player either.
+    expect(host.querySelectorAll("svg.lucide-grip-horizontal")).toHaveLength(1);
+  });
+
+  it("drags the player from the top-left handle", () => {
+    act(() => root.render(createElement(MemoryRouter, { initialEntries: ["/"] }, createElement(GlobalVideoPlayer))));
+    const startLeft = Number.parseFloat(frame().style.left);
+    const startTop = Number.parseFloat(frame().style.top);
+    const handle = dragHandle() as HTMLElement & { setPointerCapture?: (pointerId: number) => void };
+    handle.setPointerCapture = () => {};
+    act(() => handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 500, clientY: 400 })));
+    act(() => window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 440, clientY: 355 })));
+    act(() => window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 440, clientY: 355 })));
+    expect(Number.parseFloat(frame().style.left)).toBe(startLeft - 60);
+    expect(Number.parseFloat(frame().style.top)).toBe(startTop - 45);
+  });
+
+  it("moves the player with the arrow keys from the handle", () => {
+    act(() => root.render(createElement(MemoryRouter, { initialEntries: ["/"] }, createElement(GlobalVideoPlayer))));
+    const startLeft = Number.parseFloat(frame().style.left);
+    act(() => dragHandle().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowLeft" })));
+    expect(Number.parseFloat(frame().style.left)).toBe(startLeft - 5);
   });
 
   it("stays up while the pointer rests on the buttons", () => {
