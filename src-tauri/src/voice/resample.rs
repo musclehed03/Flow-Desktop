@@ -1,8 +1,14 @@
-//! Resampling the capture to whisper's 16 kHz mono f32, via rubato's FFT
-//! resampler (whole-clip `process_all`: a push-to-talk utterance is a few
-//! seconds already in memory, not a stream to keep up with).
+//! Resampling the capture to whisper's 16 kHz mono f32. Builds with the
+//! voice engine use rubato's FFT resampler (whole-clip `process_all`: a
+//! push-to-talk utterance is a few seconds already in memory, not a stream
+//! to keep up with). Builds without it (every platform but Linux in v1)
+//! never capture real audio — the engine there is `UnavailableEngine` — so
+//! they get a small linear-interpolation resampler instead of the rubato
+//! dependency; the function's contract holds either way.
 
+#[cfg(all(feature = "voice", target_os = "linux"))]
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
+#[cfg(all(feature = "voice", target_os = "linux"))]
 use rubato::{Fft, FixedSync, Resampler};
 
 /// The sample rate whisper.cpp decodes.
@@ -17,6 +23,18 @@ pub fn to_16k_mono(samples: &[f32], source_rate: u32) -> Result<Vec<f32>, String
     if source_rate == TARGET_RATE {
         return Ok(samples.to_vec());
     }
+    #[cfg(all(feature = "voice", target_os = "linux"))]
+    {
+        to_16k_rubato(samples, source_rate)
+    }
+    #[cfg(not(all(feature = "voice", target_os = "linux")))]
+    {
+        Ok(to_16k_linear(samples, source_rate))
+    }
+}
+
+#[cfg(all(feature = "voice", target_os = "linux"))]
+fn to_16k_rubato(samples: &[f32], source_rate: u32) -> Result<Vec<f32>, String> {
     let mut resampler = Fft::<f32>::new(
         source_rate as usize,
         TARGET_RATE as usize,
@@ -31,6 +49,25 @@ pub fn to_16k_mono(samples: &[f32], source_rate: u32) -> Result<Vec<f32>, String
         .process_all(&adapter, samples.len(), None)
         .map_err(|error| format!("Could not resample the recording: {error}"))?;
     Ok(output.take_data())
+}
+
+/// Linear-interpolation resampling, only compiled where rubato is not: those
+/// builds never run it on real captures, but it keeps `to_16k_mono` honest
+/// (and its tests meaningful) on every platform.
+#[cfg(not(all(feature = "voice", target_os = "linux")))]
+fn to_16k_linear(samples: &[f32], source_rate: u32) -> Vec<f32> {
+    let ratio = TARGET_RATE as f64 / source_rate as f64;
+    let out_len = (samples.len() as f64 * ratio).round() as usize;
+    let mut output = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let position = i as f64 / ratio;
+        let index = position.floor() as usize;
+        let frac = (position - index as f64) as f32;
+        let current = samples[index];
+        let next = samples.get(index + 1).copied().unwrap_or(current);
+        output.push(current + (next - current) * frac);
+    }
+    output
 }
 
 #[cfg(test)]
