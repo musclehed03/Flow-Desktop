@@ -43,6 +43,7 @@ interface PlaylistAmbientHeaderProps {
   onExport?: () => void;
   hidesUnavailable?: boolean;
   isSaved?: boolean;
+  saving?: boolean;
   isProtected?: boolean;
   isOwned?: boolean;
 }
@@ -52,20 +53,25 @@ function PlaylistMenuItem({
   label,
   onClick,
   destructive = false,
+  disabled = false,
 }: {
   icon: ReactNode;
   label: string;
   onClick: () => void;
   destructive?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       className={`flex w-full items-center gap-3 px-3.5 py-2.5 text-sm transition-colors ${
-        destructive
-          ? "text-red-400 hover:bg-surface-container-highest"
-          : "text-chrome-neutral-300 hover:bg-surface-container-highest hover:text-chrome-neutral-100"
+        disabled
+          ? "text-chrome-neutral-500"
+          : destructive
+            ? "text-red-400 hover:bg-surface-container-highest"
+            : "text-chrome-neutral-300 hover:bg-surface-container-highest hover:text-chrome-neutral-100"
       }`}
     >
       {icon}
@@ -97,6 +103,7 @@ export function PlaylistAmbientHeader({
   onExport,
   hidesUnavailable = false,
   isSaved = false,
+  saving = false,
   isProtected = false,
   isOwned = false,
 }: PlaylistAmbientHeaderProps) {
@@ -124,13 +131,14 @@ export function PlaylistAmbientHeader({
 
   const canAddToQueue = canPlay && Boolean(onAddToQueue);
   const canCopyLink = !isProtected && Boolean(onCopyLink);
-  const canSave = !isProtected && !isSaved && Boolean(onSaveToLibrary);
+  const canSave = !isProtected && !isSaved && !saving && Boolean(onSaveToLibrary);
+  const showSaving = !isProtected && !isSaved && saving && Boolean(onSaveToLibrary);
   const canRemove = !isProtected && isSaved && Boolean(onRemoveFromLibrary);
   const canEdit = isOwned && Boolean(onEdit);
   const canAddAll = canPlay && Boolean(onAddAll);
   const canExport = canPlay && Boolean(onExport);
-  const showMenuDivider = (canEdit || canAddToQueue || canAddAll || canExport || canCopyLink) && (canSave || canRemove);
-  const hasMenuItems = canEdit || canAddToQueue || canAddAll || canExport || canCopyLink || canSave || canRemove;
+  const showMenuDivider = (canEdit || canAddToQueue || canAddAll || canExport || canCopyLink) && (canSave || canRemove || showSaving);
+  const hasMenuItems = canEdit || canAddToQueue || canAddAll || canExport || canCopyLink || canSave || canRemove || showSaving;
 
   const statsParts = [
     meta.videoCountText,
@@ -190,6 +198,12 @@ export function PlaylistAmbientHeader({
             {statsParts.length > 0 ? (
               <p className="mt-1 text-sm text-chrome-neutral-300">
                 {joinIsolated(statsParts)}
+              </p>
+            ) : null}
+            {saving ? (
+              <p role="status" className="mt-1 flex items-center gap-2 text-sm text-chrome-neutral-300">
+                <Loader2 size={14} className="animate-spin" />
+                {getString("saving")}
               </p>
             ) : null}
             {isOwned && meta.description ? (
@@ -283,6 +297,14 @@ export function PlaylistAmbientHeader({
                   icon={<Plus size={16} />}
                   label={getString('shorts_menu_save_to_library')}
                   onClick={() => runAction(onSaveToLibrary)}
+                />
+              )}
+              {showSaving && (
+                <PlaylistMenuItem
+                  icon={<Loader2 size={16} className="animate-spin" />}
+                  label={getString("saving")}
+                  disabled
+                  onClick={() => undefined}
                 />
               )}
               {canRemove && (

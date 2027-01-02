@@ -6,6 +6,7 @@ vi.mock("../../lib/useVideoThumbnail", () => ({
   useVideoThumbnail: () => ({ src: null, onError: vi.fn() }),
 }));
 
+import { getString } from "../../lib/i18n/index";
 import { PlaylistAmbientHeader } from "./PlaylistAmbientHeader";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -72,6 +73,17 @@ describe("PlaylistAmbientHeader", () => {
     expect(document.body.textContent).not.toContain("Edit playlist");
     expect(document.body.textContent).toContain("Add to my playlist");
     expect(host.textContent).not.toContain("My notes");
+  });
+
+  it("paints Saving at once and replaces the menu's Save item while a save runs", () => {
+    render({ onSaveToLibrary: vi.fn(), saving: true });
+    expect(host.textContent).toContain(getString("saving"));
+    openMenu();
+    const savingItem = [...document.body.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes(getString("saving")),
+    );
+    expect(savingItem?.disabled).toBe(true);
+    expect(document.body.textContent).not.toContain(getString("shorts_menu_save_to_library"));
   });
 
   it("notes hidden videos only when told to", () => {

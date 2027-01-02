@@ -86,6 +86,8 @@ export function PlaylistDetailsPage({
     playlistId ? loadPlaylistSortOrder(playlistId) : null,
   );
   const [savedInLibrary, setSavedInLibrary] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [searchQuery, setSearchQuery] = useState("");
   const appliedSearch = useDebounce(searchQuery, 150);
   const [editing, setEditing] = useState(false);
@@ -245,9 +247,16 @@ export function PlaylistDetailsPage({
     videoCountText: meta.videoCountText,
   };
 
+  // Saving walks every remaining page of the playlist before it can store
+  // the tracks — seconds of network on a long playlist. The click must paint
+  // its pending state at once and ignore repeats, or a second click starts
+  // the whole walk over while the first is still running.
   const handleSaveToLibrary = async () => {
+    if (savingRef.current) return;
     const summary = librarySummary();
     if (!meta || !summary) return;
+    savingRef.current = true;
+    setSaving(true);
     try {
       const playlists = await savePlaylistToLibrary(summary);
       const saved = playlists.find((playlist) => playlist.id === meta.id);
@@ -260,6 +269,9 @@ export function PlaylistDetailsPage({
     } catch (saveError) {
       console.error("Failed to save playlist to library", saveError);
       showToast({ variant: "error", message: getString('playlist_could_not_save_playlist') });
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -370,6 +382,7 @@ export function PlaylistDetailsPage({
           onExport={() => void handleExport()}
           hidesUnavailable={hidesUnavailable}
           isSaved={savedInLibrary}
+          saving={saving}
           isProtected={isProtected}
           isOwned={isOwned}
         />

@@ -77,7 +77,10 @@ export function AddAllToPlaylistDialog({
   return (
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-chrome-black/70 p-4"
-      onClick={onClose}
+      // While an add is running, the backdrop and the close button stay shut:
+      // ejecting her mid-add would orphan the operation and make her click
+      // her way back in just to watch it finish.
+      onClick={() => { if (!busy) onClose(); }}
     >
       <div
         className="w-full max-w-sm rounded-2xl border border-outline-soft bg-surface-container p-5"
@@ -88,8 +91,9 @@ export function AddAllToPlaylistDialog({
           <button
             type="button"
             onClick={onClose}
+            disabled={busy}
             aria-label={getString("cancel")}
-            className="shrink-0 rounded-full p-1.5 text-chrome-neutral-400 transition-colors hover:bg-surface-container-high hover:text-chrome-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="shrink-0 rounded-full p-1.5 text-chrome-neutral-400 transition-colors hover:bg-surface-container-high hover:text-chrome-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
           >
             <X size={18} />
           </button>
