@@ -10,6 +10,7 @@ import type { DropRow, DropZone } from '../../lib/tabs/tabDrop';
 import { getPlural, getString } from '../../lib/i18n/index';
 import { growFromPoint } from '../../lib/direction';
 import type { MenuAnchor } from '../ui/AnchoredPortalMenu';
+import { RailTooltip } from '../ui/RailTooltip';
 import { TabStackHeader } from '../ui/TabStackHeader';
 import { tabStackDiscClass, tabStackLineClass } from '../ui/tabStackColor';
 import { TabRow } from './tabs/TabRow';
@@ -31,6 +32,31 @@ function indicatorFor(drag: TabDrag | null, row: DropRow): DropZone | null {
 }
 
 type OpenMenu = { kind: 'tab'; tabId: string; anchor: MenuAnchor } | { kind: 'stack'; stackId: string; anchor: MenuAnchor };
+
+/** One of the Tabs header actions in the collapsed rail: icon only, its name in a rail tooltip. */
+function RailTabAction({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  const [tooltipAnchor, setTooltipAnchor] = useState<DOMRect | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={label}
+        onClick={() => {
+          setTooltipAnchor(null);
+          onClick();
+        }}
+        onMouseEnter={(event) => setTooltipAnchor(event.currentTarget.getBoundingClientRect())}
+        onMouseLeave={() => setTooltipAnchor(null)}
+        onFocus={(event) => setTooltipAnchor(event.currentTarget.getBoundingClientRect())}
+        onBlur={() => setTooltipAnchor(null)}
+        className="grid h-8 w-8 place-items-center rounded-full text-chrome-neutral-400 transition-colors duration-200 ease-out hover:bg-surface-container-low hover:text-chrome-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+      >
+        {children}
+      </button>
+      {tooltipAnchor && <RailTooltip label={label} anchor={tooltipAnchor} />}
+    </>
+  );
+}
 
 function StackHeaderRow({ stack, count, collapsed, onOpenMenu }: {
   stack: TabStack;
@@ -97,7 +123,16 @@ export function SidebarTabs({ collapsed, onNavigate }: { collapsed: boolean; onN
   return (
     <section aria-label={getString('tabs_section')}>
       <hr className="mx-4 my-3 border-chrome-neutral-800/50" />
-      {!collapsed && (
+      {collapsed ? (
+        <div className="flex w-[72px] items-center justify-center gap-1 py-1">
+          <RailTabAction label={getString('tabs_search')} onClick={() => useUiStore.getState().setTabSearchOpen(true)}>
+            <Search className="h-4 w-4" />
+          </RailTabAction>
+          <RailTabAction label={getString('tabs_new')} onClick={newTab}>
+            <Plus className="h-4 w-4" />
+          </RailTabAction>
+        </div>
+      ) : (
         <div className="flex items-center justify-between py-1 ps-5 pe-3">
           <span className="text-base font-semibold text-chrome-neutral-100">{getString('tabs_section')}</span>
           <div className="flex items-center">

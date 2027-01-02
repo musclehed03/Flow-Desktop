@@ -1163,7 +1163,7 @@ export const SETTING_DEFINITIONS = [
   bool(SETTINGS.HIDE_SEEN_VIDEOS, "content", false, "wired"),
   bool(SETTINGS.DISABLE_SHORTS_PLAYER, "content", false, "wired"),
   bool(SETTINGS.SHORTS_NAVIGATION_ENABLED, "content", true, "wired"),
-  bool(SETTINGS.TABS_ENABLED, "content", false, "wired"),
+  bool(SETTINGS.TABS_ENABLED, "content", true, "wired"),
   str(SETTINGS.SHORTS_PLAYBACK_MODE, "content", "loop", "wired", ["loop", "auto_next", "auto_interval"]),
   num(SETTINGS.SHORTS_AUTO_SCROLL_SECONDS, "content", 10, "wired", 5, 20),
   bool(SETTINGS.MUSIC_NAVIGATION_ENABLED, "content", true, "wired"),

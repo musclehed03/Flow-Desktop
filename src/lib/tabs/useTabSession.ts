@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getSetting, setSetting } from "../api/db";
 import { SETTINGS } from "../settings/schema";
+import { getSettingDefinition } from "../settings/values";
 import { usePlayerStore } from "../../store/usePlayerStore";
 import { activeTab, useTabsStore } from "../../store/useTabsStore";
 import { readSavedWatchProgress } from "../useVideoStream";
@@ -98,7 +99,10 @@ export function useTabSession(): boolean {
       .catch(() => [null, null, null] as const)
       .then(([enabled, raw, startPath]) => {
         if (cancelled) return;
-        const session = enabled === "true" ? parseTabSession(raw) : null;
+        // A profile that never stored the setting gets the schema default (tabs on);
+        // only an explicit "false" keeps the session unrestored.
+        const tabsOn = (enabled ?? getSettingDefinition(SETTINGS.TABS_ENABLED).defaultValue) === "true";
+        const session = tabsOn ? parseTabSession(raw) : null;
         // Only a plain launch onto Home moves: a link Flow was opened with, or restored tabs, win.
         const launched = useTabsStore.getState();
         if (!session && startPath && startPath !== "/" && currentEntry(activeTab(launched)).pathname === "/") {
