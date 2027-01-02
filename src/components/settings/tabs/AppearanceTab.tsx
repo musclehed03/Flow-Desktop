@@ -1,4 +1,5 @@
 import { SensorySettings } from "../../accessibility/SensorySettings";
+import { VoiceSettings } from "../../accessibility/VoiceSettings";
 import { lazy, Suspense, useRef, useState, type ChangeEvent } from "react";
 import { Download, Plus, Upload } from "lucide-react";
 import { ThemeFileSection } from "../../theme/ThemeFileSection";
@@ -143,6 +144,9 @@ export function AppearanceTab() {
   return (
     <div className="pb-8">
       <SensorySettings />
+      <div className="mt-6">
+        <VoiceSettings />
+      </div>
       <div className="mt-6">
         <SettingsGroup title={getString("settings_group_guidance")}>
           <SettingItem title={getString("settings_tooltips")} description={getString("settings_tooltips_desc")}>

@@ -6,6 +6,7 @@ import { useAppSettingsStore } from '../../store/useAppSettingsStore';
 import Logo from '../common/Logo';
 import { IconButton } from '../ui/IconButton';
 import { TopbarSearch } from './TopbarSearch';
+import { VoiceButton } from './VoiceButton';
 import { SETTINGS } from '../../lib/settings/schema';
 import { getString } from '../../lib/i18n/index';
 import { toggleDeepFlow } from '../../lib/deepFlow';
@@ -105,6 +106,7 @@ export function Topbar() {
             <ArrowRight className="rtl:-scale-x-100" />
           </IconButton>
         </div>
+        <VoiceButton />
       </div>
 
       {/* Center - Search */}

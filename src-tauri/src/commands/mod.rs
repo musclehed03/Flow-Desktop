@@ -50,5 +50,6 @@ pub mod title_tracker;
 pub mod titles;
 pub mod track_analysis;
 pub mod tray;
+pub mod voice;
 pub mod window;
 pub mod youtube;

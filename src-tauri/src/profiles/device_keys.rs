@@ -5,7 +5,7 @@
 
 /// Device settings defined in `src/lib/settings/schema.ts` (`SETTING_SCOPES`); a test keeps the
 /// two lists equal.
-pub const SCHEMA_DEVICE_KEYS: [&str; 86] = [
+pub const SCHEMA_DEVICE_KEYS: [&str; 87] = [
     "allow_volume_boost",
     "player_volume",
     "player_volume_boost",
@@ -92,6 +92,8 @@ pub const SCHEMA_DEVICE_KEYS: [&str; 86] = [
     "ai_list_source_key",
     "mini_bar_swipe_left_action",
     "mini_bar_swipe_right_action",
+    // The right voice model is a property of the machine, not the person.
+    "voice_model",
 ];
 
 /// Device keys kept outside the schema.
