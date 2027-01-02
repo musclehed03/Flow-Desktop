@@ -4,6 +4,7 @@ import type { VideoSummary } from "../types/video";
 import { useCombinedSearch } from "../lib/useCombinedSearch";
 import { currentFilterState, useInitialSearchFilters, useSearchFilterMemory } from "../lib/useSearchFilterMemory";
 import { SearchControlBar } from "../components/search/SearchControlBar";
+import { SaveSearchButton } from "../components/search/SaveSearchButton";
 import { SearchResults } from "../components/search/SearchResults";
 import { SearchHome } from "../components/search/SearchHome";
 import type { SearchLayout } from "../components/search/results/VideoResults";
@@ -62,6 +63,7 @@ function YoutubeSearch({ onPlay, onAddToQueue, query, tabsEnd }: SearchProps & {
             layout={layout}
             onLayoutChange={setLayout}
             tabsEnd={tabsEnd}
+            saveAction={<SaveSearchButton query={query} filters={state} />}
           />
           <SearchResults
             search={{ ...search, setFilterType: (category) => changeFilters({ ...state, category }) }}
