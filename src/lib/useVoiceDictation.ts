@@ -180,7 +180,14 @@ export function useVoiceDictation() {
     // release.
     stopOnRelease.current = phase === "listening" && latched.current;
     if (phase === "idle") {
-      latched.current = false;
+      // The press latches from the start, not from the release: beginning a
+      // listen is async (the mic opens, the model loads), and a quick tap's
+      // release can be handled before the phase flips to "listening" — a
+      // latch decided at release time was lost in that gap, and the next
+      // tap then latched again instead of stopping (seen on device,
+      // 2027-01-02). A genuine hold is still told apart at release by its
+      // duration once the phase has caught up.
+      latched.current = true;
       void start();
     }
   }, [phase, start]);

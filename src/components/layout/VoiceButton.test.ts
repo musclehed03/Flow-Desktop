@@ -144,6 +144,24 @@ describe("VoiceButton", () => {
     expect(useVoiceStore.getState().phase).toBe("idle");
   });
 
+  it("a fast tap latches even when the begin lands after the release; the next tap stops", async () => {
+    modelState = "ready";
+    const button = await renderButton();
+    // No flush between down and up: the release is handled while the async
+    // begin is still in flight — the fast-tap case seen on device, where the
+    // latch was lost and the stop tap latched a second time instead.
+    press(button!, "pointerdown");
+    press(host.querySelector("button")!, "pointerup");
+    await flush();
+    expect(calledWith("voice_begin")).toBe(true);
+    expect(useVoiceStore.getState().phase).toBe("listening");
+    press(host.querySelector("button")!, "pointerdown");
+    press(host.querySelector("button")!, "pointerup");
+    await flush();
+    expect(calledWith("voice_finish")).toBe(true);
+    expect(useVoiceStore.getState().phase).toBe("idle");
+  });
+
   it("nothing heard is said out loud, never silence and never a guess", async () => {
     modelState = "ready";
     transcript = "   ";
