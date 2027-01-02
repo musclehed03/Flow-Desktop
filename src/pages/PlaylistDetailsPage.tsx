@@ -1,5 +1,5 @@
 import { getString } from "../lib/i18n/index";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import { AddAllToPlaylistDialog } from "../components/playlist/AddAllToPlaylistDialog";
@@ -100,10 +100,10 @@ export function PlaylistDetailsPage({
     setSavedInLibrary(Boolean(storedPlaylist));
   }, [storedPlaylist]);
 
-  const handleSortChange = (next: PlaylistSortOrder) => {
+  const handleSortChange = useCallback((next: PlaylistSortOrder) => {
     setStoredSortOrder(next);
     if (playlistId) savePlaylistSortOrder(playlistId, next);
-  };
+  }, [playlistId]);
 
   const isProtected =
     Boolean(storedPlaylist?.isProtected) ||
@@ -186,7 +186,7 @@ export function PlaylistDetailsPage({
     }
   };
 
-  const handleTracksChanged = (tracks: VideoSummary[]) => {
+  const handleTracksChanged = useCallback((tracks: VideoSummary[]) => {
     setVideos(tracks);
     if (storedPlaylist) {
       applyDetails({
@@ -195,16 +195,16 @@ export function PlaylistDetailsPage({
         videoCountText: formatVideoCountText(tracks.length),
       });
     }
-  };
+  }, [storedPlaylist, setVideos, applyDetails]);
 
-  const handleReorder = async (nextVideos: VideoSummary[]) => {
+  const handleReorder = useCallback(async (nextVideos: VideoSummary[]) => {
     setVideos(nextVideos);
     if (storedPlaylist) {
       await updateStoredPlaylistTracks(storedPlaylist.id, nextVideos);
     }
-  };
+  }, [storedPlaylist, setVideos]);
 
-  const handleRemoveVideo = async (video: VideoSummary, item: SavedItem) => {
+  const handleRemoveVideo = useCallback(async (video: VideoSummary, item: SavedItem) => {
     if (!meta) return;
     const id = meta.id;
     const destination: SaveDestination = id === WATCH_LATER_PLAYLIST_ID
@@ -226,7 +226,7 @@ export function PlaylistDetailsPage({
       console.error("Failed to remove a video from the playlist", removeError);
       showSaveFailedToast({ destination, item, removed: true, retry: () => handleRemoveVideo(video, item) });
     }
-  };
+  }, [meta, handleTracksChanged]);
 
   const handleCopyLink = async () => {
     if (!meta) return;
@@ -285,18 +285,23 @@ export function PlaylistDetailsPage({
   };
 
   const editable = isProtected || isOwned;
-  const playlistContext = meta
-    ? { id: meta.id, title: meta.title, editable, reorderable: editable && sortOrder === "manual" }
-    : null;
+  // Memoized like the handlers below: a fresh context object per render would hand every
+  // callback a new dependency each time and defeat them all.
+  const playlistContext = useMemo(
+    () => (meta
+      ? { id: meta.id, title: meta.title, editable, reorderable: editable && sortOrder === "manual" }
+      : null),
+    [meta, editable, sortOrder],
+  );
 
-  const queueRest = () => {
+  const queueRest = useCallback(() => {
     if (!playlistContext || !hasMore) return;
     void queueLaterPages(playlistContext, displayVideos, async () =>
       sortPlaylistVideos(await loadAllVideos(), sortOrder, isProtected),
     );
-  };
+  }, [playlistContext, hasMore, displayVideos, loadAllVideos, sortOrder, isProtected]);
 
-  const playQueue = (shuffle: boolean) => {
+  const playQueue = useCallback((shuffle: boolean) => {
     if (displayVideos.length === 0) return;
     const queue = shuffle
       ? fisherYates(displayVideos)
@@ -310,9 +315,11 @@ export function PlaylistDetailsPage({
     setQueue(queue, 0, playlistContext, shuffle ? displayVideos : null);
     queueRest();
     navigate(`/watch/${first.id}`);
-  };
+  }, [displayVideos, playlistContext, startMixedQueue, setQueue, navigate, queueRest]);
 
-  const playFromPlaylist = (video: VideoSummary) => {
+  // Stable identities, same reason as App.tsx's handlers: this ends up as the onPlay prop of
+  // every row, so a fresh closure per render defeats React.memo(VideoCard) for all 375 rows.
+  const playFromPlaylist = useCallback((video: VideoSummary) => {
     const startIndex = displayVideos.findIndex((item) => item.id === video.id);
     const safeIndex = startIndex >= 0 ? startIndex : 0;
     if (displayVideos.some((item) => item.mediaKind === "music")) {
@@ -322,7 +329,18 @@ export function PlaylistDetailsPage({
     setQueue(displayVideos, safeIndex, playlistContext);
     queueRest();
     navigate(`/watch/${video.id}`);
-  };
+  }, [displayVideos, playlistContext, startMixedQueue, setQueue, navigate, queueRest]);
+
+  // One object, not a fresh literal in JSX per render: it is a prop of every row.
+  const removeFromPlaylist = useMemo(
+    () => (editable && meta
+      ? {
+          label: getString(meta.id === WATCH_LATER_PLAYLIST_ID ? "video_remove_from_watch_later" : "queue_remove_from_playlist"),
+          onRemove: (video: VideoSummary, item: SavedItem) => void handleRemoveVideo(video, item),
+        }
+      : undefined),
+    [editable, meta, handleRemoveVideo],
+  );
 
   if (loading) {
     return (
@@ -385,10 +403,7 @@ export function PlaylistDetailsPage({
           onReorder={handleReorder}
           onPlay={playFromPlaylist}
           onAddToQueue={onAddToQueue}
-          removeFromPlaylist={editable ? {
-            label: getString(meta.id === WATCH_LATER_PLAYLIST_ID ? "video_remove_from_watch_later" : "queue_remove_from_playlist"),
-            onRemove: (video, item) => void handleRemoveVideo(video, item),
-          } : undefined}
+          removeFromPlaylist={removeFromPlaylist}
           selecting={selection.selecting}
           selectedIds={selection.selectedIds}
           onToggleSelected={selection.toggle}

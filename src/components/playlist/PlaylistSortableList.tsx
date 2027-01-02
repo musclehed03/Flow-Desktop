@@ -1,5 +1,5 @@
 import { getString } from "../../lib/i18n/index";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import { ListChecks, Search, X } from "lucide-react";
 import {
   DndContext,
@@ -56,7 +56,11 @@ interface SortablePlaylistRowProps {
   removeFromPlaylist?: PlaylistRowRemoval;
 }
 
-function SortablePlaylistRow({
+// Memoized: an unmemoized row rebuilds dragHandleProps (a fresh object) on every list render,
+// which defeats React.memo(VideoCard) for every row whenever the page re-renders for any
+// reason. With stable props from the page, a row now re-renders only when its own video,
+// sort state, or dnd-kit drag state changes.
+const SortablePlaylistRow = memo(function SortablePlaylistRow({
   video,
   sortEnabled,
   onPlay,
@@ -96,7 +100,7 @@ function SortablePlaylistRow({
       />
     </div>
   );
-}
+});
 
 function PlaylistVideoRows({
   displayVideos,

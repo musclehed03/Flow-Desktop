@@ -8,10 +8,16 @@ import {
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { CSS, type Transform } from "@dnd-kit/utilities";
 
+// Module constants, not inline literals: useSensor memoizes on its options object, so a
+// fresh literal per render hands DndContext a fresh sensor set every time, its internal
+// context churns, and every sortable row re-renders (defeating row memoization wholesale).
+const POINTER_SENSOR_OPTIONS = { activationConstraint: { distance: 6 } };
+const KEYBOARD_SENSOR_OPTIONS = { coordinateGetter: sortableKeyboardCoordinates };
+
 export function useListDragSensors() {
   return useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(PointerSensor, POINTER_SENSOR_OPTIONS),
+    useSensor(KeyboardSensor, KEYBOARD_SENSOR_OPTIONS),
   );
 }
 
