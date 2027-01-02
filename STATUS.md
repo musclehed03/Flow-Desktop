@@ -30,6 +30,7 @@ v0.1.0-beta7.21
 - The mini player's grab handle is the one at the top left — and it's the only one. The drag button that sat in the right-hand cluster and the decorative grip that never did anything are gone
 - The achromatopsia palette keeps your dark or light theme instead of flipping you to light — the charcoal dark set is reachable again, and picking a palette never rewrites your saved theme setting
 - First paint after a restart matches your palette and theme — no flash of the wrong colors while the app opens
+- The station builder keeps your picks where you put them — a picked artist stays in the list marked Added, your search stays put instead of wiping, and saving a long playlist in shows Saving right away; it can't be double-clicked or closed out from under you mid-save
 
 ## Standing design decisions
 - **One player for everything** — music, music videos, and regular video run through a single player. It slims the app down, draws less on your machine, and there's never a question of which player is playing.
