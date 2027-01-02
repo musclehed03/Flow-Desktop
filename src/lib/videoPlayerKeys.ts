@@ -97,6 +97,7 @@ export const VIDEO_COMMANDS: readonly VideoCommand[] = [
   video("chapters", "keyboard_shortcut_chapters", [], () => ({ kind: "toggle-chapters" })),
   video("dislike", "keyboard_shortcut_dislike", [], () => ({ kind: "watch", command: "dislike" })),
   video("add-to-playlist", "keyboard_shortcut_add_to_playlist", [], () => ({ kind: "watch", command: "add-to-playlist" })),
+  video("add-to-folder", "keyboard_shortcut_add_to_folder", [], () => ({ kind: "watch", command: "add-to-folder" })),
   video(
     "seek-percent",
     "keyboard_shortcut_seek_percent",
